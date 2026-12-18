@@ -5,6 +5,7 @@ import { audit } from './audit.js';
 import { now } from './db.js';
 import { wrap, bad } from './validate.js';
 import { warrantySettingsOut, saveWarrantySettings, runWarrantyLookups } from './warranty/warranty.js';
+import { portalUrlProblem, normalizePortalUrl, getPortalBase } from './notify/portalLink.js';
 
 const DEFAULT_SECURITY = Object.freeze({ otpRequiredRoles: [] });
 
@@ -75,6 +76,20 @@ export function settingsRouter(db) {
        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
     ).run(JSON.stringify(value), now(), req.user.id);
     audit(db, req.user, 'settings.alerting', { detail: value });
+    res.json(value);
+  }));
+  // 포탈 주소 — 알림 본문의 '포탈에서 보기' 링크에 쓴다. 비우면 링크 없이 보낸다.
+  r.get('/settings/portal', requireCentral, (_req, res) => res.json({ baseUrl: getPortalBase(db) }));
+  r.put('/settings/portal', requireCentralAdmin, wrap((req, res) => {
+    const raw = req.body?.baseUrl ?? '';
+    const problem = portalUrlProblem(raw);
+    if (problem) throw bad(problem);
+    const value = { baseUrl: normalizePortalUrl(raw) };
+    db.prepare(
+      `INSERT INTO settings (key, value, updated_at, updated_by) VALUES ('portal', ?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+    ).run(JSON.stringify(value), now(), req.user.id);
+    audit(db, req.user, 'settings.portal', { detail: value });
     res.json(value);
   }));
   // 벤더 보증 자동 조회 — 켜면 장비 시리얼이 벤더 API 로 나간다. 켜고 끄기·자격증명은 중앙 관리자만, 비밀은 응답에 싣지 않는다.
