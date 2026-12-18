@@ -340,3 +340,63 @@ button.chip.on { background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; }
 .explore-bar .inline-form { display: inline-flex; gap: 6px; align-items: center; min-width: 0; }
 .explore-bar .inline-form input { min-width: 0; }
 .dot-sq { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+/* 컴퓨팅 — 가상화(클러스터 → 호스트 → VM 칸) · 물리 서버(하드웨어 다섯 부분) */
+.cmp-stats .v small { font-size: 12px; font-weight: 500; color: #6b7280; margin-left: 4px; }
+.cmp-stats .stat.warn .v small { color: #b54708; }
+.cmp-split { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
+.cmp-main { flex: 999 1 640px; min-width: 0; }
+.cmp-side { flex: 1 1 300px; min-width: 0; }
+.cmp-side h3 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
+.cmp-side-h { display: flex; align-items: center; gap: 8px; }
+.cmp-vcs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; align-items: stretch; }
+.cmp-vc { text-align: left; display: flex; flex-direction: column; gap: 2px; border-radius: 8px; padding: 7px 12px; max-width: 100%; }
+.cmp-vc b { overflow-wrap: anywhere; } .cmp-vc .small { color: #6b7280; }
+.cmp-vc.on { background: #1d4ed8; border-color: #1d4ed8; color: #fff; } .cmp-vc.on .small { color: #dbe6ff; }
+.cmp-flag { color: #b54708; font-weight: 600; } .cmp-vc.on .cmp-flag { color: #fde68a; }
+.cmp-find { flex: 0 1 220px; }
+.cmp-legend { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 14px; }
+.cmp-legend .grow, .cmp-srv-f .grow { flex: 1; }
+.cmp-chip { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 4px 10px; font-size: 12px; }
+.cmp-chip.on { background: #eff4ff; border-color: #1d4ed8; color: #1d4ed8; }
+.cmp-filters { margin-bottom: 14px; }
+.cmp-cluster header h3 .small { font-weight: 400; margin-left: 6px; }
+.cmp-hosts { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.cmp-host { border: 1px solid #e3e8ef; border-radius: 8px; padding: 10px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.cmp-host.maint { border-color: #fedf89; background: #fffcf5; }
+.cmp-host-h { display: flex; align-items: center; gap: 6px; justify-content: space-between; min-width: 0; }
+.cmp-host-h a, .cmp-host-h b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.cmp-bars { display: grid; grid-template-columns: 40px 1fr 44px; gap: 3px 6px; align-items: center; font-size: 11px; color: #6b7280; }
+.cmp-bar { height: 5px; background: #eef1f5; border-radius: 3px; overflow: hidden; }
+.cmp-bar span { display: block; height: 5px; background: #2f6fe4; } .cmp-bar span.hot { background: #f79009; }
+.cmp-num { text-align: right; }
+.cmp-sq-row { display: flex; flex-wrap: wrap; gap: 3px; min-height: 14px; }
+.cmp-sq { display: inline-block; width: 14px; height: 14px; padding: 0; border: 1px solid rgba(17, 24, 39, .08); border-radius: 3px; flex: none; }
+button.cmp-sq { cursor: pointer; } button.cmp-sq:hover { outline: 2px solid #111827; outline-offset: 1px; }
+.cmp-sq.t-ok { background: #17b26a; } .cmp-sq.t-warn { background: #f79009; } .cmp-sq.t-bad { background: #d92d20; } .cmp-sq.t-off { background: #d0d5dd; }
+.cmp-sq.picked { outline: 2px solid #111827; outline-offset: 1px; } .cmp-sq.dim { opacity: .18; }
+.cmp-dl { display: grid; grid-template-columns: 84px 1fr; gap: 6px 10px; margin: 10px 0 0; font-size: 13px; }
+.cmp-dl dt { color: #6b7280; } .cmp-dl dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.cmp-check { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; padding: 6px 0; border-top: 1px solid #eef1f5; }
+.cmp-dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 5px; flex: none; }
+.cmp-dot.l-bad { background: #d92d20; } .cmp-dot.l-warn { background: #f79009; } .cmp-dot.l-info { background: #98a2b3; }
+.cmp-srvs { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
+.cmp-srv { text-align: left; display: flex; flex-direction: column; gap: 6px; border: 1px solid #e3e8ef; border-radius: 8px; padding: 9px 10px; min-width: 0; background: #fff; }
+.cmp-srv:hover { border-color: #98a2b3; } .cmp-srv.on { border: 2px solid #1d4ed8; background: #eff4ff; padding: 8px 9px; } .cmp-srv.dim { opacity: .25; }
+.cmp-srv-h { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.cmp-srv-h b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.cmp-srv-h .small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%; }
+.cmp-srv-f { display: flex; align-items: center; gap: 6px; min-width: 0; color: #6b7280; }
+.cmp-srv-f .badge { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 70%; }
+.badge.cmp-esxi { background: #eff4ff; color: #1d4ed8; }
+.cmp-parts { display: flex; gap: 3px; flex-wrap: wrap; }
+.cmp-part { font-size: 10px; line-height: 16px; padding: 0 5px; border-radius: 3px; }
+.cmp-part.p-ok { background: #ecfdf3; color: #067647; } .cmp-part.p-warn { background: #fffaeb; color: #b54708; } .cmp-part.p-bad { background: #fef3f2; color: #b42318; } .cmp-part.p-none { background: #f2f4f7; color: #98a2b3; }
+.cmp-parts.big { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; margin: 10px 0; }
+.cmp-parts.big .cmp-part { display: flex; flex-direction: column; align-items: center; padding: 6px 2px; font-size: 11px; border-radius: 6px; }
+.cmp-parts.big .cmp-part b { font-size: 12px; }
+@media (min-width: 761px) { .cmp-side { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow-y: auto; } }
+@media (max-width: 760px) {
+  /* vCenter 칩은 좁은 화면에서 한 줄 가로 넘김 — 여섯 개가 한 줄씩 쌓여 화면을 덮지 않게 */
+  .cmp-vcs { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; scroll-snap-type: x proximity; }
+  .cmp-vc { flex: 0 0 auto; max-width: 78vw; scroll-snap-align: start; }
+}

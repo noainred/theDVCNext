@@ -22,6 +22,7 @@ import VmsPage from './views/VmsPage.jsx';
 import CapacityPage from './views/CapacityPage.jsx';
 import ExplorePage from './views/ExplorePage.jsx';
 import EventExplorer from './views/EventExplorer.jsx';
+import ComputePage from './views/ComputePage.jsx';
 
 const useHash = () => {
   const read = () => window.location.hash.replace(/^#/, '') || '/';
@@ -106,8 +107,11 @@ export default function App() {
   } else if (seg[0] === 'events') {
     section = 'home';
     view = <EventExplorer corps={corps} me={me} query={query} />;
+  } else if (seg[0] === 'compute') {
+    section = 'compute';
+    view = <ComputePage tab={['virtual', 'servers', 'vms'].includes(seg[1]) ? seg[1] : 'virtual'} corps={corps} query={query} />;
   } else if (seg[0] === 'vms') {
-    section = 'home';
+    section = 'compute';
     view = <VmsPage corps={corps} query={query} />;
   } else if (seg[0] === 'capacity') {
     section = 'home';
@@ -140,6 +144,7 @@ export default function App() {
       <header className="top">
         <span className="brand">The DVC Next</span>
         {menu('home', '#/', '현황')}
+        {menu('compute', '#/compute', '컴퓨팅')}
         {menu('corps', corps.length === 1 && !central ? `#/corps/${corps[0].id}` : '#/corps', '법인')}
         {central && menu('policies', '#/policies', '정책')}
         {centralAdmin && menu('admin', '#/admin/users', '관리')}

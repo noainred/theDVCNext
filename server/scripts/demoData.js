@@ -56,6 +56,36 @@ function alarmsOf(name, seed, vi, at) {
   return [];
 }
 
+// 데모 하드웨어(합성, Redfish 모양) — ESXi 호스트·서버마다 온도·팬·전원·디스크·메모리 부속. 법인마다 이상 한 곳:
+// 첫 법인 첫 데이터센터 서버 02 는 전원 공급 장치 하나가 꺼짐(빨강), 둘째 법인 ESXi 05 는 디스크 고장 예측(노랑), 셋째 법인 서버 01 은 흡기 온도 높음(노랑).
+function hardwareOf(name, seed, i, at) {
+  const srv = name.includes('-srv-');
+  if (!srv && !name.includes('-esx-')) return null;
+  const firstDc = i < 12; // names 는 데이터센터 순서(장비 12대씩) — 앞 12대가 첫 데이터센터
+  const psuDown = seed === 0 && firstDc && name.endsWith('-srv-02');
+  const drivePred = seed === 1 && firstDc && name.endsWith('-esx-05');
+  const hot = seed === 2 && firstDc && name.endsWith('-srv-01');
+  const k = seed * 1000 + i * 31 + Math.floor(at / STEP);
+  const inlet = hot ? 41 + Math.round(rnd(k + 5) * 2) : 22 + Math.round(rnd(k + 5) * 4);
+  const comps = [
+    { kind: 'temp', name: 'System Board Inlet Temp', health: hot ? 'warning' : 'ok', reading: inlet, unit: 'C', threshold: 40 },
+    { kind: 'temp', name: 'CPU1 Temp', health: 'ok', reading: 52 + Math.round(rnd(k + 6) * 10), unit: 'C', threshold: 90 },
+    { kind: 'fan', name: 'Fan 1', health: 'ok', reading: 7200 + Math.round(rnd(k + 7) * 600), unit: 'RPM', threshold: null },
+    { kind: 'fan', name: 'Fan 2', health: 'ok', reading: 7100 + Math.round(rnd(k + 8) * 600), unit: 'RPM', threshold: null },
+    { kind: 'psu', name: 'PS1 Status', health: 'ok', reading: null, unit: '', threshold: null },
+    { kind: 'psu', name: 'PS2 Status', health: psuDown ? 'critical' : 'ok', reading: null, unit: '', threshold: null },
+    { kind: 'drive', name: 'Disk 0 in Backplane 1', health: drivePred ? 'warning' : 'ok', reading: null, unit: '', threshold: null },
+    { kind: 'drive', name: 'Disk 1 in Backplane 1', health: 'ok', reading: null, unit: '', threshold: null },
+    { kind: 'controller', name: 'PERC H755 Front', health: 'ok', reading: null, unit: '', threshold: null },
+    { kind: 'memory', name: 'DIMM A1-A8', health: 'ok', reading: null, unit: '', threshold: null },
+  ];
+  return {
+    health: psuDown ? 'critical' : drivePred || hot ? 'warning' : 'ok', powerState: 'On', manufacturer: 'Dell Inc.', model: srv ? 'PowerEdge R660' : 'PowerEdge R750',
+    serial: `${srv ? 'SV' : 'HX'}${seed}${String(i).padStart(3, '0')}K`, bios: '1.12.3', bmcFirmware: '7.10.30.00', cpuCount: 2, memoryGiB: srv ? 256 : 512,
+    powerWatts: (srv ? 310 : 520) + Math.round(rnd(k + 9) * 60), maxTempC: Math.max(inlet, 60), components: comps,
+  };
+}
+
 // 데모 유지보수 모드 호스트 — clustersOf 가 유지보수로 둔 호스트(셋째 법인 둘째 vCenter mgmt 의 둘째 호스트)와 같은 장비.
 function maintHostOf(names, seed) {
   if (seed !== 2) return null;
@@ -75,7 +105,7 @@ export function demoDevices(names, seed, at, end = at, { outage = true } = {}) {
     if (name === maintHost) {
       // 유지보수 모드 — VM 이 다 빠져 사용률이 거의 없다
       return { name, state: 'up', detail: 'vCenter · connected · 유지보수 모드', cpu: 1 + Math.round(rnd(k) * 2), memory: 3 + Math.round(rnd(k + 1) * 2), disk: null,
-        inventory: inventoryOf(name, seed, i), vcMaintenance: true };
+        inventory: inventoryOf(name, seed, i), hardware: hardwareOf(name, seed, i, at), vcMaintenance: true };
     }
     return {
       name, state: down ? 'down' : 'up', detail: down ? 'TCP 443 연결 거부' : 'ok',
@@ -83,6 +113,7 @@ export function demoDevices(names, seed, at, end = at, { outage = true } = {}) {
       memory: down ? null : Math.round(55 + (i % 4) * 7 + rnd(k + 1) * 6),
       disk: down ? null : Math.round(40 + i * 1.5 + rnd(k + 2) * 2),
       ...(inventoryOf(name, seed, i) ? { inventory: inventoryOf(name, seed, i) } : {}),
+      ...(hardwareOf(name, seed, i, at) ? { hardware: hardwareOf(name, seed, i, at) } : {}),
       ...(name.includes('-esx-') ? { vcMaintenance: name === maintHost } : {}),
       ...(name.includes('-vc-') && !down ? { datastores: datastoresOf(name, seed, names.filter((n) => n.includes('-vc-')).indexOf(name), at) } : {}),
       ...(name.includes('-vc-') && !down ? { clusters: clustersOf(name, seed, names.filter((n) => n.includes('-vc-')).indexOf(name), names, at) } : {}),
