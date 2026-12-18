@@ -2,6 +2,7 @@
 //   알림은 사건 단위로 보낼 수 있고(첫 이벤트 · 확대 · 전부 복구), 화면은 사건마다 요약과 원인 후보를 보여 준다.
 //   원인 후보는 외부 전송 없이 규칙·통계로 만든 '추정' 이다(근거를 함께 싣는다).
 import { autoAssignee } from '../oncall/rotation.js';
+import { changesAround } from './changes.js';
 
 export const CORRELATION_WINDOW_MS = 10 * 60000;
 export const GROWTH_MILESTONES = [5, 20, 100, 500];
@@ -118,6 +119,20 @@ export function analyzeIncident(db, inc) {
     const n = new Set(events.filter((e) => e.kind === `breach:${m}`).map((e) => e.device_id)).size;
     if (n >= 3) hyps.push({ title: `${KIND_KO[`breach:${m}`]} 동시 초과 — 공통 부하`, confidence: 'low', evidence: [`장비 ${n}대가 비슷한 시각에 같은 지표 임계 초과`, m === 'disk' ? '공유 스토리지·로그 급증 확인' : '배치 작업·트래픽 급증·VM 몰림 확인'] });
   }
+  // 7) 변경 직후 — 영향 장비의 구성(펌웨어·OS 등 엣지가 관측한 것)이 사건 직전 2시간 안에 바뀌었으면.
+  //    포탈 등록 정보 수정(담당자·태그 등)은 장비 동작을 바꾸지 않으므로 목록에만 보이고 원인 후보로 삼지 않는다.
+  const ref = events.length ? Math.min(inc.opened_at, events[0].started_at) : inc.opened_at;
+  const recentChanges = events.length ? changesAround(db, inc, new Set(devs.map((d) => d.id)), ref) : [];
+  const before = recentChanges.filter((c) => c.affected && c.source === 'config' && c.ts <= ref);
+  if (before.length) {
+    const c = before[0]; // 영향 장비 중 가장 최근 변경
+    const gap = ref - c.ts;
+    const firstDev = first && c.deviceId === first.device_id;
+    hyps.push({ title: `변경 직후 장애: ${c.deviceName} ${c.title}`, confidence: gap <= 30 * 60000 && firstDev ? 'high' : 'medium',
+      evidence: [`사건 ${fmtDur(gap)} 전 ${c.deviceName} — ${c.title}${c.detail ? `(${c.detail})` : ''}${c.user ? ` · ${c.user}` : ''}`,
+        firstDev ? '그 장비가 사건에서 가장 먼저 이상을 보임' : `영향 장비 중 사건 전 2시간 안에 바뀐 장비 ${new Set(before.map((x) => x.deviceId)).size}대`,
+        '변경 내용을 되돌렸을 때 회복되는지, 변경 기록·작업 계획을 먼저 확인'] });
+  }
   if (!hyps.length && total === 1) {
     hyps.push({ title: `단일 장비 문제: ${first.device_name}`, confidence: 'low', evidence: ['같은 시간대에 함께 영향을 받은 장비가 없음'] });
   } else if (!hyps.length && total > 1) {
@@ -132,6 +147,7 @@ export function analyzeIncident(db, inc) {
     hypotheses: hyps,
     byKind,
     devices: devs.map((d) => ({ id: d.id, name: d.name, type: d.type, kinds: [...d.kinds], firstAt: d.firstAt })),
+    recentChanges,
     events,
   };
 }

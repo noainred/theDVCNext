@@ -67,7 +67,7 @@ export function incidentsRouter(db) {
     res.json({
       id: inc.id, corpId: c.id, corpCode: c.code, corpName: c.name, openedAt: inc.opened_at, lastEventAt: inc.last_event_at, closedAt: inc.closed_at,
       open: inc.closed_at === null, eventCount: inc.event_count, datacenter: a.datacenter, summary: a.summary, hypotheses: a.hypotheses,
-      byKind: Object.entries(a.byKind).map(([k, n]) => ({ kind: k, label: KIND_LABEL[k] || k, count: n })), devices: a.devices, events: evs,
+      byKind: Object.entries(a.byKind).map(([k, n]) => ({ kind: k, label: KIND_LABEL[k] || k, count: n })), devices: a.devices, recentChanges: a.recentChanges, events: evs,
       canManage: canManageDevices(req.user, c.id),
       assignee: inc.assignee_id ? { id: inc.assignee_id, username: db.prepare('SELECT username FROM users WHERE id = ?').get(inc.assignee_id)?.username || '(삭제된 사용자)', at: inc.assigned_at } : null,
       assignable: canManageDevices(req.user, c.id) ? assignable(c.id) : [],
