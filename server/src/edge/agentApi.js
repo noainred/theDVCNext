@@ -11,6 +11,7 @@ import { pctOrNull, numOrNull } from '../numOrNull.js';
 import { tx, now } from '../db.js';
 import { applyEvents } from './events.js';
 import { rollupWriter } from '../metrics/rollup.js';
+import { colToTags } from '../tags.js';
 import { wrap, bad, HttpError } from '../validate.js';
 
 export const MAX_REPORT_DEVICES = 20000;
@@ -69,8 +70,8 @@ export function agentApiRouter(db) {
     const policies = policiesForCorp(db, c.id);
     const dcs = db.prepare('SELECT id, code, name FROM datacenters WHERE corp_id = ? ORDER BY code').all(c.id);
     const dcCode = new Map(dcs.map((d) => [d.id, d.code]));
-    const devices = db.prepare("SELECT name, type, mgmt_address, datacenter_id FROM devices WHERE corp_id = ? AND status != 'retired' ORDER BY name").all(c.id)
-      .map((d) => ({ name: d.name, type: d.type, mgmtAddress: d.mgmt_address, datacenter: dcCode.get(d.datacenter_id) }));
+    const devices = db.prepare("SELECT name, type, mgmt_address, datacenter_id, tags FROM devices WHERE corp_id = ? AND status != 'retired' ORDER BY name").all(c.id)
+      .map((d) => ({ name: d.name, type: d.type, mgmtAddress: d.mgmt_address, datacenter: dcCode.get(d.datacenter_id), tags: colToTags(d.tags) }));
     res.json({
       corp: { code: c.code, name: c.name, status: c.status },
       agent: { name: req.agent.name },

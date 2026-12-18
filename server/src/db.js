@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS devices (
   owner TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'active',
   notes TEXT NOT NULL DEFAULT '',
+  tags TEXT NOT NULL DEFAULT '',
   created_by INTEGER,
   updated_by INTEGER,
   created_at INTEGER NOT NULL,
@@ -215,7 +216,14 @@ export function openDb(file = ':memory:') {
   db.exec('PRAGMA foreign_keys = ON;');
   if (file !== ':memory:') db.exec('PRAGMA journal_mode = WAL;');
   db.exec(SCHEMA);
+  migrate(db);
   return db;
+}
+
+/** 이미 만들어진 DB 에 나중에 생긴 열을 더한다(CREATE IF NOT EXISTS 는 열을 더하지 않는다). */
+function migrate(db) {
+  const has = (table, col) => db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col);
+  if (!has('devices', 'tags')) db.exec("ALTER TABLE devices ADD COLUMN tags TEXT NOT NULL DEFAULT ''");
 }
 
 /** fn 을 하나의 트랜잭션으로 실행한다. 던지면 ROLLBACK. */

@@ -7,6 +7,7 @@ import Table from '../../components/Table.jsx';
 import { DeviceForm } from './parts.jsx';
 import EventsTable from '../../components/EventsTable.jsx';
 import { DeviceMetrics } from '../../components/MetricsPanel.jsx';
+import { TagChips } from '../../components/Tags.jsx';
 
 const METRICS = [['cpu', 'CPU'], ['memory', '메모리'], ['disk', '디스크']];
 
@@ -87,6 +88,7 @@ export default function DevicePage({ corpId, deviceId }) {
             <dt>제조사 · 모델</dt><dd>{[d.vendor, d.model].filter(Boolean).join(' · ') || '—'}</dd>
             <dt>시리얼</dt><dd>{d.serial || '—'}</dd>
             <dt>담당자</dt><dd>{d.owner || '—'}</dd>
+            <dt>태그</dt><dd><TagChips tags={d.tags} corpId={corp.id} /></dd>
             <dt>메모</dt><dd>{d.notes || '—'}</dd>
             <dt>등록 · 수정</dt><dd>{fmtTime(d.createdAt)} · {fmtTime(d.updatedAt)}</dd>
           </dl>

@@ -1,5 +1,5 @@
 // 지표 추이 조회. 범위: readCorpOr404(범위 밖 법인 404) — 조회 전용이라 쓰기 판정은 없다.
-//   GET /api/corps/:corpId/metrics?range=24h&metric=cpu&datacenterId=   법인(또는 데이터센터) 추이 + 상위 장비
+//   GET /api/corps/:corpId/metrics?range=24h&metric=cpu&datacenterId=&tags=   법인(또는 데이터센터·태그) 추이 + 상위 장비
 //   GET /api/corps/:corpId/devices/:id/metrics?range=24h               장비 추이
 import express from 'express';
 import { requireAuth } from '../auth/access.js';
@@ -8,6 +8,7 @@ import { policiesForCorp } from '../policy/store.js';
 import { effectiveMonitoring } from '../policy/engine.js';
 import { rangeSpec, deviceSeries, corpSeries, METRICS, RANGES } from '../metrics/rollup.js';
 import { wrap, bad, notFound, intId } from '../validate.js';
+import { parseTagFilter, matchTags, colToTags } from '../tags.js';
 
 function specOf(q) {
   const range = q.range === undefined ? '24h' : String(q.range);
@@ -39,8 +40,16 @@ export function metricsRouter(db) {
       dcId = intId(req.query.datacenterId, 'datacenterId');
       if (!db.prepare('SELECT 1 FROM datacenters WHERE id = ? AND corp_id = ?').get(dcId, c.id)) throw notFound();
     }
+    const tf = parseTagFilter(req.query.tags);
+    if (tf.error) throw bad(tf.error);
+    let deviceIds = null;
+    if (dcId !== null || tf.terms.length) {
+      deviceIds = db.prepare('SELECT id, datacenter_id, tags FROM devices WHERE corp_id = ?').all(c.id)
+        .filter((d) => (dcId === null || d.datacenter_id === dcId) && matchTags(colToTags(d.tags), tf.terms)).map((d) => d.id);
+    }
     const spec = specOf(req.query);
-    res.json(withMonitoring(db, c.id, spec, corpSeries(db, c.id, spec, { metric, datacenterId: dcId })));
+    const out = corpSeries(db, c.id, spec, { metric, deviceIds });
+    res.json({ ...withMonitoring(db, c.id, spec, out), deviceCount: deviceIds === null ? null : deviceIds.length });
   }));
 
   r.get('/corps/:corpId/devices/:id(\\d+)/metrics', wrap((req, res) => {

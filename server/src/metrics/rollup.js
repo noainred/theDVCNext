@@ -75,10 +75,11 @@ export function deviceSeries(db, deviceId, spec) {
 }
 
 /** 법인 전체 추이 — 버킷별 장비 평균의 평균이 아니라 '표본 합 / 표본 수'(가중 평균) + 최대. 상위 장비 목록 포함. */
-export function corpSeries(db, corpId, spec, { top = 10, metric = 'cpu', datacenterId = null } = {}) {
+export function corpSeries(db, corpId, spec, { top = 10, metric = 'cpu', deviceIds = null } = {}) {
   const c = COL[metric] || 'cpu';
-  // 데이터센터로 좁히면 장비 표와 잇는다(롤업 표에는 데이터센터를 두지 않는다 — 장비가 옮겨 가면 과거 버킷도 새 위치로 보인다).
-  const dcJoin = datacenterId === null ? '' : ' AND m.device_id IN (SELECT id FROM devices WHERE datacenter_id = ' + Number(datacenterId) + ')';
+  // 데이터센터·태그로 좁히면 장비 id 목록으로 건넨다(롤업 표에는 데이터센터·태그를 두지 않는다 — 장비가 옮겨 가거나
+  // 태그가 바뀌면 과거 칸도 지금 기준으로 묶인다).
+  const dcJoin = deviceIds === null ? '' : ` AND m.device_id IN (SELECT value FROM json_each('${JSON.stringify(deviceIds.map(Number).filter(Number.isInteger))}'))`;
   const rows = db.prepare(`SELECT bucket, SUM(cpu_sum) cpu_sum, SUM(cpu_n) cpu_n, SUM(mem_sum) mem_sum, SUM(mem_n) mem_n,
       SUM(disk_sum) disk_sum, SUM(disk_n) disk_n, SUM(up_n) up_n, SUM(down_n) down_n
     FROM metrics_rollup m WHERE corp_id = ? AND res = ? AND bucket BETWEEN ? AND ?${dcJoin} GROUP BY bucket`).all(corpId, spec.res, spec.from, spec.to);
