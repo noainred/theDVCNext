@@ -7,11 +7,12 @@ import Table from '../../components/Table.jsx';
 import { CONF } from '../../components/IncidentsTable.jsx';
 import Postmortem from '../../components/Postmortem.jsx';
 import IncidentMetrics from '../../components/IncidentMetrics.jsx';
+import IncidentTimeline from '../../components/IncidentTimeline.jsx';
 
 /** 사건 첫 이벤트 기준 상대 시각 — '35분 전' · '3분 뒤' */
 const rel = (ms) => { const m = Math.round(Math.abs(ms) / 60000); return m === 0 ? '거의 같은 때' : ms < 0 ? `${m}분 전` : `${m}분 뒤`; };
 
-/** 사건 상세 — 요약 · 원인 후보(규칙·통계 추정과 근거) · 영향 장비 · 이벤트 순서. */
+/** 사건 상세 — 요약 · 원인 후보(규칙·통계 추정과 근거) · 타임라인(사건 메모) · 영향 장비 · 전후 지표 · 직전 변경 · 이벤트 순서 · 회고 초안. */
 export default function IncidentPage({ corpId, incidentId }) {
   const [d, setD] = useState(null);
   const [error, setError] = useState(null);
@@ -75,6 +76,7 @@ export default function IncidentPage({ corpId, incidentId }) {
           ))}
         </div>
       </Card>
+      <IncidentTimeline corpId={d.corpId} incidentId={d.id} timeline={d.timeline} canNote={d.canManage} onChange={load} />
       <Card title={`영향 장비 ${d.devices.length}대`}>
         <Table
           rows={d.devices}

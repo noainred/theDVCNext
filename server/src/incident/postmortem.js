@@ -3,6 +3,7 @@
 // 사람이 다듬어 쓰는 초안이다 — 원인을 단정하는 문장을 만들지 않는다. 시각은 요청한 IANA 시간대(기본 Asia/Seoul)로 적는다.
 import { analyzeIncident } from './incidents.js';
 import { KIND_LABEL } from '../edge/events.js';
+import { incidentTimeline } from './timeline.js';
 
 const MAX_TIMELINE = 200;
 const CONF_KO = { high: '높음', medium: '보통', low: '낮음' };
@@ -16,7 +17,7 @@ const dur = (ms) => {
   return h < 48 ? `${h}시간 ${m % 60}분` : `${Math.floor(h / 24)}일 ${h % 24}시간`;
 };
 // 마크다운 표·목록을 깨는 문자만 막는다(줄바꿈·파이프).
-const md = (s) => String(s ?? '').replace(/[\r\n]+/g, ' ').replace(/\|/g, '\\|').slice(0, 300);
+const md = (s, max = 300) => String(s ?? '').replace(/[\r\n]+/g, ' ').replace(/\|/g, '\\|').slice(0, max);
 
 export function postmortemMarkdown(db, inc, { tz = 'Asia/Seoul', at = Date.now() } = {}) {
   const fmt = new Intl.DateTimeFormat('ko-KR', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -85,6 +86,11 @@ export function postmortemMarkdown(db, inc, { tz = 'Asia/Seoul', at = Date.now()
     if (e.ended_at != null) tl.push([e.ended_at, `${what} 복구 (${dur(e.ended_at - e.started_at)})`]);
   }
   for (const n of notes) tl.push([n.created_at, `조치 기록 — ${md(n.username)}: ${md(n.text)}`]);
+  // 사건 메모·담당자 지정은 사건 타임라인과 같은 판정으로 가져온다.
+  for (const it of incidentTimeline(db, inc).items) {
+    if (it.type === 'note') tl.push([it.ts, `사건 메모 — ${md(it.user)}: ${md(it.detail, 1000)}`]);
+    else if (it.type === 'action') tl.push([it.ts, `${md(it.title)}${it.user ? ` — ${md(it.user)}` : ''}`]);
+  }
   tl.sort((x, y) => x[0] - y[0]);
   L('| 시각 | 내용 |');
   L('|---|---|');

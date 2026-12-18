@@ -188,6 +188,17 @@ CREATE TABLE IF NOT EXISTS incidents (
   notified_count INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_incidents_corp ON incidents(corp_id, closed_at);
+-- 사건 메모 — 대응 중 남기는 진행 기록(무엇을 봤고 무엇을 하기로 했나). 사건 타임라인과 회고 초안에 실린다.
+CREATE TABLE IF NOT EXISTS incident_notes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  incident_id INTEGER NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
+  corp_id INTEGER NOT NULL REFERENCES corporations(id) ON DELETE CASCADE,
+  text TEXT NOT NULL,
+  user_id INTEGER,
+  username TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_incident_notes_inc ON incident_notes(incident_id, created_at);
 -- 인사이트(주기 계산 결과 — 최신 스냅숏). 이상 탐지: 같은 시간대 평소값(중앙값·MAD) 대비. 용량 예측: 최근 30일 선형 회귀.
 CREATE TABLE IF NOT EXISTS device_anomalies (
   device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
