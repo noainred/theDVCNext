@@ -12,6 +12,7 @@ import { pctOrNull, numOrNull } from '../numOrNull.js';
 import { tx, now } from '../db.js';
 import { applyEvents } from './events.js';
 import { rollupWriter } from '../metrics/rollup.js';
+import { inletOf } from '../util/inlet.js';
 import { colToTags } from '../tags.js';
 import { sanitizeInventory, configWriter } from '../inventory/inventory.js';
 import { wrap, bad, HttpError } from '../validate.js';
@@ -37,7 +38,7 @@ const inRange = (v, lo, hi) => { const n = numOrNull(v); return n === null || n 
 export function sanitizeHardware(h) {
   if (!h || typeof h !== 'object' || Array.isArray(h)) return null;
   const comps = Array.isArray(h.components) ? h.components.slice(0, MAX_HW_COMPONENTS) : [];
-  return {
+  const out = {
     health: hs(h.health), powerState: s64(h.powerState, 16), manufacturer: s64(h.manufacturer), model: s64(h.model), serial: s64(h.serial),
     bios: s64(h.bios), bmcFirmware: s64(h.bmcFirmware), cpuCount: inRange(h.cpuCount, 0, 4096), memoryGiB: inRange(h.memoryGiB, 0, 1e6),
     powerWatts: inRange(h.powerWatts, 0, 100000), maxTempC: inRange(h.maxTempC, -50, 200), inletC: inRange(h.inletC, -50, 200), partial: h.partial === true,
@@ -45,6 +46,9 @@ export function sanitizeHardware(h) {
       kind: c.kind, name: s64(c.name) || c.kind, health: hs(c.health), reading: inRange(c.reading, -1e6, 1e7), unit: s64(c.unit, 12), threshold: inRange(c.threshold, -1e6, 1e7),
     })),
   };
+  // 옛 엣지(0.11.0 전)는 inletC 를 보내지 않는다 — 정제된 온도 센서 이름으로 채워 지표 롤업에도 쌓이게(화면 판정과 같은 함수).
+  if (out.inletC === null) out.inletC = inRange(inletOf(out), -50, 200);
+  return out;
 }
 /** vCenter 성능 카운터 정제 — 아는 필드만, 범위 밖은 null. 모두 null 이면 null. */
 export function sanitizePerf(p) {

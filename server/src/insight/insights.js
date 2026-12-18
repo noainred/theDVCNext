@@ -3,7 +3,7 @@
 // 이상 탐지(anomaly)
 //   기준: 지난 14일 1시간 칸 중 '같은 시각(UTC 시)' 의 평균값들 → 중앙값과 MAD(중앙값 절대 편차). 하루 주기 패턴을 따라간다.
 //   현재: 최근 1시간 5분 칸 표본 가중 평균. 점수 = (현재 − 중앙값) / max(1.4826·MAD, 바닥값).
-//   |점수| ≥ 4 이고 차이가 지표별 최소폭(% 지표 10%p · 온도 8°C · 전력 25%) 이상이면 이상. 같은 시각 표본이 5개 미만이면 판정하지 않는다.
+//   |점수| ≥ 4 이고 차이가 지표별 최소폭(% 지표 10%p · 온도 8°C · 흡기 4°C · 전력 25%) 이상이면 이상. 같은 시각 표본이 5개 미만이면 판정하지 않는다.
 //   이상은 이벤트·알림을 만들지 않는다(고정 임계치 알림과 겹쳐 소음이 되지 않게) — 화면에 '평소와 다름' 으로만 보인다.
 // 용량 예측(forecast)
 //   최근 30일 1시간 칸의 하루 평균으로 최소제곱 직선. 7일 이상·증가 추세·R² ≥ 0.5 일 때만 임계치·100% 도달 일수를 낸다.
@@ -19,10 +19,11 @@ import { computeClusterForecasts, storeClusterForecasts, asClusterDeviceForecast
 export const BASELINE_DAYS = 14;
 export const MIN_SAMPLES = 5;
 export const Z = 4;
-const COL = { cpu: 'cpu', memory: 'mem', disk: 'disk', temp: 'temp', power: 'power' };
+const COL = { cpu: 'cpu', memory: 'mem', disk: 'disk', temp: 'temp', power: 'power', inlet: 'inlet' };
 const PCT = new Set(['cpu', 'memory', 'disk']);
-const FLOOR = { cpu: 2, memory: 2, disk: 1, temp: 1.5, power: null }; // 전력 바닥은 중앙값의 5%
-const MIN_DIFF = (m, med) => (PCT.has(m) ? 10 : m === 'temp' ? 8 : Math.max(20, med * 0.25));
+const FLOOR = { cpu: 2, memory: 2, disk: 1, temp: 1.5, power: null, inlet: 0.5 }; // 전력 바닥은 중앙값의 5%
+// 흡기 온도는 평소 1°C 안팎으로 고르다 — 4°C 벗어나면 냉각(공조·통로) 문제일 수 있다.
+const MIN_DIFF = (m, med) => (PCT.has(m) ? 10 : m === 'temp' ? 8 : m === 'inlet' ? 4 : Math.max(20, med * 0.25));
 const FORECAST_DAYS = 30;
 const FORECAST_METRICS = ['disk', 'memory'];
 

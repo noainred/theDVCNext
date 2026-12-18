@@ -5,9 +5,9 @@ import MultiChart, { PALETTE, fmtVal } from './MultiChart.jsx';
 import { beforeDuring } from '../incidentStats.js';
 
 export const METRIC_LABEL = {
-  availability: '가용률', cpu: 'CPU', memory: '메모리', disk: '디스크', ready: 'CPU 준비율', latency: '디스크 지연', net: '네트워크', temp: '온도', power: '전력',
+  availability: '가용률', cpu: 'CPU', memory: '메모리', disk: '디스크', ready: 'CPU 준비율', latency: '디스크 지연', net: '네트워크', temp: '온도', power: '전력', inlet: '흡기 온도',
 };
-const ORDER = ['availability', 'cpu', 'memory', 'disk', 'ready', 'latency', 'net', 'temp', 'power'];
+const ORDER = ['availability', 'cpu', 'memory', 'disk', 'ready', 'latency', 'net', 'inlet', 'temp', 'power'];
 
 const hhmm = (ms) => { const x = new Date(ms); return `${String(x.getHours()).padStart(2, '0')}:${String(x.getMinutes()).padStart(2, '0')}`; };
 

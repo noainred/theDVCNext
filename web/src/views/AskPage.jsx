@@ -186,8 +186,9 @@ function DeviceRows({ rows, metric, violations }) {
           { key: 'cpu', title: 'CPU', render: (r) => <span className={metric === 'cpu' ? 'strong' : ''}>{pct(r.cpu)}</span> },
           { key: 'memory', title: '메모리', render: (r) => <span className={metric === 'memory' ? 'strong' : ''}>{pct(r.memory)}</span> },
           { key: 'disk', title: '디스크', render: (r) => <span className={metric === 'disk' ? 'strong' : ''}>{pct(r.disk)}</span> },
-          ...(rows.some((r) => r.temp !== null || r.power !== null) ? [
-            { key: 'temp', title: '온도', render: (r) => num(r.temp, '°C') },
+          ...(rows.some((r) => r.temp !== null || r.power !== null || r.inlet != null) ? [
+            { key: 'inlet', title: '흡기', render: (r) => <span className={metric === 'inlet' ? 'strong' : ''}>{num(r.inlet, '°C')}</span> },
+            { key: 'temp', title: '온도', render: (r) => <span className={metric === 'temp' ? 'strong' : ''}>{num(r.temp, '°C')}</span> },
             { key: 'power', title: '전력', render: (r) => num(r.power, 'W') },
           ] : []),
         ]),

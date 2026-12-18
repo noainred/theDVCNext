@@ -13,6 +13,7 @@ import { monitoringFor } from '../policy/engine.js';
 import { policiesForCorp, listPolicies } from '../policy/store.js';
 import { effectiveWarrantySql } from '../warranty/warranty.js';
 import { colToTags } from '../tags.js';
+import { inletOf } from '../util/inlet.js';
 
 const DAY = 86400000;
 export const SOON_DAYS = 90; // 보증·EOL '곧' 기준
@@ -239,15 +240,8 @@ export function fleetChecks(db, corps, at = Date.now()) {
   return { items: sorted.slice(0, FLEET_CHECKS_MAX), vcenters, counts, total: sorted.length, truncated: sorted.length > FLEET_CHECKS_MAX };
 }
 
-// 흡기 온도 — 엣지 0.11.0+ 는 inletC(Redfish Intake)를 보낸다. 옛 엣지 보고는 온도 센서 이름으로 찾는다(엣지 redfish.js INLET_RE 와 같은 낱말).
-const INLET_RE = /inlet|intake|ambient/i;
-/** 하드웨어 요약 → 흡기 온도(°C) | null. 못 찾으면 null(최고 온도로 대신하지 않는다 — 대부분 CPU 온도라 뜻이 다르다). */
-export function inletOf(data) {
-  if (typeof data?.inletC === 'number' && Number.isFinite(data.inletC)) return data.inletC;
-  const named = (Array.isArray(data?.components) ? data.components : [])
-    .filter((c) => c.kind === 'temp' && typeof c.reading === 'number' && Number.isFinite(c.reading) && typeof c.name === 'string' && INLET_RE.test(c.name)).map((c) => c.reading);
-  return named.length ? Math.max(...named) : null;
-}
+// 흡기 온도 판정은 util/inlet.js 하나(정제·롤업과 공유) — 기존 import 경로를 위해 다시 내보낸다.
+export { inletOf };
 
 /** Redfish 구성 요소 → 다섯 부분의 가장 나쁜 상태(ok·warn·bad, 보고 없음 null). */
 export function partsOf(data) {

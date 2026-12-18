@@ -8,7 +8,7 @@ import { TagFilter } from './Tags.jsx';
 export const RANGES = [['1h', '1시간'], ['6h', '6시간'], ['24h', '24시간'], ['7d', '7일'], ['30d', '30일']];
 const CHARTS = [['cpu', 'CPU'], ['memory', '메모리'], ['disk', '디스크']];
 // 하드웨어(Redfish)·vCenter 성능 카운터 지표 — 값이 있을 때만 그린다. 축 상한은 최대값을 보기 좋은 수로 올림.
-const HW = [['temp', '최고 온도', '°C'], ['power', '소비 전력', 'W'], ['ready', 'CPU 준비율(추정)', '%'], ['latency', '디스크 최대 지연', 'ms'], ['net', '네트워크', 'Mbps']];
+const HW = [['inlet', '흡기 온도', '°C'], ['temp', '최고 온도', '°C'], ['power', '소비 전력', 'W'], ['ready', 'CPU 준비율(추정)', '%'], ['latency', '디스크 최대 지연', 'ms'], ['net', '네트워크', 'Mbps']];
 export function niceMax(v) {
   if (!(v > 0)) return 100;
   const p = 10 ** Math.floor(Math.log10(v));

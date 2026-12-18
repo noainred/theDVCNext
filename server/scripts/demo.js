@@ -94,6 +94,8 @@ for (const c of CORPS) {
 }
 await call(admin, 'POST', '/api/policies', { name: '기본 감시', type: 'monitoring', rules: { pollIntervalSec: 300, thresholds: { cpu: 80, memory: 90, disk: 85 } } });
 await call(admin, 'POST', '/api/group-monitors', { name: '데이터센터 CPU 압박', metric: 'cpu', by: 'datacenter', agg: 'avg', op: '>', threshold: 80, forMinutes: 30 });
+// 데이터센터 흡기 온도 — ASHRAE A1 허용 상한 32°C 를 15분 넘으면(셋째 법인 첫 데이터센터 서버 01 이 합성 '흡기 높음')
+await call(admin, 'POST', '/api/group-monitors', { name: '데이터센터 흡기 온도', metric: 'inlet', by: 'datacenter', agg: 'max', op: '>', threshold: 32, forMinutes: 15 });
 await call(admin, 'POST', '/api/users', { username: 'central.viewer', password: USER_PW, globalRole: 'central_viewer', memberships: [] });
 
 // 지난 24시간, 5분마다 — 값은 demoData.js(실시간 보고 npm run demo:live 와 같은 식)
