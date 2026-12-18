@@ -515,6 +515,9 @@ function migrate(db) {
   if (!has('events', 'muted')) db.exec('ALTER TABLE events ADD COLUMN muted INTEGER NOT NULL DEFAULT 0');
   if (!has('events', 'incident_id')) db.exec('ALTER TABLE events ADD COLUMN incident_id INTEGER');
   if (!has('events', 'flapping')) db.exec('ALTER TABLE events ADD COLUMN flapping INTEGER NOT NULL DEFAULT 0');
+  if (!has('events', 'suppressed_by')) db.exec('ALTER TABLE events ADD COLUMN suppressed_by INTEGER');
+  if (!has('devices', 'upstream_id')) db.exec('ALTER TABLE devices ADD COLUMN upstream_id INTEGER');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_devices_upstream ON devices(upstream_id)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_events_incident ON events(incident_id)');
   if (!has('users', 'totp_enabled')) {
     // OTP 비밀은 secretBox 로 암호화해 둔다. pending = 등록 중(아직 코드 확인 전) 비밀. last_step = 마지막으로 받은 시간 단계(재사용 차단).

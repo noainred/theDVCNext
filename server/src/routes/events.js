@@ -7,13 +7,15 @@ import { now } from '../db.js';
 import { wrap, intId, notFound, forbidden, conflict } from '../validate.js';
 import { KIND_LABEL } from '../edge/events.js';
 
-const SELECT = `SELECT e.*, d.name AS device_name, d.type AS device_type, c.code AS corp_code, u.username AS acked_by_name
-  FROM events e JOIN devices d ON d.id = e.device_id JOIN corporations c ON c.id = e.corp_id LEFT JOIN users u ON u.id = e.acked_by`;
+const SELECT = `SELECT e.*, d.name AS device_name, d.type AS device_type, c.code AS corp_code, u.username AS acked_by_name, sd.name AS suppressed_by_name
+  FROM events e JOIN devices d ON d.id = e.device_id JOIN corporations c ON c.id = e.corp_id LEFT JOIN users u ON u.id = e.acked_by
+  LEFT JOIN events se ON se.id = e.suppressed_by LEFT JOIN devices sd ON sd.id = se.device_id`;
 
 export const eventOut = (e) => ({
   id: e.id, corpId: e.corp_id, corpCode: e.corp_code, deviceId: e.device_id, deviceName: e.device_name, deviceType: e.device_type,
   kind: e.kind, kindLabel: KIND_LABEL[e.kind] || e.kind, startedAt: e.started_at, endedAt: e.ended_at, open: e.ended_at === null,
   value: e.value, threshold: e.threshold, detail: e.detail, ackedAt: e.acked_at, ackedBy: e.acked_by_name || null, muted: !!e.muted, flapping: !!e.flapping, incidentId: e.incident_id ?? null,
+  suppressedBy: e.suppressed_by ? { eventId: e.suppressed_by, deviceName: e.suppressed_by_name || null } : null,
 });
 
 const limitOf = (q) => Math.min(Math.max(Number(q) || 200, 1), 1000);

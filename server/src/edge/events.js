@@ -22,6 +22,7 @@ import { enqueueEvents } from '../notify/notify.js';
 import { mutedMap } from '../monitor/downtime.js';
 import { assignIncident, closeIncidentIfDone } from '../incident/incidents.js';
 import { getAlerting } from '../settings.js';
+import { markSuppressed } from '../dependency/dependency.js';
 
 export const EVENT_RETENTION_MS = 90 * 24 * 3600 * 1000;
 
@@ -133,7 +134,7 @@ export function flapChecker(db, at) {
  * items: Map(name → 정제된 보고) · devices: Map(name → { id, tags[], status }) · resolve: (tags) → 감시 설정
  */
 export function applyEvents(db, corpId, items, devices, resolve, at) {
-  const openRows = db.prepare('SELECT id, device_id, kind, muted, incident_id, flapping FROM events WHERE corp_id = ? AND ended_at IS NULL').all(corpId);
+  const openRows = db.prepare('SELECT id, device_id, kind, muted, incident_id, flapping, suppressed_by FROM events WHERE corp_id = ? AND ended_at IS NULL').all(corpId);
   const byDevice = new Map();
   for (const r of openRows) {
     if (!byDevice.has(r.device_id)) byDevice.set(r.device_id, new Map());
@@ -187,7 +188,7 @@ export function applyEvents(db, corpId, items, devices, resolve, at) {
     for (const k of d.close) {
       const e = cur.get(k);
       end.run(at, e.id);
-      changes.push({ eventId: e.id, phase: 'close', muted: isMuted || !!e.muted, flap: e.flapping ? { first: false } : null, incidentClosed: closeIncidentIfDone(db, e.incident_id, at) });
+      changes.push({ eventId: e.id, phase: 'close', muted: isMuted || !!e.muted, suppressed: !!e.suppressed_by, flap: e.flapping ? { first: false } : null, incidentClosed: closeIncidentIfDone(db, e.incident_id, at) });
       closed += 1;
     }
     for (const u of d.update) {
@@ -195,8 +196,9 @@ export function applyEvents(db, corpId, items, devices, resolve, at) {
       else upd.run(u.value, u.value, cur.get(u.kind).id);
     }
   }
-  const queued = enqueueEvents(db, changes.filter((c) => !c.muted), at);
-  return { opened, closed, held, queued, mutedChanges: changes.filter((c) => c.muted).length };
+  const suppressed = markSuppressed(db, changes);
+  const queued = enqueueEvents(db, changes.filter((c) => !c.muted && !c.suppressed), at);
+  return { opened, closed, held, queued, suppressed, mutedChanges: changes.filter((c) => c.muted).length };
 }
 
 /** 보고가 끊긴 장비에 stale 이벤트를 연다(엣지가 한 번이라도 보고한 장비만). 주기적으로 부른다. */
@@ -225,7 +227,8 @@ export function sweepStale(db, at = Date.now()) {
         changes.push({ eventId, phase: 'open', muted: m, flap: f, incident: assignIncident(db, eventId, corpId, r.device_id, at) });
         opened += 1;
       }
-      enqueueEvents(db, changes.filter((c) => !c.muted), at);
+      markSuppressed(db, changes);
+      enqueueEvents(db, changes.filter((c) => !c.muted && !c.suppressed), at);
     }
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }

@@ -11,6 +11,7 @@ import {
 } from '../auth/access.js';
 import { DEVICE_TYPES, evaluateDevice, effectiveMonitoring, monitoringFor } from '../policy/engine.js';
 import { mutedMap } from '../monitor/downtime.js';
+import { upstreamError, dependencyOf } from '../dependency/dependency.js';
 import { deviceInsights } from '../insight/routes.js';
 import { loadStatusMap } from '../edge/status.js';
 import { deviceHealth } from '../edge/health.js';
@@ -63,7 +64,7 @@ const MAX_XLSX_B64 = 8 * 1024 * 1024 - 4096; // 본문 상한(8MB) 안 — 파�
 
 export const deviceOut = (d) => ({
   id: d.id, corpId: d.corp_id, datacenterId: d.datacenter_id, type: d.type, name: d.name, mgmtAddress: d.mgmt_address,
-  vendor: d.vendor, model: d.model, serial: d.serial, owner: d.owner, status: d.status, notes: d.notes, tags: colToTags(d.tags), warrantyUntil: d.warranty_until || '', eolDate: d.eol_date || '',
+  vendor: d.vendor, model: d.model, serial: d.serial, owner: d.owner, status: d.status, notes: d.notes, tags: colToTags(d.tags), warrantyUntil: d.warranty_until || '', eolDate: d.eol_date || '', upstreamId: d.upstream_id ?? null,
   createdAt: d.created_at, updatedAt: d.updated_at,
 });
 
@@ -207,6 +208,13 @@ export function corpsRouter(db) {
   }));
 
   // ── 장비 ──────────────────────────────────────────────────────
+  /** 장비 이름 목록(가벼운 응답) — 상위 장비 고르기 등 양식용. 조회 범위 안이면 누구나. */
+  r.get('/:corpId/device-names', wrap((req, res) => {
+    const c = readCorp(req);
+    res.json(db.prepare(`SELECT d.id, d.name, d.type, d.datacenter_id AS datacenterId, x.code AS dcCode FROM devices d JOIN datacenters x ON x.id = d.datacenter_id
+      WHERE d.corp_id = ? ORDER BY x.code, d.name LIMIT 5000`).all(c.id));
+  }));
+
   r.get('/:corpId/devices', wrap((req, res) => {
     const c = readCorp(req);
     const where = ['corp_id = ?'];
@@ -265,7 +273,7 @@ export function corpsRouter(db) {
     ).all(c.id, d.name);
     res.json({
       ...out, datacenter: dcOut(dc), violations: evaluateDevice(out, policies), live: st, health: deviceHealth(st, monitoring, t),
-      monitoring, muted: mutedMap(db, c.id, t).get(d.id) || null, hardware: hardwareOf(d.id), tls: tlsOut(db.prepare('SELECT * FROM device_tls WHERE device_id = ?').get(d.id), t), storage: storageOut(db.prepare('SELECT * FROM device_storage WHERE device_id = ?').get(d.id), t), network: networkOut(db.prepare('SELECT * FROM device_network WHERE device_id = ?').get(d.id), t), transfer: pendingTransfer(d.id), config: configOf(d.id), configChanges: changesFor(db, c.id, { days: 365, deviceId: d.id, limit: 50, at: t }), insights: deviceInsights(db, d.id), history, events: deviceEvents(db, d.id), canManage: canManageDevices(req.user, c.id),
+      monitoring, muted: mutedMap(db, c.id, t).get(d.id) || null, hardware: hardwareOf(d.id), tls: tlsOut(db.prepare('SELECT * FROM device_tls WHERE device_id = ?').get(d.id), t), storage: storageOut(db.prepare('SELECT * FROM device_storage WHERE device_id = ?').get(d.id), t), network: networkOut(db.prepare('SELECT * FROM device_network WHERE device_id = ?').get(d.id), t), transfer: pendingTransfer(d.id), config: configOf(d.id), configChanges: changesFor(db, c.id, { days: 365, deviceId: d.id, limit: 50, at: t }), insights: deviceInsights(db, d.id), history, events: deviceEvents(db, d.id), dependency: dependencyOf(db, d), canManage: canManageDevices(req.user, c.id),
     });
   }));
 
@@ -307,6 +315,7 @@ export function corpsRouter(db) {
       warrantyUntil: b.warrantyUntil === undefined ? (cur ? cur.warrantyUntil : '') : dateOrEmpty(b.warrantyUntil, 'warrantyUntil'),
       eolDate: b.eolDate === undefined ? (cur ? cur.eolDate : '') : dateOrEmpty(b.eolDate, 'eolDate'),
       tags: cur ? cur.tags : [],
+      upstreamId: b.upstreamId === undefined ? (cur ? cur.upstreamId : null) : (b.upstreamId === null || b.upstreamId === '' ? null : intId(b.upstreamId, 'upstreamId')),
     };
     if (b.tags !== undefined) {
       const t = normalizeTags(b.tags);
@@ -317,6 +326,8 @@ export function corpsRouter(db) {
     if (!db.prepare('SELECT 1 FROM datacenters WHERE id = ? AND corp_id = ?').get(out.datacenterId, c.id)) {
       throw bad('이 법인의 데이터센터가 아닙니다.');
     }
+    const upErr = upstreamError(db, c.id, cur ? cur.id : null, out.upstreamId);
+    if (upErr) throw bad(upErr);
     return out;
   }
 
@@ -343,9 +354,9 @@ export function corpsRouter(db) {
     try {
       info = db.prepare(
         `INSERT INTO devices (corp_id, datacenter_id, type, name, mgmt_address, vendor, model, serial, owner, status, notes, tags,
-                              created_by, updated_by, created_at, updated_at, warranty_until, eol_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                              created_by, updated_by, created_at, updated_at, warranty_until, eol_date, upstream_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(c.id, d.datacenterId, d.type, d.name, d.mgmtAddress, d.vendor, d.model, d.serial, d.owner, d.status, d.notes, tagsToCol(d.tags),
-        req.user.id, req.user.id, t, t, d.warrantyUntil, d.eolDate);
+        req.user.id, req.user.id, t, t, d.warrantyUntil, d.eolDate, d.upstreamId);
     } catch (e) { mapUnique(e, '이 법인에 같은 이름의 장비가 있습니다.'); }
     audit(db, req.user, 'device.create', { corpId: c.id, target: d.name, detail: { type: d.type, datacenterId: d.datacenterId } });
     res.status(201).json({ ...deviceOut(db.prepare('SELECT * FROM devices WHERE id = ?').get(info.lastInsertRowid)), violations: warnings });
@@ -366,8 +377,8 @@ export function corpsRouter(db) {
     try {
       db.prepare(
         `UPDATE devices SET datacenter_id = ?, type = ?, name = ?, mgmt_address = ?, vendor = ?, model = ?, serial = ?, owner = ?,
-                            status = ?, notes = ?, tags = ?, warranty_until = ?, eol_date = ?, updated_by = ?, updated_at = ? WHERE id = ?`,
-      ).run(d.datacenterId, d.type, d.name, d.mgmtAddress, d.vendor, d.model, d.serial, d.owner, d.status, d.notes, tagsToCol(d.tags), d.warrantyUntil, d.eolDate, req.user.id, now(), cur.id);
+                            status = ?, notes = ?, tags = ?, warranty_until = ?, eol_date = ?, upstream_id = ?, updated_by = ?, updated_at = ? WHERE id = ?`,
+      ).run(d.datacenterId, d.type, d.name, d.mgmtAddress, d.vendor, d.model, d.serial, d.owner, d.status, d.notes, tagsToCol(d.tags), d.warrantyUntil, d.eolDate, d.upstreamId, req.user.id, now(), cur.id);
     } catch (e) { mapUnique(e, '이 법인에 같은 이름의 장비가 있습니다.'); }
     audit(db, req.user, 'device.update', { corpId: c.id, target: d.name });
     res.json({ ...deviceOut(db.prepare('SELECT * FROM devices WHERE id = ?').get(cur.id)), violations: warnings });
@@ -444,7 +455,10 @@ export function corpsRouter(db) {
     const c = readCorp(req);
     const d = readDevice(c, req.params.id);
     needDevices(req, c);
-    db.prepare('DELETE FROM devices WHERE id = ?').run(d.id);
+    tx(db, () => {
+      db.prepare('UPDATE devices SET upstream_id = NULL WHERE upstream_id = ?').run(d.id); // 하위 장비는 상위 없음으로
+      db.prepare('DELETE FROM devices WHERE id = ?').run(d.id);
+    });
     audit(db, req.user, 'device.delete', { corpId: c.id, target: d.name });
     res.json({ ok: true });
   }));
