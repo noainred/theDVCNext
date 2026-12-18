@@ -515,6 +515,16 @@ CREATE TABLE IF NOT EXISTS api_keys (
   last_used_at INTEGER,
   last_ip TEXT NOT NULL DEFAULT ''
 );
+-- 저장한 보기(즐겨찾기) — 사용자 개인, 앱 안 경로만.
+CREATE TABLE IF NOT EXISTS saved_views (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  hash TEXT NOT NULL,
+  position INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_saved_views_user ON saved_views(user_id, position);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL,

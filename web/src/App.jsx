@@ -15,6 +15,7 @@ import ReportPage from './views/ReportPage.jsx';
 import AskPage, { AskBox } from './views/AskPage.jsx';
 import AccountPage from './views/AccountPage.jsx';
 import SloPage, { SloDetail } from './views/SloPage.jsx';
+import { StarButton } from './components/SavedViews.jsx';
 
 const useHash = () => {
   const read = () => window.location.hash.replace(/^#/, '') || '/';
@@ -34,6 +35,8 @@ const useHash = () => {
 export default function App() {
   const [me, setMe] = useState(undefined);
   const [corps, setCorps] = useState([]);
+  const [views, setViews] = useState([]);
+  const loadViews = useCallback(() => get('/api/views').then(setViews, () => setViews([])), []);
   const full = useHash();
   const [path, queryStr = ''] = full.split('?');
   const query = new URLSearchParams(queryStr);
@@ -42,9 +45,9 @@ export default function App() {
     let m;
     try { m = await get('/api/auth/me'); } catch { setMe(null); return; }
     // OTP 등록 전에는 법인 목록이 403 이므로 부르지 않는다
-    if (!m.otpEnrollmentRequired) { try { setCorps(await get('/api/corps')); } catch { setCorps([]); } }
+    if (!m.otpEnrollmentRequired) { try { setCorps(await get('/api/corps')); } catch { setCorps([]); } loadViews(); }
     setMe(m);
-  }, []);
+  }, [loadViews]);
   useEffect(() => { loadMe(); }, [loadMe]);
 
   if (me === undefined) return <div className="page muted">불러오는 중…</div>;
@@ -104,7 +107,7 @@ export default function App() {
     section = 'ask';
     view = <AskPage q={query.get('q') || ''} />;
   } else {
-    view = <Home me={me} corps={corps} />;
+    view = <Home me={me} corps={corps} views={views} onViewsChange={loadViews} />;
   }
 
   const menu = (key, href, text) => <a key={key} className={`menu ${section === key ? 'on' : ''}`} href={href}>{text}</a>;
@@ -117,6 +120,7 @@ export default function App() {
         {central && menu('policies', '#/policies', '정책')}
         {centralAdmin && menu('admin', '#/admin/users', '관리')}
         <span className="grow" />
+        <StarButton hash={`#${full}`} views={views} onChange={loadViews} />
         {section !== 'ask' && <AskBox />}
         <span className="me">
           <a href="#/account" title="내 계정 — 비밀번호·2단계 인증">{me.username} · {label(me.globalRole)}</a>
