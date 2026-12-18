@@ -15,7 +15,7 @@ import { SloResults } from './SloPage.jsx';
 
 const EXAMPLES = [
   'CPU 80% 넘는 ESXi 몇 대?', '보고 끊긴 장비', '어제 장애 이벤트', '열린 사건', '메모리 상위 10',
-  '디스크 가득 찰 장비', '평소와 다른 장비', '정책 위반 서버', 'env:prod 장애 장비', '인증서 만료 임박', '최근 30일 구성 변경', 'SLO 어때', '스토리지 용량', 'err-disabled 포트', '서비스 점검 실패',
+  '디스크 가득 찰 장비', '평소와 다른 장비', '정책 위반 서버', 'env:prod 장애 장비', '인증서 만료 임박', '보증·EOL 임박 장비', '최근 30일 구성 변경', 'SLO 어때', '스토리지 용량', 'err-disabled 포트', '서비스 점검 실패',
 ];
 const pct = (v) => (v === null || v === undefined ? '—' : `${Math.round(v * 10) / 10}%`);
 const num = (v, u) => (v === null || v === undefined ? '—' : `${Math.round(v)}${u}`);
@@ -31,6 +31,19 @@ function CertRows({ rows }) {
       { key: 'type', title: '종류', render: (r) => label(r.type) },
       { key: 'daysLeft', title: '남은 기간', render: (r) => (r.error ? '—' : daysText(r.daysLeft)) },
       { key: 'issuer', title: '발급자', render: (r) => r.error || r.issuer || '—' },
+    ]} />
+  );
+}
+const lifeText = (d, n) => (d ? <span className={n < 0 ? 'bad-text' : n <= 90 ? 'warn-inline' : ''}>{d} <span className="muted">({n < 0 ? `${-n}일 지남` : `${n}일 남음`})</span></span> : <span className="muted">—</span>);
+function LifecycleRows({ rows }) {
+  return (
+    <Table rows={rows} rowKey={(r) => r.deviceId} limit={50} empty="조건에 맞는 장비가 없습니다." columns={[
+      { key: 'corpCode', title: '법인' },
+      { key: 'name', title: '장비', render: (r) => <a href={`#/corps/${r.corpId}/devices/${r.deviceId}`}>{r.name}</a> },
+      { key: 'type', title: '종류', render: (r) => label(r.type) },
+      { key: 'dc', title: '데이터센터' },
+      { key: 'warrantyDays', title: '보증 만료', sort: (r) => r.warrantyDays, render: (r) => lifeText(r.warrantyUntil, r.warrantyDays) },
+      { key: 'eolDays', title: 'EOL', sort: (r) => r.eolDays, render: (r) => lifeText(r.eolDate, r.eolDays) },
     ]} />
   );
 }
@@ -98,7 +111,7 @@ export default function AskPage({ q }) {
   return (
     <>
       <div className="head"><div><h2>질문</h2>
-      <p className="sub muted">포탈 안에서 규칙으로 해석합니다(외부로 보내지 않음). 법인·데이터센터 코드, 장비 종류, 상태(장애·보고 끊김·임계 초과·하드웨어 이상), 지표 조건(CPU 80% 이상), 태그(env:prod), 기간(오늘·어제·지난 3시간), 개수·상위 N, 주제(인증서·구성 변경·SLO·스토리지 용량·스위치 포트·서비스 점검)를 알아듣습니다.</p></div></div>
+      <p className="sub muted">포탈 안에서 규칙으로 해석합니다(외부로 보내지 않음). 법인·데이터센터 코드, 장비 종류, 상태(장애·보고 끊김·임계 초과·하드웨어 이상), 지표 조건(CPU 80% 이상), 태그(env:prod), 기간(오늘·어제·지난 3시간), 개수·상위 N, 주제(인증서·보증·EOL·구성 변경·SLO·스토리지 용량·스위치 포트·서비스 점검)를 알아듣습니다.</p></div></div>
       <div className="asklarge"><AskBox initial={q} /></div>
       <div className="chips ask-examples">{EXAMPLES.map((x) => <a key={x} className="chip" href={`#/ask?q=${encodeURIComponent(x)}`}>{x}</a>)}</div>
       <ErrorBox error={error} />
@@ -118,6 +131,7 @@ export default function AskPage({ q }) {
               {d.topic === 'anomalies' && <AnomalyTable rows={d.rows} showCorp limit={50} />}
               {d.topic === 'forecasts' && <ForecastTable rows={d.rows} showCorp limit={50} />}
               {d.topic === 'certs' && <CertRows rows={d.rows} />}
+              {d.topic === 'lifecycle' && <LifecycleRows rows={d.rows} />}
               {d.topic === 'changes' && <ChangeRows rows={d.rows} />}
               {d.topic === 'slos' && <SloResults rows={d.rows} showSlo />}
               {d.topic === 'storage' && <StorageRows rows={d.rows} />}
