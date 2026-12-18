@@ -22,12 +22,14 @@ const VmLink = ({ r }) => <a href={`#/compute/vm${qs({ vc: r.vcenterId, key: r.k
 const SvcCell = ({ r }) => (r.service ? <a href={`#/compute/services${qs({ svc: r.service.id })}`}>{r.service.name}</a> : <span className="muted">—</span>);
 
 /** 과하게 잡힌 VM(mode 'over') · 모자란 VM('under') 표 — 용량 카드·질문이 함께 쓴다. */
-export function RightsizeTable({ rows, mode, high, limit = 15 }) {
+export function RightsizeTable({ rows, mode, high, limit = 15, compact = false }) {
   return (
     <Table rows={rows} rowKey={(r) => `${r.vcenterId}|${r.key}`} limit={limit} columns={[
       { key: 'name', title: 'VM', render: (r) => <VmLink r={r} /> },
-      { key: 'corpCode', title: '법인' },
-      { key: 'service', title: '서비스', sort: (r) => r.service?.name || '', render: (r) => <SvcCell r={r} /> },
+      ...(compact ? [] : [
+        { key: 'corpCode', title: '법인' },
+        { key: 'service', title: '서비스', sort: (r) => r.service?.name || '', render: (r) => <SvcCell r={r} /> },
+      ]),
       mode === 'under'
         ? { key: 'hotDays', title: `${high}% 넘은 날`, render: (r) => <b className="warn-text-inline">{r.hotDays}일</b> }
         : { key: 'now', title: '지금', sort: (r) => r.cpu, render: (r) => `${r.cpu ?? '—'} vCPU · ${gbOf(r.memGb)}` },
@@ -78,21 +80,22 @@ export function RightsizeCard({ corpId }) {
 
 const VERDICT = { over: ['줄여도 될 것 같습니다', 'l-info'], under: ['모자랍니다', 'l-warn'], ok: ['크기가 맞습니다', 'l-ok'], nodata: ['아직 판단하지 않습니다', 'l-info'] };
 const KST_DAY = (t) => new Date(t + 9 * 3600000).toISOString().slice(0, 10);
+/** 최근 n일 한 칸씩(KST) — 표본 없는 날도 칸을 두고 null(선을 끊는다, 못 읽은 날을 0 으로 그리지 않음). VM 화면·서비스 상세 공용. */
+export function usagePoints(days, n) {
+  const by = new Map(days.map((x) => [x.day, x]));
+  const now = Date.now();
+  return Array.from({ length: n }, (_, i) => {
+    const day = KST_DAY(now - (n - 1 - i) * DAY);
+    const x = by.get(day);
+    return { t: Date.parse(`${day}T00:00:00+09:00`), cpuAvg: x?.cpuAvg ?? null, cpuMax: x?.cpuMax ?? null, memAvg: x?.memAvg ?? null, memMax: x?.memMax ?? null, vms: x?.vms ?? null };
+  });
+}
 
 /** VM 화면 — 최근 N일 하루 평균(선)·최대(띠) 그래프 두 개와 판정 한 줄. usage = vmDetail.usage */
 export function VmUsage({ usage, cpu, memMb, power }) {
   const [hover, setHover] = useState(null);
   const th = usage.thresholds;
-  // 표본 없는 날도 칸을 둔다(빈 칸은 선을 끊는다 — 못 읽은 날을 0 으로 그리지 않음).
-  const points = useMemo(() => {
-    const by = new Map(usage.days.map((x) => [x.day, x]));
-    const now = Date.now();
-    return Array.from({ length: th.days }, (_, i) => {
-      const day = KST_DAY(now - (th.days - 1 - i) * DAY);
-      const x = by.get(day);
-      return { t: Date.parse(`${day}T00:00:00+09:00`), cpuAvg: x?.cpuAvg ?? null, cpuMax: x?.cpuMax ?? null, memAvg: x?.memAvg ?? null, memMax: x?.memMax ?? null };
-    });
-  }, [usage, th.days]);
+  const points = useMemo(() => usagePoints(usage.days, th.days), [usage, th.days]);
   const v = usage.verdict;
   const memGb = memMb ? Math.round(memMb / 102.4) / 10 : null;
   if (!usage.days.length) {

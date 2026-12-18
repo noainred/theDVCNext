@@ -6,6 +6,7 @@ import { SloBadge, Budget, pctText as sloPct, burnText } from './SloPage.jsx';
 import TrendChart from '../components/TrendChart.jsx';
 import { niceMax } from '../components/MultiChart.jsx';
 import { ChangeList, KIND_LABEL } from '../components/VmChanges.jsx';
+import { RightsizeTable, usagePoints } from '../components/Rightsize.jsx';
 
 // 컴퓨팅 › 서비스 — 여러 종류의 서버(VM · 물리 서버 · 스토리지 …)를 업무 단위로 한 화면에.
 // 목록: 서비스 카드(구성원 칸 — VM 은 원, 물리 장비는 네모) · 서비스 미지정 VM 묶음('서비스로 만들기').
@@ -504,6 +505,45 @@ function MaintBox({ s, m, canWrite, onChanged }) {
 
 const CHG_ORDER = ['added', 'removed', 'power', 'host', 'cpu', 'mem', 'storage', 'name'];
 /** 최근 7일 구성원 VM 변경 — 서버가 지금 소속 규칙으로 법인 기록을 거른 것(빠진 VM 도 이름·직접 지정으로 맞춤). */
+/** 자원 사용 — 구성원 VM 의 최근 30일 사용률(vCPU·메모리 가중) · 크기를 맞출 VM. 계산은 서버(service/usage.js), 판정은 용량 화면과 같다. */
+function UsageBox({ u }) {
+  const [hover, setHover] = useState(null);
+  const th = u.thresholds; const t = u.totals;
+  const points = useMemo(() => usagePoints(u.days, th.days), [u, th.days]);
+  if (!t.vmsOn) return null;
+  const last = u.days[u.days.length - 1];
+  return (
+    <div className="svc-hist">
+      <div className="svc-hist-h">
+        <b>자원 사용</b><span className="muted small">켜진 VM {n0(t.vmsOn)}대 중 표본 있는 VM {n0(t.withSamples)}대 · 최근 {th.days}일</span>
+        {(t.over > 0 || t.under > 0) && (
+          <span className="svc-hist-pct small">
+            {t.over > 0 && <span>줄일 수 있음 <b>VM {t.over}대</b> · vCPU {t.reclaimVcpu} · 메모리 {t.reclaimMemGb}GB</span>}
+            {t.under > 0 && <span className="warn-text-inline">모자람 <b>VM {t.under}대</b></span>}
+          </span>
+        )}
+      </div>
+      {!u.days.length
+        ? <p className="muted small" style={{ margin: 0 }}>아직 사용률 표본이 없습니다 — 엣지 0.10.0 이상이 VM 목록과 함께 켜진 VM 의 CPU·활성 메모리 사용률을 보냅니다.</p>
+        : (
+          <div className="trends">
+            <TrendChart title="CPU (vCPU 가중)" points={points} valueKey="cpuAvg" maxKey="cpuMax" resolutionSec={86400} hover={hover} onHover={setHover} gap={1}
+              summary={<>마지막 날 평균 <b>{last?.cpuAvg == null ? '—' : `${last.cpuAvg}%`}</b></>} />
+            <TrendChart title="활성 메모리 (설정 메모리 가중)" points={points} valueKey="memAvg" maxKey="memMax" resolutionSec={86400} hover={hover} onHover={setHover} gap={1}
+              summary={<>마지막 날 평균 <b>{last?.memAvg == null ? '—' : `${last.memAvg}%`}</b></>} />
+          </div>
+        )}
+      {u.over.length > 0 && <><h4 className="sub-h">과하게 잡힌 VM{t.over > u.over.length ? ` — 되찾는 양 큰 순 ${u.over.length}대 (전체 ${t.over}대)` : ''}</h4><RightsizeTable rows={u.over} mode="over" high={th.high} limit={5} compact /></>}
+      {u.under.length > 0 && <><h4 className="sub-h">모자란 VM</h4><RightsizeTable rows={u.under} mode="under" high={th.high} limit={5} compact /></>}
+      {t.judged > 0 && !t.over && !t.under && <p className="muted small" style={{ margin: '4px 0 0' }}>판단한 VM {t.judged}대는 모두 크기가 맞습니다.</p>}
+      <p className="muted small" style={{ margin: '4px 0 0' }}>
+        지금 구성원 기준입니다. 선 = 그날 VM 평균을 vCPU(메모리는 설정 메모리)로 가중한 값, 띠 위쪽 = VM 마다의 하루 최대를 같은 식으로 더한 값(모두 같은 때 가장 바빴다고 본 상한).
+        크기 판단은 표본 있는 날 {th.minDays}일 이상인 켜진 VM 만이고 기준은 <a href="#/capacity">용량 › VM 크기 맞추기</a>와 같습니다{t.noData ? ` — 표본 부족 ${t.noData}대` : ''}.
+      </p>
+    </div>
+  );
+}
+
 function ChangesBox({ c }) {
   const [all, setAll] = useState(false);
   const rows = all ? c.rows : c.rows.slice(0, 6);
@@ -656,6 +696,7 @@ function ServiceDetail({ id, onBack }) {
         <StatusHistory id={s.id} />
         {d.changes && <ChangesBox c={d.changes} />}
         <SizeTrend id={s.id} />
+        {d.usage && <UsageBox u={d.usage} />}
         {focus && <div className="svc-focus small">밝게 보는 중: <b>{focus.kind === 'host' ? s.hosts.find((h) => h.key === focus.key)?.name : s.datastores.find((x) => x.focusKey === focus.key)?.name}</b> <button type="button" className="link-btn" onClick={() => setFocus(null)}>모두 보기</button></div>}
         <div className="svc-lanes">
           <div className="svc-lane">
