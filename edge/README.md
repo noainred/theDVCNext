@@ -26,6 +26,7 @@ CENTRAL_URL=https://dvc.example.com AGENT_TOKEN=dvce_xxx node edge/agent.js
 | `RF_DEADLINE_MS` | 60000 | BMC 1대 수집 전체 시한 |
 | `STORAGE_FILE` | — | 스토리지(Dell Unity · PowerStore) REST 접속 정보 JSON(아래). 있으면 용량·상태를 읽는다 |
 | `ST_DEADLINE_MS` | 60000 | 스토리지 1대 수집 전체 시한 |
+| `SNMP_FILE` | — | SNMP v2c 대상 JSON(아래). 있으면 표준 MIB 로 CPU·메모리·디스크·포트·재부팅을 읽는다 |
 | `NETWORK_FILE` | — | 스위치(Arista eAPI · Cisco NX-API) 접속 정보 JSON(아래). 있으면 포트·오류·환경을 읽는다 |
 | `NET_DEADLINE_MS` | 60000 | 스위치 1대 수집 전체 시한 |
 | `HTTP_CHECK` | — | `0` 이면 서비스 점검(HTTP)을 하지 않는다 |
@@ -123,6 +124,23 @@ vCenter 에 없는 장비는 관리 주소 TCP 도달 여부로 판단합니다.
 - 포트는 물리 포트(Ethernet·Management)만 셉니다: up · down(케이블 없음 등) · 관리자 끔 · err-disabled.
 - 오류 카운터는 누적값이라 엣지가 직전 값을 기억해 **직전 수집 이후 증가분**만 보냅니다. 엣지를 다시 켠 첫 회와 카운터가 줄어든 경우(재부팅·clear)는 '모름'.
 - 실제 스위치로는 아직 시험하지 않았습니다(벤더 API 문서 기준 + 가짜 서버로 시험).
+
+## SNMP v2c 수집(UPS·방화벽·일반 스위치·서버)
+
+전용 API 가 없는 장비는 `SNMP_FILE` 로 표준 MIB 만 읽습니다(벤더 MIB 는 읽지 않습니다).
+
+```json
+[
+  { "device": "kr-fw-01", "host": "10.1.0.5", "communityEnv": "SNMP_COMMUNITY" },
+  { "device": "kr-ups-01", "host": "10.1.0.9", "port": 161, "community": "읽기전용-커뮤니티" }
+]
+```
+
+- `SNMPv2-MIB` 시스템 그룹(응답 = 정상, 업타임이 줄면 '재부팅 감지') · `HOST-RESOURCES-MIB` hrProcessorLoad(CPU 평균)·hrStorage(메모리 = RAM, 디스크 = 가장 찬 고정 디스크) · `IF-MIB` ifAdminStatus·ifOperStatus(관리자가 켠 포트의 up/down).
+- 장비에는 **읽기 전용** 커뮤니티와 엣지 주소만 허용하는 ACL 을 두세요. 커뮤니티는 파일 대신 `communityEnv`(환경 변수 이름)로 줄 수 있습니다.
+- v2c 는 커뮤니티가 틀려도 응답이 없어 '인증 실패' 와 '응답 없음' 을 구별하지 못합니다. 요청마다 2초 시한·한 번 재시도, 장비당 20초(`SNMP_DEADLINE_MS`).
+- 값이 없는 표(예: 네트워크 장비의 hrStorage)는 '일부 못 읽음' 으로 남기고 그 칸은 비웁니다. vCenter·Redfish 결과가 있는 장비는 그쪽을 씁니다.
+- 실제 장비로는 아직 시험하지 않았습니다(RFC 3416·1213·2790·2863 기준 + 같은 BER 로 만든 가짜 에이전트로 시험). SNMPv3 는 아직 없습니다.
 
 ## 서비스 점검(HTTP)
 
