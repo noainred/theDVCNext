@@ -334,6 +334,7 @@ CREATE TABLE IF NOT EXISTS notify_outbox (
 );
 CREATE INDEX IF NOT EXISTS idx_outbox_due ON notify_outbox(status, next_at);
 CREATE INDEX IF NOT EXISTS idx_outbox_created ON notify_outbox(created_at);
+CREATE INDEX IF NOT EXISTS idx_outbox_channel ON notify_outbox(channel_id, status, id);
 CREATE INDEX IF NOT EXISTS idx_outbox_channel_sent ON notify_outbox(channel_id, status, sent_at);
 CREATE TABLE IF NOT EXISTS audit_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

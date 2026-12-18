@@ -114,6 +114,7 @@ export default function NotifyAdmin({ corps, canEdit }) {
             { key: 'tags', title: '태그 범위', sort: (c) => c.tagFilter || null, render: (c) => (c.tagFilter ? <code>{c.tagFilter}</code> : '—') },
             { key: 'target', title: '대상', sort: (c) => (c.targetAll ? '' : c.targetCorpIds.map(corpCode).join(',')), render: (c) => (c.targetAll ? '전 법인' : c.targetCorpIds.map(corpCode).join(', ')) },
             { key: 'enabled', title: '상태', render: (c) => (c.enabled ? <span className="badge good">사용</span> : <span className="badge">중지</span>) },
+            { key: 'health', title: '전송', sort: (c) => ({ failing: 0, ok: 1, idle: 2 }[c.health?.state] ?? 3), render: (c) => <ChannelHealth h={c.health} /> },
             ...(canEdit ? [{
               key: 'act', title: '', nosort: true,
               render: (c) => (
@@ -180,4 +181,19 @@ function FlapSettings({ canEdit }) {
       )}
     </Card>
   );
+}
+
+/** 채널 전송 상태 — 최근 끝난 전송이 실패면 빨간 배지와 오류, 24시간 성공·실패 수. */
+function ChannelHealth({ h }) {
+  if (!h) return '—';
+  const counts = `24시간 ${h.sent24h}건${h.failed24h ? ` · 실패 ${h.failed24h}` : ''}`;
+  if (h.state === 'failing') {
+    return (
+      <span title={`${h.lastError}${h.lastSentAt ? `\n마지막 성공 ${fmtTime(h.lastSentAt)}` : '\n성공한 적 없음'}`}>
+        <span className="badge bad">{h.retrying ? '재시도 중' : '실패 중'}</span> <span className="muted small">{h.lastError.slice(0, 40)}</span>
+      </span>
+    );
+  }
+  if (h.state === 'idle') return <span className="muted small">보낸 적 없음</span>;
+  return <span className="muted small" title={`마지막 성공 ${fmtTime(h.lastSentAt)}`}>정상 · {counts}</span>;
 }
