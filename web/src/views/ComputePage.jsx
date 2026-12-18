@@ -348,7 +348,7 @@ function VmPage({ vcId, vmKey }) {
         </div>
         <p className="muted small" style={{ margin: '4px 0 0' }}>{vcenter.corpCode} › {vcenter.datacenterCode} · {vcenter.name} · VM 키 {vm.key} · 포탈이 처음 본 때 {fmtTime(vm.firstSeenAt)} · 마지막 목록 {fmtTime(vm.updatedAt)}</p>
       </section>
-      {d.checks.length ? d.checks.map((x, i) => <div key={i} className={`svc-insight l-${x.level}`}><span className="svc-ins-tag">{LEVEL_TAG[x.level]}</span><span>{x.text}</span></div>)
+      {d.checks.length ? d.checks.map((x, i) => <div key={i} className={`svc-insight l-${x.level}`}><span className="svc-ins-tag">{LEVEL_TAG[x.level]}</span><span>{x.text}{x.spread && d.service && <> <a href={`#/compute/services${q({ svc: d.service.id })}`}>나눌 곳 제안 보기 →</a></>}</span></div>)
         : <div className="svc-insight l-ok"><span className="svc-ins-tag">정상</span><span>놓인 곳·저장소·같은 역할 배치·점검 항목 모두 이상 없습니다.</span></div>}
       <div className="vm-grid">
         <section className="card">

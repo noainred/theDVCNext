@@ -1,6 +1,6 @@
 // 서비스 API — 컴퓨팅 › 서비스.
 //   GET    /api/services?corpId=     목록(나쁜 순) + 서비스 미지정 VM 묶음 후보 + 쓸 수 있는 법인
-//   GET    /api/services/:id         상세(역할 · 실행 위치 · 저장소 · 살펴볼 것 · 직접 지정)
+//   GET    /api/services/:id         상세(역할 · 실행 위치 · 저장소 · 살펴볼 것 · 직접 지정 · 몰림 풀기 제안 spread)
 //   GET    /api/services/:id/history?days=1|7|30  상태 기록(구간 · 상태별 시간 · 바뀐 때)
 //   GET    /api/services/names?corpId=  그 법인 서비스 이름만(쓰는 서비스 고르기용)
 //   GET    /api/services/slos?corpId=   가용성 목표를 정한 서비스만 — SLO 결과(SLO 화면용, 구성원 판정 없이 가볍게)
@@ -20,6 +20,7 @@ import {
 } from './services.js';
 import { stripsFor, serviceHistory, ALERT_LEVELS } from './history.js';
 import { serviceSlos, sloTargetOf, sloDaysInput } from './slo.js';
+import { spreadPlans } from './spread.js';
 
 /** 이름 → 키 후보(영문 소문자·숫자·_ . -). 한글뿐이면 빈 문자열. 정규식 반복 없이 한 글자씩. */
 export function slugOf(name) {
@@ -198,7 +199,7 @@ export function serviceRouter(db) {
     const corp = db.prepare('SELECT id, code, name FROM corporations WHERE id = ?').get(row.corp_id);
     const svc = buildServices(db, [corp], Date.now(), { onlyId: row.id }).services[0];
     const slo = serviceSlos(db, [row], Date.now(), { daily: true }).get(row.id) || null;
-    res.json({ service: { ...svc, slo }, pins: pinsOf(db, row.id), canWrite: canManageDevices(req.user, row.corp_id), tiers: TIERS });
+    res.json({ service: { ...svc, slo }, spread: spreadPlans(db, svc), pins: pinsOf(db, row.id), canWrite: canManageDevices(req.user, row.corp_id), tiers: TIERS });
   }));
 
   r.get('/services/:id(\\d+)/history', wrap((req, res) => {

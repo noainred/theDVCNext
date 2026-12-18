@@ -330,6 +330,48 @@ const pctOf = (ms, total) => (total ? Math.round((ms / total) * 1000) / 10 : 0);
 const hm = (ms) => { const m = Math.round(ms / 60000); return m < 60 ? `${m}분` : m < 1440 ? `${Math.floor(m / 60)}시간${m % 60 ? ` ${m % 60}분` : ''}` : `${Math.floor(m / 1440)}일 ${Math.floor((m % 1440) / 60)}시간`; };
 const when = (ms, days) => new Date(ms).toLocaleString('ko-KR', days > 1 ? { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit' });
 
+/** 몰림 풀기 제안 — 서버(service/spread.js)가 고른 받을 호스트 · 안내 · PowerCLI 초안(복사만). 포탈은 VM 을 옮기지 않는다. */
+function SpreadBox({ plans, corpId }) {
+  const [open, setOpen] = useState(null);
+  const [msg, setMsg] = useState(null); // [i, text]
+  const copy = async (i, text) => {
+    try { await navigator.clipboard.writeText(text); setMsg([i, '복사했습니다.']); } catch { setOpen(i); setMsg([i, '복사하지 못했습니다 — 아래에서 직접 고르세요.']); }
+  };
+  const pctPair = (m) => (m.memPctAfter == null ? '메모리 여유 모름' : `메모리 ${m.memPctBefore}% → ${m.memPctAfter}%`);
+  return (
+    <div className="svc-hist svc-spread">
+      <div className="svc-hist-h"><b>몰림 풀기 제안</b><span className="muted small">같은 역할 VM 을 같은 클러스터의 다른 호스트로 나눕니다 — 포탈은 VM 을 옮기지 않습니다</span></div>
+      {plans.map((p, i) => (
+        <div key={`${p.vcenterId}|${p.role}`} className="spread-plan">
+          <div className="small"><b>역할 {p.role}</b> <span className="muted">— {p.host} 에 켜진 VM {p.vms.length}대{p.cluster ? ` · 클러스터 ${p.cluster}` : ''} · {p.keep} 는 그대로</span></div>
+          {p.moves.length > 0 && (
+            <ul className="spread-moves small">
+              {p.moves.map((m) => (
+                <li key={m.vm}>
+                  <a href={`#/compute/vm${q({ vc: p.vcenterId, key: m.vmKey })}`}>{m.vm}</a>
+                  <span className="muted" aria-hidden="true">→</span>
+                  {m.toDeviceId ? <a href={`#/corps/${corpId}/devices/${m.toDeviceId}`}><b>{m.to}</b></a> : <b>{m.to}</b>}
+                  <span className="muted">{pctPair(m)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {p.notes.map((n, k) => <div key={k} className="muted small">{n}</div>)}
+          {p.powercli && (
+            <div className="spread-act">
+              <button type="button" onClick={() => copy(i, p.powercli)}>PowerCLI 초안 복사</button>
+              <button type="button" className="link-btn small" onClick={() => setOpen(open === i ? null : i)}>{open === i ? '초안 접기' : '초안 보기'}</button>
+              {msg && msg[0] === i && <span className="small muted" role="status">{msg[1]}</span>}
+            </div>
+          )}
+          {open === i && <pre className="spread-code">{p.powercli}</pre>}
+        </div>
+      ))}
+      <p className="muted small" style={{ margin: 0 }}>받을 호스트는 연결됨·유지보수 아님·장애 아님 가운데, 옮긴 뒤 메모리가 90% 를 넘지 않는 곳(VM 설정 메모리로 보수적으로 셈)에서 덜 받은 곳·여유 큰 곳 순으로 골랐습니다. CPU 는 보지 않았습니다. DRS ‘VM 분리’ 규칙을 두면 DRS 가 다시 몰지 않습니다.</p>
+    </div>
+  );
+}
+
 const minText = (m) => (m >= 120 ? `${Math.round(m / 6) / 10}시간` : `${m}분`);
 /** 가용성 목표 — 가용성 · 오류 예산(분) · 소진 속도 · 일별 칸. 계산은 서버(service/slo.js)가 상태 기록으로 한다. */
 function SloBox({ slo }) {
@@ -456,6 +498,7 @@ function ServiceDetail({ id, onBack }) {
         )}
         {s.insights.map((x, i) => <div key={i} className={`svc-insight l-${x.level}`}><span className="svc-ins-tag">{x.level === 'bad' ? '문제' : x.level === 'warn' ? '주의' : '참고'}</span><span>{x.text}</span></div>)}
         {!s.insights.length && <div className="svc-insight l-ok"><span className="svc-ins-tag">정상</span><span>쏠림·장애·저장소 모두 이상 없습니다.</span></div>}
+        {d.spread?.length > 0 && <SpreadBox plans={d.spread} corpId={s.corpId} />}
         {s.slo ? <SloBox slo={s.slo} /> : d.canWrite && <p className="muted small" style={{ margin: '0 0 8px' }}>가용성 목표가 없습니다 — ‘고치기’ 에서 정하면 상태 기록으로 오류 예산을 셉니다.</p>}
         <StatusHistory id={s.id} />
         {focus && <div className="svc-focus small">밝게 보는 중: <b>{focus.kind === 'host' ? s.hosts.find((h) => h.key === focus.key)?.name : s.datastores.find((x) => x.focusKey === focus.key)?.name}</b> <button type="button" className="link-btn" onClick={() => setFocus(null)}>모두 보기</button></div>}
