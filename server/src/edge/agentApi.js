@@ -34,8 +34,30 @@ const hs = (v) => (HW_HEALTH.has(v) ? v : null);
 const s64 = (v, n = 64) => (typeof v === 'string' ? v.slice(0, n) : null);
 const inRange = (v, lo, hi) => { const n = numOrNull(v); return n === null || n < lo || n > hi ? null : n; };
 
+const LOG_SEV = new Set(['warning', 'critical']);
+export const MAX_HW_LOGS = 10;
+const CTRL_RE = /[\u0000-\u001f\u007f]/g;
+const MSGID_RE = /^[\w.:-]{1,64}$/;
+const Y2000 = 946684800000;
+/**
+ * BMC 하드웨어 기록(엣지 0.12.0+) 정제 — 경고·위험만, MAX_HW_LOGS 개, 글은 200자·제어 문자 공백, 시각은 수신 시각을 넘지 못하게 자르고
+ * 2000년 전(BMC 시계 미설정)은 null. 배열이 아니면 null(옛 엣지 · 알려진 로그 없음 = 모름) — [] 은 '읽었는데 경고 없음'.
+ */
+export function sanitizeHwLogs(list, receivedAt) {
+  if (!Array.isArray(list)) return null;
+  return list.slice(0, MAX_HW_LOGS).filter((e) => e && typeof e === 'object' && !Array.isArray(e) && LOG_SEV.has(e.severity)).map((e) => {
+    const at = numOrNull(e.at);
+    return {
+      at: at === null || at < Y2000 ? null : Math.min(Math.floor(at), receivedAt), severity: e.severity,
+      message: (typeof e.message === 'string' ? e.message.slice(0, 200) : '').replace(CTRL_RE, ' '),
+      msgId: typeof e.msgId === 'string' && MSGID_RE.test(e.msgId) ? e.msgId : null,
+      source: typeof e.source === 'string' ? e.source.slice(0, 32).replace(CTRL_RE, '') || null : null,
+    };
+  });
+}
+
 /** 엣지가 보낸 하드웨어 요약 정제 — 아는 필드만, 상한, 문자열 수치는 수로, 범위 밖은 null. */
-export function sanitizeHardware(h) {
+export function sanitizeHardware(h, receivedAt = Date.now()) {
   if (!h || typeof h !== 'object' || Array.isArray(h)) return null;
   const comps = Array.isArray(h.components) ? h.components.slice(0, MAX_HW_COMPONENTS) : [];
   const out = {
@@ -45,6 +67,7 @@ export function sanitizeHardware(h) {
     components: comps.filter((c) => c && typeof c === 'object' && HW_KINDS.has(c.kind)).map((c) => ({
       kind: c.kind, name: s64(c.name) || c.kind, health: hs(c.health), reading: inRange(c.reading, -1e6, 1e7), unit: s64(c.unit, 12), threshold: inRange(c.threshold, -1e6, 1e7),
     })),
+    logs: sanitizeHwLogs(h.logs, receivedAt),
   };
   // 옛 엣지(0.11.0 전)는 inletC 를 보내지 않는다 — 정제된 온도 센서 이름으로 채워 지표 롤업에도 쌓이게(화면 판정과 같은 함수).
   if (out.inletC === null) out.inletC = inRange(inletOf(out), -50, 200);
@@ -118,7 +141,7 @@ export function sanitizeReport(body, knownNames, receivedAt) {
       memory: pctOrNull(d.memory),
       disk: pctOrNull(d.disk),
       detail: typeof d.detail === 'string' ? d.detail.slice(0, 200) : '',
-      hardware: sanitizeHardware(d.hardware),
+      hardware: sanitizeHardware(d.hardware, receivedAt),
       perf: sanitizePerf(d.perf),
       tls: sanitizeTls(d.tls, receivedAt),
       inventory: sanitizeInventory(d.inventory),

@@ -777,6 +777,7 @@ const daysText = (days, ymd) => (ymd ? `${ymd}${days !== null ? ` (${days < 0 ? 
 function ServerPage({ id }) {
   const [d, err] = useLoad(id ? `/api/compute/servers/${encodeURIComponent(id)}` : null);
   const [allEv, setAllEv] = useState(false);
+  const [allLog, setAllLog] = useState(false);
   if (!id) return <div className="card muted">서버를 고르지 않았습니다 — 물리 서버 탭에서 서버를 누르세요.</div>;
   if (err) return <ErrorBox error={err} />;
   if (!d) return <div className="muted">불러오는 중…</div>;
@@ -883,6 +884,23 @@ function ServerPage({ id }) {
         ) : <p className="muted small" style={{ margin: 0 }}>열린 이벤트도, 최근 14일 이벤트도 없습니다.</p>}
         {d.events.length > 6 && <button type="button" className="link-btn small" onClick={() => setAllEv(!allEv)}>{allEv ? '접기' : `${d.events.length}건 모두 보기`}</button>}
       </section>
+      {d.logs !== null && d.logs !== undefined && (
+        <section className="card">
+          <h3 style={{ marginTop: 0 }}>하드웨어 기록 <span className="muted small">— BMC 이벤트 로그의 경고·위험, 새것부터(마지막 수집 {hw?.observedAt ? fmtTime(hw.observedAt) : '—'})</span></h3>
+          {d.logs.length ? (
+            <ul className="srv-events">
+              {(allLog ? d.logs : d.logs.slice(0, 5)).map((l, i) => (
+                <li key={`${l.at}|${i}`}>
+                  <span className={`badge ${HEALTH_TEXT[l.severity][1]}`}>{HEALTH_TEXT[l.severity][0]}</span>
+                  <span>{l.message || <span className="muted">(내용 없음)</span>}</span>
+                  <span className="muted small">{l.at !== null ? fmtTime(l.at) : '시각 모름'}{l.msgId ? ` · ${l.msgId}` : ''}{l.source ? ` · ${l.source}` : ''}</span>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="muted small" style={{ margin: 0 }}>BMC 이벤트 로그에 경고·위험 기록이 없습니다.</p>}
+          {d.logs.length > 5 && <button type="button" className="link-btn small" onClick={() => setAllLog(!allLog)}>{allLog ? '접기' : `${d.logs.length}건 모두 보기`}</button>}
+        </section>
+      )}
       {d.components.length > 0 && (
         <section className="card">
           <h3 style={{ marginTop: 0 }}>하드웨어 구성 요소 <span className="muted small">— {d.components.length}개, 나쁜 것 먼저</span></h3>
@@ -966,6 +984,7 @@ function ServerDetail({ s }) {
         <dt>시리얼</dt><dd>{s.serial || '—'}</dd>
         {hw && <><dt>BIOS·BMC</dt><dd>{[hw.bios, hw.bmcFirmware].filter(Boolean).join(' · ') || '—'}</dd></>}
         {hw && <><dt>온도·전력</dt><dd>{tempText(hw)}{hw.powerWatts !== null ? ` · ${hw.powerWatts}W` : ''}</dd></>}
+        {hw?.logs7d && <><dt>BMC 기록 7일</dt><dd className={hw.logs7d.critical ? 'bad-text' : hw.logs7d.warning ? 'warn-text-inline' : ''}>{hw.logs7d.critical || hw.logs7d.warning ? `위험 ${hw.logs7d.critical} · 경고 ${hw.logs7d.warning}` : '경고 없음'}</dd></>}
         <dt>보증</dt><dd className={s.warrantyDays !== null && s.warrantyDays <= 90 ? 'warn-text-inline' : ''}>{s.warrantyUntil ? `${s.warrantyUntil}${s.warrantyDays !== null ? ` (${s.warrantyDays < 0 ? `${-s.warrantyDays}일 지남` : `${s.warrantyDays}일 남음`})` : ''}` : '—'}</dd>
         <dt>EOL</dt><dd className={s.eolDays !== null && s.eolDays <= 90 ? 'warn-text-inline' : ''}>{s.eolDate ? `${s.eolDate}${s.eolDays !== null ? ` (${s.eolDays < 0 ? `${-s.eolDays}일 지남` : `${s.eolDays}일 남음`})` : ''}` : '—'}</dd>
       </dl>

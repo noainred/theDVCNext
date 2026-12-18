@@ -23,7 +23,9 @@ test('물리 서버 한 대 — 하드웨어·VM·서비스·이벤트·범위',
       { kind: 'temp', name: 'Inlet', health: 'ok', reading: 22, unit: 'C', threshold: 40 },
     ];
     t.db.prepare('INSERT INTO device_hardware (device_id, corp_id, health, data, observed_at) VALUES (?, ?, ?, ?, ?)')
-      .run(host, kr.id, 'critical', JSON.stringify({ health: 'critical', model: 'PowerEdge R660', serial: 'SV1', bios: '1.2.3', components: comps }), at);
+      .run(host, kr.id, 'critical', JSON.stringify({ health: 'critical', model: 'PowerEdge R660', serial: 'SV1', bios: '1.2.3', components: comps,
+        logs: [{ at: at - 9 * DAY, severity: 'critical', message: 'old one', msgId: null, source: 'Sel' }, { at: at - DAY, severity: 'warning', message: 'Fan 2 low', msgId: 'FAN0001', source: 'Sel' },
+          { at: at - 2 * 3600000, severity: 'critical', message: 'Power supply 2 input lost.', msgId: 'PSU0003', source: 'Sel' }] }), at);
     // 클러스터(호스트 코어·메모리)
     t.db.prepare(`INSERT INTO clusters (vcenter_id, cl_key, corp_id, name, host_count, active_count, status, hosts_json, updated_at) VALUES (?, 'c1', ?, 'prod', 1, 1, 'single', ?, ?)`)
       .run(vc, kr.id, JSON.stringify([{ name: 'kr-esx-01', connection: 'connected', maintenance: false, cores: 16, memTotalMb: 65536 }]), at);
@@ -52,6 +54,10 @@ test('물리 서버 한 대 — 하드웨어·VM·서비스·이벤트·범위',
     assert.ok(texts.some((x) => x.startsWith('warn:하드웨어 경고: Fan 2')));
     assert.ok(texts.some((x) => x.startsWith('warn:열린 이벤트 1건: CPU 임계 초과')));
     assert.ok(texts.some((x) => x.startsWith('info:보증까지 ')));
+    // BMC 하드웨어 기록 — 새것부터, 최근 7일 위험만 점검 줄에(9일 전 것은 세지 않음)
+    assert.deepEqual(d.logs.map((l) => l.message), ['Power supply 2 input lost.', 'Fan 2 low', 'old one']);
+    assert.ok(texts.includes('warn:BMC 하드웨어 기록 — 최근 7일 위험 1건: Power supply 2 input lost.'), texts.join('\n'));
+    assert.deepEqual(d.server.hw.logs7d, { critical: 1, warning: 1 });
     assert.ok(texts.some((x) => x.includes('영향받는 서비스: ERP (켜진 VM 2대)')));
     assert.deepEqual(d.services.map((x) => x.name), ['ERP']);
     // ESXi — VM(켜진 것 먼저)·서비스·마지막 표본, 호스트 할당 = 켜진 VM 설정 합 ÷ 물리
@@ -60,7 +66,7 @@ test('물리 서버 한 대 — 하드웨어·VM·서비스·이벤트·범위',
 
     // 일반 서버 — host 없음, 하드웨어 보고 없음
     const ds = (await t.call(tok.krview, 'GET', `/api/compute/servers/${srv}`)).body;
-    assert.equal(ds.host, null); assert.deepEqual(ds.components, []);
+    assert.equal(ds.host, null); assert.deepEqual(ds.components, []); assert.equal(ds.logs, null); // 기록 모름
     // 범위 — 다른 법인 404, 서버 종류 아님 404
     assert.equal((await t.call(tok.usadmin, 'GET', `/api/compute/servers/${host}`)).status, 404);
     assert.equal((await t.call(tok.krview, 'GET', `/api/compute/servers/${vc}`)).status, 404);

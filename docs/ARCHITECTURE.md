@@ -137,6 +137,13 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
   지표 롤업 `inlet_*` 열(장비·묶음 네 표)에 쌓습니다. 그래서 장비 추이('흡기 온도' 차트·CSV `inlet_c`)·지표 탐색·대시보드 위젯·묶음 감시(데이터센터 흡기 최대 등)·
   사건 전후 지표·이상 탐지(같은 시각 14일 기준, 최소폭 4°C)·질문('흡기 온도 높은 서버'·'흡기 온도 28도 이상' — '온도' 는 지금처럼 최고 온도)에서 씁니다.
   이 기능 전 기간은 흡기 값이 비어 있습니다. 데모는 '데이터센터 흡기 온도'(최대 > 32°C — ASHRAE A1 허용 상한, 15분) 감시가 PL › WAW1 에서 울립니다.
+- 하드웨어 기록(#153, 엣지 0.12.0+ `logs`): BMC 이벤트 로그(DMTF LogService · LogEntry)의 경고·위험만 새것부터 10개. 알려진 로그 이름만 읽습니다 —
+  Dell iDRAC `Sel` · HPE iLO `IML` · Lenovo XCC `PlatformLog`·`StandardLog`·`ActiveLog` · OpenBMC `EventLog`(Systems·Managers 첫 항목의 LogServices).
+  수명 주기·감사 기록(`Lclog`·`AuditLog`·iLO `IEL`)은 로그인·설정 변경이 섞여 하드웨어 원인을 가리므로 읽지 않습니다. 첫 쪽만 보고, 항목이 링크뿐이면
+  서비스 루트 `ProtocolFeaturesSupported.ExpandQuery` 가 지원할 때만 `$expand` 로 한 번 펼칩니다(항목마다 GET 하지 않음). Severity 없으면 MessageSeverity, iLO 'Caution' = 경고.
+  알려진 로그가 없거나 펼칠 수 없으면 null(모름) — [] 는 '읽었는데 경고 없음'. 중앙 `sanitizeHwLogs`: 경고·위험만·10개·글 200자·제어 문자 공백·
+  시각은 수신 시각을 넘지 못하게 자르고 2000년 전(BMC 시계 미설정)은 null·msgId 모양 검사. 물리 서버 한 대 화면 '하드웨어 기록' 카드,
+  최근 7일 위험이 있으면 점검 줄(경고), 물리 서버 탭 옆 패널 'BMC 기록 7일'(`serversView` hw.logs7d). 저장은 `device_hardware.data` 그대로(새 표 없음).
 
 ## 사건(알림 묶기 · 장애 요약 · 원인 추정)
 
