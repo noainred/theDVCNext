@@ -4,6 +4,7 @@ import { ErrorBox, Card } from '../../components/ui.jsx';
 import { CorpMetrics } from '../../components/MetricsPanel.jsx';
 import { Crumbs } from '../../components/nav.jsx';
 import { Devices } from './parts.jsx';
+import DepTree from '../../components/DepTree.jsx';
 
 /** 데이터센터 화면 — 그 데이터센터의 장비만. */
 export default function DatacenterPage({ corpId, dcId }) {
@@ -32,6 +33,7 @@ export default function DatacenterPage({ corpId, dcId }) {
       <Card title={`추이 — ${dc.code}`}>
         <CorpMetrics corpId={corp.id} datacenterId={dc.id} />
       </Card>
+      <DepTree corpId={corp.id} dcId={dc.id} />
       <Devices corp={corp} fixedDc={dc.id} />
     </>
   );
