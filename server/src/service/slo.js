@@ -5,7 +5,8 @@
 //   기록 없음(포탈 멈춤·수집 공백)은 분모에 넣지 않는다 — 못 읽은 시간은 정상도 장애도 아니다.
 //   표본 = 1분. 기간 = 최근 7·14·30일(상태 기록 보관이 30일). 소진 속도 = 최근 1시간·6시간 문제 비율 ÷ 허용 비율.
 //   coverage = 기록이 있는 시간 ÷ 기간 — 새로 만든 서비스는 기록이 짧아 가용성이 쉽게 출렁인다(화면에 함께 보인다).
-//   한계: 점검 시간 동안 '문제' 로 기록된 시간도 그대로 센다(장비 SLO 와 같음).
+//   점검 시간(구간 maint = 1, maint.js)은 가용·불가 어느 쪽에도 넣지 않는다 — maintMinutes 로 따로 보인다(기록은 있으므로 coverage 에는 든다).
+//   장비 SLO(slo/slo.js)는 아직 점검 시간도 그대로 센다.
 import { sloMath, sloTransition } from '../slo/slo.js';
 import { enqueueSlo } from '../notify/notify.js';
 import { tx } from '../db.js';
@@ -18,14 +19,15 @@ const KST = 9 * HOUR;
 
 export const sloDaysOf = (r) => (SLO_DAYS.includes(r.slo_days) ? r.slo_days : 30);
 
-/** 구간 목록 → [from, to) 안 가용·불가 ms */
-function msIn(segs, from, to) {
-  const m = { good: 0, bad: 0 };
+/** 구간 목록 → [from, to) 안 가용·불가·점검 ms(점검 구간은 상태와 관계없이 maint 에만) */
+export function msIn(segs, from, to) {
+  const m = { good: 0, bad: 0, maint: 0 };
   for (const g of segs) {
     const a = Math.max(g.s, from);
     const b = Math.min(g.e, to);
     if (b <= a) continue;
-    if (g.status === 'bad') m.bad += b - a; else m.good += b - a;
+    if (g.maint) m.maint += b - a;
+    else if (g.status === 'bad') m.bad += b - a; else m.good += b - a;
   }
   return m;
 }
@@ -53,7 +55,7 @@ export function serviceSlos(db, rows, at = Date.now(), { daily = false } = {}) {
   if (!list.length) return out;
   const maxDays = Math.max(...list.map(sloDaysOf));
   const segs = new Map(list.map((r) => [r.id, []]));
-  const q = db.prepare(`SELECT service_id AS id, status, start_at AS s, end_at AS e FROM service_status_seg
+  const q = db.prepare(`SELECT service_id AS id, status, maint, start_at AS s, end_at AS e FROM service_status_seg
     WHERE service_id IN (SELECT value FROM json_each(?)) AND end_at >= ? AND start_at <= ? ORDER BY start_at`);
   for (const g of q.all(JSON.stringify(list.map((r) => r.id)), at - maxDays * DAY, at)) segs.get(g.id).push(g);
   for (const r of list) {
@@ -65,9 +67,9 @@ export function serviceSlos(db, rows, at = Date.now(), { daily = false } = {}) {
     const { samples, ...m } = sloMath(n, r.slo_target, toSamples(msIn(s, at - HOUR, at)), toSamples(msIn(s, at - 6 * HOUR, at)));
     const res = {
       target: r.slo_target, days, ...m,
-      minutes: samples, badMinutes: n.down,
+      minutes: samples, badMinutes: n.down, maintMinutes: Math.round(win.maint / MIN),
       allowedMinutes: Math.round(((100 - r.slo_target) / 100) * samples),
-      coverage: Math.round((1000 * (win.good + win.bad)) / (days * DAY)) / 1000,
+      coverage: Math.round((1000 * (win.good + win.bad + win.maint)) / (days * DAY)) / 1000,
     };
     if (daily) res.daily = dailyOf(s, from, at);
     out.set(r.id, res);
@@ -114,17 +116,17 @@ export function refreshServiceSloStates(db, at = Date.now()) {
 }
 
 /**
- * 기간 [from, to) 서비스별 가용성(주간 리포트용) — 같은 규칙(정상·주의 = 가용, 문제 = 불가, 기록 없음 뺌).
- * ids → Map(id → { availability|null, badMinutes, coverage }). 상태 기록 보관(30일)을 넘는 기간은 기록이 없어 null.
+ * 기간 [from, to) 서비스별 가용성(주간 리포트용) — 같은 규칙(정상·주의 = 가용, 문제 = 불가, 기록 없음·점검 시간 뺌).
+ * ids → Map(id → { availability|null, badMinutes, maintMinutes, coverage }). 상태 기록 보관(30일)을 넘는 기간은 기록이 없어 null.
  */
 export function serviceAvailabilityIn(db, ids, from, to) {
   const out = new Map(ids.map((id) => [id, []]));
-  if (!ids.length || to <= from) return new Map(ids.map((id) => [id, { availability: null, badMinutes: 0, coverage: 0 }]));
-  for (const g of db.prepare(`SELECT service_id AS id, status, start_at AS s, end_at AS e FROM service_status_seg
+  if (!ids.length || to <= from) return new Map(ids.map((id) => [id, { availability: null, badMinutes: 0, maintMinutes: 0, coverage: 0 }]));
+  for (const g of db.prepare(`SELECT service_id AS id, status, maint, start_at AS s, end_at AS e FROM service_status_seg
       WHERE service_id IN (SELECT value FROM json_each(?)) AND end_at >= ? AND start_at <= ?`).all(JSON.stringify(ids), from, to)) out.get(g.id).push(g);
   return new Map(ids.map((id) => {
     const m = msIn(out.get(id), from, to);
     const n = m.good + m.bad;
-    return [id, { availability: n ? Math.round((100000 * m.good) / n) / 1000 : null, badMinutes: Math.round(m.bad / MIN), coverage: Math.round((1000 * n) / (to - from)) / 1000 }];
+    return [id, { availability: n ? Math.round((100000 * m.good) / n) / 1000 : null, badMinutes: Math.round(m.bad / MIN), maintMinutes: Math.round(m.maint / MIN), coverage: Math.round((1000 * (n + m.maint)) / (to - from)) / 1000 }];
   }));
 }

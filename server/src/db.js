@@ -801,7 +801,7 @@ CREATE TABLE IF NOT EXISTS service_deps (
 );
 CREATE INDEX IF NOT EXISTS idx_service_deps_up ON service_deps(depends_on_id);
 CREATE INDEX IF NOT EXISTS idx_service_deps_corp ON service_deps(corp_id);
--- 서비스 상태 기록 — 같은 상태가 이어지면 end_at 만 늘린다(5분 판정). 구간 사이 빈 틈 = 기록 없음. 30일 보관.
+-- 서비스 상태 기록 — 같은 상태(와 같은 점검 표시)가 이어지면 end_at 만 늘린다(5분 판정). 구간 사이 빈 틈 = 기록 없음. 30일 보관. maint 열은 아래 이전 단계에서 더한다.
 CREATE TABLE IF NOT EXISTS service_status_seg (
   id INTEGER PRIMARY KEY,
   service_id INTEGER NOT NULL REFERENCES services(id) ON DELETE CASCADE,
@@ -880,6 +880,8 @@ function migrate(db) {
   // 서비스 SLO 마지막 판정(알림용 — 바뀔 때만 적음, 목표를 바꾸면 비움)
   if (!has('services', 'slo_status')) db.exec('ALTER TABLE services ADD COLUMN slo_status TEXT');
   if (!has('services', 'slo_since')) db.exec('ALTER TABLE services ADD COLUMN slo_since INTEGER');
+  // 서비스 상태 기록 구간에 점검 표시(1 = 그 동안 서비스에 점검 시간이 걸려 있었음 — SLO·가용률에서 뺀다, service/maint.js)
+  if (!has('service_status_seg', 'maint')) db.exec('ALTER TABLE service_status_seg ADD COLUMN maint INTEGER NOT NULL DEFAULT 0');
   if (!has('events', 'muted')) db.exec('ALTER TABLE events ADD COLUMN muted INTEGER NOT NULL DEFAULT 0');
   if (!has('events', 'incident_id')) db.exec('ALTER TABLE events ADD COLUMN incident_id INTEGER');
   if (!has('events', 'flapping')) db.exec('ALTER TABLE events ADD COLUMN flapping INTEGER NOT NULL DEFAULT 0');

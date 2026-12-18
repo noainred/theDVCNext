@@ -740,14 +740,22 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
   영향 서비스(`impact.js`)는 직접 걸린 서비스 다음에 그것을 (직간접으로) 쓰는 서비스를 `via` 와 함께 붙입니다 — 알림 본문 'ERP, SHOP(간접)', 사건·장비 칩은 점선.
   화면: 목록 '의존 지도'(쓰는 쪽 왼쪽 → 쓰이는 쪽 오른쪽, 열 = 가장 긴 사용 경로 깊이, 열 안은 소비자 평균 위치, 선 색 = 쓰이는 서비스 상태) · 상세 '쓰는 서비스 / 이 서비스를 쓰는 서비스' 칩 · `GET /api/services/names?corpId=`(고르기용).
 - 서비스 알림(`alert_level` off·bad·warn, 기본 끔 — 만들기·고치기에서): 상태 기록과 같은 5분 판정에서 기준에 닿으면 한 번 열고(`[서비스 문제] KR ERP(핵심) — 사유`) 기준 아래로 내려오면 닫습니다(`[서비스 복구] … N분 동안`).
-  연 시각은 `services.alert_open_at` 에 두어 재시작해도 다시 보내지 않고, 기준을 바꾸면 조용히 닫은 뒤 다음 판정에서 새 기준으로 봅니다. 법인 전체 점검 시간에는 열지 않습니다(끝나고도 넘으면 그때 엶).
+  연 시각은 `services.alert_open_at` 에 두어 재시작해도 다시 보내지 않고, 기준을 바꾸면 조용히 닫은 뒤 다음 판정에서 새 기준으로 봅니다. 서비스에 점검 시간이 걸려 있으면(법인 전체 포함, 아래 '서비스 점검 시간') 열지 않습니다(끝나고도 넘으면 그때 엶).
   알림 종류 `service`(채널 종류에서 고름), json `service_open/close`, 포탈 링크는 그 서비스 상세. 번진 상태(상위 서비스 문제 → 주의)도 기준에 들어갑니다.
 - 서비스 SLO(`service/slo.js`, `services.slo_target`(%, null = 없음)·`slo_days` 7·14·30): 상태 기록으로 가용성을 셉니다 — 정상·주의 = 가용, 문제 = 불가, 기록 없는 시간은 분모에서 뺌(1분 = 표본 1).
   수식은 장비 SLO 의 `sloMath` 를 그대로 써서 상태(목표 미달·위험·정상·자료 없음)·남은 예산·소진 속도(1h·6h)가 같은 뜻입니다. 기록 비율(`coverage`)을 함께 내 새 서비스의 출렁임을 알 수 있게 합니다.
   목록 응답 `slo`(카드 한 줄) · 상세 `slo.daily`(KST 일별) · `GET /api/services/slos?corpId=`(목표 있는 서비스만, 구성원 판정 없이 가볍게) → SLO 화면 '서비스 SLO'·현황 SLO 카드·질문 '서비스 SLO'(SLO 주제에서 서비스 것만).
-  한계: 점검 시간의 '문제' 도 셉니다(장비 SLO 와 같음). 저장 없이 조회 때 계산합니다.
+  점검 시간(구간 `maint = 1`)은 가용·불가 어느 쪽에도 넣지 않고 `maintMinutes` 로 따로 냅니다(기록은 있으므로 `coverage` 에는 듦). 장비 SLO 는 아직 점검 시간도 셉니다. 저장 없이 조회 때 계산합니다.
   알림(`refreshServiceSloStates`, 장비 SLO 와 같은 5분 틱): 판정이 바뀌면 `services.slo_status·slo_since` 에 적고 `sloTransition` 규칙대로 종류 `slo` 채널에 보냅니다(`[SLO 목표 미달] KR 서비스 ERP …`, json `slo.serviceId`, 링크는 서비스 상세). 목표·기간을 바꾸면 상태를 비워 처음 판정으로 봅니다.
   주간 리포트: 법인마다 '서비스 가용률'(그 주·지난주·문제 시간·목표 미달, `serviceAvailabilityIn` — 같은 규칙, 문제 시간 긴 순 10개)과 하이라이트('서비스 가용률 목표 미달: …'), 합계 `servicesBelowTarget`·`servicesWithProblem`. 상태 기록 보관(30일)을 넘는 주는 '—'.
+- 서비스 점검 시간(`service/maint.js` — 새 표 없이 점검 시간 `downtimes`·반복 일정 `downtime_schedules` 를 그대로 씀): 서비스에 걸린 점검 = 법인 전체 점검,
+  또는 태그 범위에 service 태그 조건(긍정)이 있고 그 범위가 `service:<key>` 에 맞는 것('service:shop'·'service:*'·'service:shop -env:dev'; 'env:prod'·'service:shop env:prod' 는 아님).
+  서비스 상세 '점검 시간' 에서 정하면 태그 범위 `service:<key>` 인 점검 시간을 만듭니다(API 는 `POST /api/corps/:id/downtimes` 그대로 — 법인 관리자·운영자, 조회자 403·범위 밖 404) → 구성원 장비(태그 service:<key>)의 알림도 기존 규칙대로 무음.
+  VM 은 장비가 아니라 이벤트가 없고, 호스트는 여러 서비스가 같이 쓰므로 무음이 되지 않습니다. 효과는 판정을 바꾸지 않고(점검 중에도 문제는 문제로 보임) ① 서비스 알림을 열지 않음 ② 상태 기록 구간에 `maint = 1`
+  (점검 표시가 바뀌면 새 구간 — 기록 시점에 걸려 있던 점검을 적으므로 나중에 점검 시간을 지우거나 반복 일정을 바꿔도 지난 가용률은 그대로) ③ 서비스 SLO·주간 리포트 가용률에서 그 시간을 뺌(Datadog SLO 'status correction' 과 같은 뜻).
+  응답: 목록 `maint`(점검 중이면 {until, reason, downtimeId, scope corp|service})·`maintStrip`(띠 48칸 중 점검이 든 칸) · 상세 `service.maint`·`maintenance`(1회성: 진행 중·30일 안 예정·7일 안 끝남, `own` = 범위가 정확히 service:<key> — 화면에서 끝내기/취소, 다른 범위는 법인 › 운영 · 반복 일정 · `tagFilter`) ·
+  기록 `segments[].maint`·`ms.maint`·`changes[].maint/prevMaint`('점검 시작/끝'). key 를 바꾸면 범위가 정확히 `service:<옛 key>` 인 안 끝난 점검 시간·반복 일정을 같은 tx 에서 새 key 로 바꿉니다(장비 태그는 사람이 바꿈).
+  화면: 카드 '점검 중' 칩·띠 빗금, 상세 머리 '점검 중 · HH:MM까지'·'점검 시간' 상자(정하기: 시작·길이·사유, 진행 중·예정 끝내기/취소는 두 번 눌러 확인)·상태 기록 빗금·SLO '점검 N분 뺌'. 데모: US CRM 진행 중 + 사흘 전 끝남, PL ERP 내일 02:00 예정.
 - 몰림 풀기 제안(`service/spread.js`, 상세 응답 `spread`): 같은 역할의 켜진 VM 이 모두 한 호스트에 있으면 같은 클러스터의 일하는 호스트(연결됨·유지보수 아님·장애/보고 끊김 아님)로 나누는 안을 냅니다.
   옮긴 뒤 메모리 ≤ 90%(VM 설정 메모리로 보수적으로), 덜 받은 호스트 → 여유 큰 순, 원래 호스트에 1대 남김. CPU 는 보지 않습니다. DRS 꺼짐·수동/부분 자동이면 그 사실을 적습니다.
   PowerCLI 초안(`Move-VM` · `New-DrsRule -KeepTogether $false`)은 복사용 — 포탈은 vCenter 에 아무것도 보내지 않습니다. 이름에 따옴표·와일드카드·제어 문자가 있으면 그 줄은 만들지 않고(Get-VM -Name 이 와일드카드를 해석), 주석 줄의 이름은 제어 문자를 지웁니다.

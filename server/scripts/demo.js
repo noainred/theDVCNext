@@ -121,12 +121,29 @@ db.prepare('UPDATE host_maintenance SET since = ?').run(end - 5 * 86400000);
 db.prepare("UPDATE vms SET first_seen_at = ?, power_since = NULL WHERE power = 'off'").run(end - 45 * 86400000);
 // 서비스 상태 기록 지난 7일(합성) — 상태 띠를 바로 볼 수 있게. 대부분 정상에 서비스마다 주의·문제 몇 번, 마지막 몇 시간은 지금 판정 그대로.
 //   지난 구간의 사유는 '데모 합성 기록' 으로 적어 실제 판정과 섞이지 않게 한다. 그 뒤는 서버가 5분마다 이어 적는다.
+//   점검 시간(합성): US CRM 은 사흘 전 90분 '정기 배포'(끝남) + 50분 전부터 3시간 '디스크 증설'(진행 중), PL ERP 는 내일 02:00(KST) 2시간 예정.
+//   점검 시간 표(downtimes, 태그 범위 service:<key>)에 넣고, 지난 구간은 그 시간만큼 점검 표시(maint = 1)로 나눈다.
 {
-  const ins = db.prepare('INSERT INTO service_status_seg (service_id, corp_id, status, start_at, end_at, reason) VALUES (?, ?, ?, ?, ?, ?)');
+  const insSeg = db.prepare('INSERT INTO service_status_seg (service_id, corp_id, status, start_at, end_at, reason, maint) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  const insDt = db.prepare("INSERT INTO downtimes (corp_id, tag_filter, starts_at, ends_at, reason, created_by_name, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)");
   const corps = db.prepare('SELECT id, code, name FROM corporations ORDER BY id').all();
+  const kstMidnight = Math.floor((end + 9 * 3600000) / DAY) * DAY - 9 * 3600000;
   let k = 0;
   for (const c of corps) {
     for (const sv of buildServices(db, [c], end).services) {
+      const who = `${c.code}/${sv.key}`;
+      const windows = who === 'US/crm' ? [[end - 3 * DAY - 2 * 3600000, end - 3 * DAY - 0.5 * 3600000, '정기 배포'], [end - 50 * 60000, end + 130 * 60000, '디스크 증설']]
+        : who === 'PL/erp' ? [[kstMidnight + DAY + 2 * 3600000, kstMidnight + DAY + 4 * 3600000, '정기 배포']] : [];
+      for (const [from, to, why] of windows) insDt.run(c.id, `service:${sv.key}`, from, to, why, `${c.code.toLowerCase()}.admin`, Math.min(from, end) - DAY);
+      // 구간을 점검 시간 경계에서 잘라 점검 표시를 붙인다
+      const ins = { run: (id, corpId, st, a, b, reason) => {
+        if (b <= a) { insSeg.run(id, corpId, st, a, b, reason, 0); return; }
+        const cuts = [...new Set([a, b, ...windows.flatMap(([f, t]) => [f, t]).filter((x) => x > a && x < b)])].sort((x, y) => x - y);
+        for (let i = 0; i < cuts.length - 1; i += 1) {
+          const mid = (cuts[i] + cuts[i + 1]) / 2;
+          insSeg.run(id, corpId, st, cuts[i], cuts[i + 1], reason, windows.some(([f, t]) => mid >= f && mid < t) ? 1 : 0);
+        }
+      } };
       const start = end - 7 * DAY;
       // 지금 '문제' 는 합성 장애(마지막 40분, demoData.js)에서 온 것이라 그 길이만큼, '주의' 는 몇 시간째인 것으로.
       const tailFrom = end - (sv.status === 'bad' ? 40 * 60000 : (3 + k) * 3600000);

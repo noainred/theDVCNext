@@ -32,18 +32,25 @@ function Squares({ list, more }) {
   );
 }
 
-const HIST_TEXT = { ok: '정상', warn: '주의', bad: '문제', none: '기록 없음' };
-/** 지난 24시간 상태 띠(칸 = 30분, 칸 안 가장 나쁜 상태). 기록이 하나도 없으면 그리지 않는다(새 서비스 — 5분 안에 생김). */
-function Strip({ cells }) {
+const HIST_TEXT = { ok: '정상', warn: '주의', bad: '문제', none: '기록 없음', maint: '점검' };
+/** 지난 24시간 상태 띠(칸 = 30분, 칸 안 가장 나쁜 상태). 점검 시간이 든 칸은 빗금. 기록이 하나도 없으면 그리지 않는다(새 서비스 — 5분 안에 생김). */
+function Strip({ cells, maint }) {
   if (!cells.some(Boolean)) return null;
   const bad = cells.filter((c) => c === 'bad').length;
   const warn = cells.filter((c) => c === 'warn').length;
+  const mt = maint ? maint.filter(Boolean).length : 0;
+  const text = `문제 ${bad}칸 · 주의 ${warn}칸${mt ? ` · 점검 ${mt}칸` : ''}`;
   return (
-    <span className="svc-strip" role="img" aria-label={`지난 24시간 — 문제 칸 ${bad} · 주의 칸 ${warn}`} title={`지난 24시간(칸 = 30분, 그 30분 중 가장 나쁜 상태) — 문제 ${bad}칸 · 주의 ${warn}칸`}>
-      {cells.map((c, i) => <i key={i} className={`h-${c || 'none'}`} />)}
+    <span className="svc-strip" role="img" aria-label={`지난 24시간 — ${text}`} title={`지난 24시간(칸 = 30분, 그 30분 중 가장 나쁜 상태${mt ? ', 빗금 = 점검 시간' : ''}) — ${text}`}>
+      {cells.map((c, i) => <i key={i} className={`h-${c || 'none'}${maint?.[i] ? ' mt' : ''}`} />)}
     </span>
   );
 }
+
+const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
+/** 점검 끝 시각 — 오늘이면 시:분, 아니면 월/일 시:분 */
+const untilText = (ms) => new Date(ms).toLocaleString('ko-KR', sameDay(ms, Date.now()) ? { hour: '2-digit', minute: '2-digit' } : { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const maintTitle = (m) => `점검 중 — ${untilText(m.until)}까지${m.scope === 'corp' ? ' · 법인 전체 점검' : ''}${m.reason ? ` · ${m.reason}` : ''}\n서비스 알림을 열지 않고, 가용성 목표 계산에서 이 시간을 뺍니다.`;
 
 const SLO_TONE = { breached: 'bad', at_risk: 'warn', ok: 'ok', no_data: 'none' };
 const budgetShort = (b) => (b == null ? '' : b < 0 ? ' · 예산 초과' : ` · 예산 ${Math.round(b * 100)}%`);
@@ -62,9 +69,10 @@ function ServiceCard({ s, showCorp, onOpen }) {
         <b>{s.name}</b>
         {showCorp && <span className="badge">{s.corpCode}</span>}
         <span className={`svc-tier t${s.tier}`}>{s.tierText}</span>
+        {s.maint && <span className="svc-maint-chip" title={maintTitle(s.maint)}>점검 중</span>}
       </span>
       <Squares list={s.squares} more={s.moreSquares} />
-      {s.strip && <Strip cells={s.strip} />}
+      {s.strip && <Strip cells={s.strip} maint={s.maintStrip} />}
       {s.slo && <SloLine slo={s.slo} />}
       <span className="small muted">VM {n0(s.counts.vms)}{s.counts.devices > 0 && ` · 장비 ${s.counts.devices}`} · 호스트 {n0(s.counts.hosts)}{s.where.length > 0 && ` · ${s.where.join(' · ')}`}</span>
       <span className="small muted">켜진 VM vCPU {n0(s.resources.vcpuOn)} · 메모리 {n0(s.resources.memGbOn)}GB</span>
@@ -422,6 +430,77 @@ function SizeTrend({ id }) {
   );
 }
 
+const MAINT_STATE = { active: ['진행 중', 'maint'], scheduled: ['예정', ''], ended: ['끝남', ''] };
+const MAINT_DURATIONS = [[30, '30분'], [60, '1시간'], [120, '2시간'], [240, '4시간'], [480, '8시간'], [1440, '1일']];
+const span2 = (a, b) => `${when(a, 7)} ~ ${sameDay(a, b) ? when(b, 1) : when(b, 7)}`;
+/**
+ * 점검 시간 — 이 서비스에 걸리는 점검(서비스 점검 = 태그 범위 service:<key> · 법인 전체 · 반복 일정). 정하기·취소는 점검 시간 API 그대로
+ * (법인 관리자·운영자). 여기서 만든 것(own)만 여기서 취소하고, 다른 범위는 법인 › 운영에서 바꾼다. 판정·효과는 서버(service/maint.js).
+ */
+function MaintBox({ s, m, canWrite, onChanged }) {
+  const [form, setForm] = useState(null);
+  const [sure, setSure] = useState(null);
+  const [err, setErr] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const base = `/api/corps/${s.corpId}/downtimes`;
+  const open = m.items.filter((x) => x.state !== 'ended');
+  const ended = m.items.filter((x) => x.state === 'ended').slice(0, 3);
+  if (!canWrite && !m.items.length && !m.schedules.length) return null;
+  const save = async () => {
+    setErr(null); setBusy(true);
+    try {
+      await post(base, { tagFilter: m.tagFilter, durationMinutes: Number(form.duration), reason: form.reason.trim(), ...(form.start ? { startsAt: new Date(form.start).getTime() } : {}) });
+      setForm(null); onChanged();
+    } catch (x) { setErr(x); } finally { setBusy(false); }
+  };
+  const cancel = async (x) => {
+    setErr(null); setBusy(true);
+    try { await del(`${base}/${x.id}`); setSure(null); onChanged(); } catch (e) { setErr(e); } finally { setBusy(false); }
+  };
+  const row = (x) => (
+    <li key={x.id}>
+      <span className={`badge ${MAINT_STATE[x.state][1]}`}>{MAINT_STATE[x.state][0]}</span>
+      <span className="svc-maint-when">{span2(x.startsAt, x.endsAt)}</span>
+      <span className="svc-hist-why"><span className="muted">{hm(x.endsAt - x.startsAt)} · </span>{x.reason || <span className="muted">사유 없음</span>}{!x.own && <span className="muted"> · {x.scope === 'corp' ? '법인 전체 점검' : <>범위 <code className="svc-code">{x.tagFilter}</code></>}</span>}{x.createdBy && <span className="muted"> · {x.createdBy}</span>}</span>
+      <span className="svc-maint-act">
+        {canWrite && x.own && x.state !== 'ended' && (sure === x.id
+          ? <><button type="button" className="small-btn danger" disabled={busy} onClick={() => cancel(x)}>{x.state === 'active' ? '지금 끝내기' : '지우기'}</button><button type="button" className="small-btn" onClick={() => setSure(null)}>아니요</button></>
+          : <button type="button" className="small-btn" onClick={() => setSure(x.id)}>{x.state === 'active' ? '끝내기' : '취소'}</button>)}
+      </span>
+    </li>
+  );
+  return (
+    <div className="svc-hist svc-maint">
+      <div className="svc-hist-h">
+        <b>점검 시간</b>
+        {s.maint ? <span className="badge maint">점검 중 · {untilText(s.maint.until)}까지</span> : !open.length && !m.schedules.length && <span className="muted small">정한 점검 시간이 없습니다</span>}
+        <span className="grow" />
+        {canWrite && !form && <button type="button" className="small-btn" onClick={() => setForm({ start: '', duration: 60, reason: '' })}>점검 시간 정하기</button>}
+      </div>
+      <ErrorBox error={err} />
+      {form && (
+        <div className="svc-maint-form">
+          <Field label="시작(비우면 지금)"><input type="datetime-local" value={form.start} onChange={(e) => setForm({ ...form, start: e.target.value })} /></Field>
+          <Field label="길이">
+            <select value={form.duration} onChange={(e) => setForm({ ...form, duration: e.target.value })}>{MAINT_DURATIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+          </Field>
+          <Field label="사유"><input value={form.reason} maxLength={200} placeholder="예: 정기 배포" onChange={(e) => setForm({ ...form, reason: e.target.value })} /></Field>
+          <span className="svc-maint-btns"><button type="button" className="primary" disabled={busy} onClick={save}>저장</button><button type="button" onClick={() => setForm(null)}>취소</button></span>
+        </div>
+      )}
+      {(open.length > 0 || ended.length > 0) && <ul className="svc-maint-list small">{open.map(row)}{ended.map(row)}</ul>}
+      {m.schedules.length > 0 && (
+        <ul className="svc-maint-list small">
+          {m.schedules.map((x) => (
+            <li key={`s${x.id}`}><span className="badge">반복</span><span>{x.text}</span><span className="svc-hist-why">{x.reason || ''}{x.scope === 'corp' ? <span className="muted"> · 법인 전체</span> : <span className="muted"> · 범위 <code className="svc-code">{x.tagFilter}</code></span>}</span><span /></li>
+          ))}
+        </ul>
+      )}
+      <p className="muted small" style={{ margin: '6px 0 0' }}>점검 중에는 서비스 알림을 열지 않고 가용성 목표·주간 리포트 가용률에서 그 시간을 뺍니다(상태 판정은 그대로 보입니다). 구성원 장비(태그 service:{s.key})의 알림도 무음입니다. 반복 일정과 다른 범위의 점검은 <a href={`#/corps/${s.corpId}/ops`}>법인 › 운영</a>에서 정합니다 — 태그 범위 ‘service:{s.key}’ 로 정하면 이 서비스 점검이 됩니다.</p>
+    </div>
+  );
+}
+
 const minText = (m) => (m >= 120 ? `${Math.round(m / 6) / 10}시간` : `${m}분`);
 /** 가용성 목표 — 가용성 · 오류 예산(분) · 소진 속도 · 일별 칸. 계산은 서버(service/slo.js)가 상태 기록으로 한다. */
 function SloBox({ slo }) {
@@ -431,6 +510,7 @@ function SloBox({ slo }) {
       <div className="svc-hist-h">
         <b>가용성 목표 {slo.target}%</b><span className="muted small">최근 {slo.days}일</span><SloBadge s={slo.status} />
         {slo.coverage < 0.95 && <span className="muted small" title="기간 중 상태 기록이 있는 시간 — 기록이 짧으면 가용성이 쉽게 출렁입니다">기록 {Math.round(slo.coverage * 100)}%만 있음</span>}
+        {slo.maintMinutes > 0 && <span className="muted small" title="점검 시간 동안의 기록은 가용·불가 어느 쪽에도 넣지 않습니다">점검 {minText(slo.maintMinutes)} 뺌</span>}
       </div>
       <div className="svc-slo-kpis">
         <div><span className="muted small">가용성</span><b>{sloPct(slo.availability)}</b></div>
@@ -442,7 +522,7 @@ function SloBox({ slo }) {
           {slo.daily.map((x) => <span key={x.day} className={`day ${tone(x)}`} title={`${x.day} · ${x.availability == null ? '기록 없음' : `${x.availability}%`}`} />)}
         </div>
       )}
-      <p className="muted small" style={{ margin: 0 }}>정상·주의 = 가용, 문제 = 불가, 기록 없는 시간은 빼고 셉니다. 소진 속도 1× 는 기간 끝에 예산을 딱 다 쓰는 속도입니다. 점검 시간의 ‘문제’ 도 셉니다. 상태가 나빠지거나 회복되면 알림 종류 ‘SLO 상태’ 채널로 보냅니다.</p>
+      <p className="muted small" style={{ margin: 0 }}>정상·주의 = 가용, 문제 = 불가, 기록 없는 시간과 점검 시간은 빼고 셉니다. 소진 속도 1× 는 기간 끝에 예산을 딱 다 쓰는 속도입니다. 상태가 나빠지거나 회복되면 알림 종류 ‘SLO 상태’ 채널로 보냅니다.</p>
     </div>
   );
 }
@@ -459,15 +539,15 @@ function StatusHistory({ id }) {
       <div className="svc-hist-h">
         <b>상태 기록</b>
         <span className="seg" role="group" aria-label="기간">{HIST_DAYS.map(([k, l]) => <button key={k} type="button" className={days === k ? 'on' : ''} onClick={() => { setDays(k); setAll(false); }}>{l}</button>)}</span>
-        {d && <span className="svc-hist-pct small">{['ok', 'warn', 'bad', 'none'].filter((k) => d.ms[k] > 0 && (k !== 'none' || pctOf(d.ms[k], span) >= 0.1)).map((k) => <span key={k}><i className={`h-${k}`} aria-hidden="true" />{HIST_TEXT[k]} {pctOf(d.ms[k], span) || '<0.1'}%</span>)}</span>}
+        {d && <span className="svc-hist-pct small">{['ok', 'warn', 'bad', 'none', 'maint'].filter((k) => d.ms[k] > 0 && (k !== 'none' || pctOf(d.ms[k], span) >= 0.1)).map((k) => <span key={k} title={k === 'maint' ? '점검 시간이 걸려 있던 시간(빗금) — 상태별 시간과 겹칩니다' : undefined}><i className={k === 'maint' ? 'h-none mt' : `h-${k}`} aria-hidden="true" />{HIST_TEXT[k]} {pctOf(d.ms[k], span) || '<0.1'}%</span>)}</span>}
       </div>
       <ErrorBox error={err} />
       {d && (
         <>
           <div className="svc-hist-bar" role="img" aria-label={`지난 ${days}일 — 정상 ${pctOf(d.ms.ok, span)}% · 주의 ${pctOf(d.ms.warn, span)}% · 문제 ${pctOf(d.ms.bad, span)}% · 기록 없음 ${pctOf(d.ms.none, span)}%`}>
             {d.segments.filter((g) => g.to > g.from).map((g, i) => (
-              <i key={i} className={`h-${g.status}`} style={{ left: `${((g.from - d.since) / span) * 100}%`, width: `${Math.max(0.25, ((g.to - g.from) / span) * 100)}%` }}
-                title={`${HIST_TEXT[g.status]} · ${when(g.from, days)} ~ ${when(g.to, days)} (${hm(g.to - g.from)})${g.reason ? `\n${g.reason}` : ''}`} />
+              <i key={i} className={`h-${g.status}${g.maint ? ' mt' : ''}`} style={{ left: `${((g.from - d.since) / span) * 100}%`, width: `${Math.max(0.25, ((g.to - g.from) / span) * 100)}%` }}
+                title={`${HIST_TEXT[g.status]}${g.maint ? '(점검 중)' : ''} · ${when(g.from, days)} ~ ${when(g.to, days)} (${hm(g.to - g.from)})${g.reason ? `\n${g.reason}` : ''}`} />
             ))}
           </div>
           <div className="svc-hist-axis small muted"><span>{when(d.since, days)}</span><span>{when(d.since + span / 2, days)}</span><span>지금</span></div>
@@ -476,14 +556,16 @@ function StatusHistory({ id }) {
               {shown.map((c, i) => (
                 <li key={i}>
                   <span className="muted">{when(c.at, 7)}</span>
-                  <span>{c.prev ? <span className="muted">{HIST_TEXT[c.prev]} → </span> : <span className="muted">기록 시작 → </span>}<b className={`h-text-${c.status}`}>{HIST_TEXT[c.status]}</b></span>
+                  {c.prev && c.prev === c.status && c.maint !== c.prevMaint
+                    ? <span><b className="h-text-maint">{c.maint ? '점검 시작' : '점검 끝'}</b> <span className="muted">({HIST_TEXT[c.status]})</span></span>
+                    : <span>{c.prev ? <span className="muted">{HIST_TEXT[c.prev]} → </span> : <span className="muted">기록 시작 → </span>}<b className={`h-text-${c.status}`}>{HIST_TEXT[c.status]}</b>{c.maint && <span className="muted"> · 점검 중</span>}</span>}
                   <span className="svc-hist-why">{c.reason || ''}</span>
                 </li>
               ))}
             </ul>
           ) : <p className="muted small" style={{ margin: '4px 0 0' }}>이 기간에 바뀐 적이 없습니다.</p>}
           {d.changes.length > 6 && <button type="button" className="link-btn small" onClick={() => setAll(!all)}>{all ? '접기' : `바뀐 때 ${d.changes.length}${d.moreChanges ? '+' : ''}개 모두 보기`}</button>}
-          <p className="muted small" style={{ margin: '4px 0 0' }}>5분마다 판정해 적습니다 — 바뀐 시각은 앞 판정과의 사이(±5분)이고, 포탈이 판정하지 못한 동안은 '기록 없음' 입니다. 30일 보관.</p>
+          <p className="muted small" style={{ margin: '4px 0 0' }}>5분마다 판정해 적습니다 — 바뀐 시각은 앞 판정과의 사이(±5분)이고, 포탈이 판정하지 못한 동안은 '기록 없음' 입니다. 빗금은 점검 시간. 30일 보관.</p>
         </>
       )}
     </div>
@@ -526,6 +608,7 @@ function ServiceDetail({ id, onBack }) {
           <span className={`svc-tier t${s.tier}`}>{s.tierText}</span>
           <span className="muted small">{s.corpCode}{s.owner && ` · 담당 ${s.owner}`}{s.where.length > 0 && ` · ${s.where.join(' · ')}`}</span>
           <span className={`badge ${s.alertOpen ? 'bad' : ''}`} title={s.alertOpen ? `알림 열림 — ${new Date(s.alertOpen).toLocaleString('ko-KR')} 부터` : '서비스 상태 알림 기준(고치기에서 바꿈)'}>알림 {ALERT_TEXT[s.alertLevel] || '끔'}{s.alertOpen ? ' · 열림' : ''}</span>
+          {s.maint && <span className="badge maint" title={maintTitle(s.maint)}>점검 중 · {untilText(s.maint.until)}까지</span>}
           <span className="grow" />
           {d.canWrite && !editing && <button type="button" onClick={() => setEditing(true)}>고치기</button>}
           {d.canWrite && (sure
@@ -549,6 +632,7 @@ function ServiceDetail({ id, onBack }) {
         {s.insights.map((x, i) => <div key={i} className={`svc-insight l-${x.level}`}><span className="svc-ins-tag">{x.level === 'bad' ? '문제' : x.level === 'warn' ? '주의' : '참고'}</span><span>{x.text}</span></div>)}
         {!s.insights.length && <div className="svc-insight l-ok"><span className="svc-ins-tag">정상</span><span>쏠림·장애·저장소 모두 이상 없습니다.</span></div>}
         {d.spread?.length > 0 && <SpreadBox plans={d.spread} corpId={s.corpId} />}
+        {d.maintenance && <MaintBox s={s} m={d.maintenance} canWrite={d.canWrite} onChanged={reload} />}
         {s.slo ? <SloBox slo={s.slo} /> : d.canWrite && <p className="muted small" style={{ margin: '0 0 8px' }}>가용성 목표가 없습니다 — ‘고치기’ 에서 정하면 상태 기록으로 오류 예산을 셉니다.</p>}
         <StatusHistory id={s.id} />
         <SizeTrend id={s.id} />
