@@ -148,3 +148,11 @@ td .chips { flex-wrap: nowrap; }
 .strong { font-weight: 700; }
 @media (max-width: 760px) { .top .askbox { order: 10; flex-basis: 100%; margin: 0 0 8px; } .top .askbox input { width: 100%; } }
 .ask-examples .chip { font-family: inherit; }
+ol.steps { margin: 0 0 8px; padding-left: 22px; line-height: 1.7; }
+ul.facts { margin: 0; padding-left: 18px; line-height: 1.8; }
+ul.notes { list-style: none; margin: 0 0 10px; padding: 0; }
+ul.notes li { border-left: 3px solid #d0d5dd; padding: 4px 10px; margin-bottom: 8px; }
+.small { font-size: 12px; }
+.subform textarea { width: 100%; box-sizing: border-box; margin-bottom: 8px; }
+a.badge-link { text-decoration: none; }
+.warn-fact { color: #b54708; }

@@ -6,6 +6,7 @@ import { HealthBar, HealthBadge } from '../../components/health.jsx';
 import Table from '../../components/Table.jsx';
 import { Devices, Datacenters, CorpPolicies, Members, CorpAudit } from './parts.jsx';
 import Agents from './Agents.jsx';
+import Runbooks from '../Runbooks.jsx';
 import Downtimes from './Downtimes.jsx';
 import EventsTable from '../../components/EventsTable.jsx';
 import { CorpMetrics } from '../../components/MetricsPanel.jsx';
@@ -42,6 +43,7 @@ export default function CorpPage({ corpId, tab, me, tags = '' }) {
       {tab === 'ops' && (
         <>
           <Downtimes corp={corp} />
+          <Runbooks corp={corp} canCreate={corp.canManageCorp} />
           <Agents corp={corp} me={me} />
           <Members corp={corp} />
           {showAudit && <CorpAudit corp={corp} />}

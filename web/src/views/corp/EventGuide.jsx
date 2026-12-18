@@ -1,0 +1,80 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { get, post, fmtTime, label } from '../../api.js';
+import { ErrorBox, Card } from '../../components/ui.jsx';
+import { Crumbs } from '../../components/nav.jsx';
+import { ago } from '../../components/health.jsx';
+
+const dur = (from, to) => {
+  const m = Math.max(0, Math.round(((to || Date.now()) - from) / 60000));
+  return m < 60 ? `${m}분` : m < 1440 ? `${Math.round(m / 6) / 10}시간` : `${Math.round(m / 144) / 10}일`;
+};
+
+/** 장애 대응 가이드 — 이벤트 하나에 대해 상황 사실 · 운영 가이드 · 기본 점검 순서 · 조치 기록을 한 화면에. */
+export default function EventGuide({ corpId, eventId }) {
+  const [d, setD] = useState(null);
+  const [corp, setCorp] = useState(null);
+  const [error, setError] = useState(null);
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(() => get(`/api/corps/${corpId}/events/${eventId}/guide`).then(setD, setError), [corpId, eventId]);
+  useEffect(() => { load(); get(`/api/corps/${corpId}`).then(setCorp, () => {}); }, [load, corpId]);
+  if (!d) return <ErrorBox error={error} />;
+  const e = d.event;
+  const save = async () => {
+    setBusy(true); setError(null);
+    try { await post(`/api/corps/${corpId}/events/${eventId}/notes`, { text }); setText(''); await load(); } catch (err) { setError(err); } finally { setBusy(false); }
+  };
+  return (
+    <>
+      <Crumbs items={[{ text: '법인', href: '#/corps' }, { text: corp ? `${corp.code} · ${corp.name}` : e.corpCode, href: `#/corps/${corpId}` }, { text: e.deviceName, href: `#/corps/${corpId}/devices/${e.deviceId}` }, { text: `이벤트 #${e.id} 대응 가이드` }]} />
+      <div className="head">
+        <div>
+          <h2><span className={`badge ${e.kind === 'down' ? 'bad' : 'warn'}`}>{e.kindLabel}</span> {e.deviceName}</h2>
+          <p className="sub muted">
+            {label(e.deviceType)} · 발생 {fmtTime(e.startedAt)} ({ago(e.startedAt)}) · {e.open ? <b>{dur(e.startedAt)}째 진행 중</b> : `복구 ${fmtTime(e.endedAt)} (${dur(e.startedAt, e.endedAt)})`}
+            {e.value != null && ` · 값 ${Math.round(e.value * 10) / 10}%${e.threshold != null ? ` / 임계 ${e.threshold}%` : ''}`}
+            {e.detail && ` · ${e.detail}`}
+          </p>
+        </div>
+      </div>
+      <ErrorBox error={error} />
+      <Card title="지금 상황">
+        <ul className="facts">
+          {d.facts.map((f, i) => <li key={i} className={f.tone === 'warn' ? 'warn-fact' : ''}>{f.href ? <a href={f.href}>{f.text}</a> : f.text}</li>)}
+        </ul>
+      </Card>
+      {d.runbooks.map((r) => (
+        <Card key={`rb${r.id}`} title={`${r.corpId ? `${r.corpCode} 법인 가이드` : '전사 가이드'} — ${r.title}`}>
+          <ol className="steps">{r.steps.map((x, i) => <li key={i}>{x}</li>)}</ol>
+          <div className="muted small">작성 {r.updatedBy} · {fmtTime(r.updatedAt)}</div>
+        </Card>
+      ))}
+      {d.builtin.map((g) => (
+        <Card key={g.title} title={`기본 점검 순서 — ${g.title}`}>
+          <ol className="steps">{g.steps.map((x, i) => <li key={i}>{x}</li>)}</ol>
+          <div className="muted small">일반적인 첫 확인 순서입니다. 사내 절차가 있으면 정책 › 대응 가이드(전사) 또는 법인 › 운영(법인)에 등록하면 이 위에 함께 보입니다.</div>
+        </Card>
+      ))}
+      <Card title={`조치 기록 ${d.notes.length}건`}>
+        {d.notes.length === 0 && <div className="muted">아직 기록이 없습니다.</div>}
+        <ul className="notes">{d.notes.map((n) => <li key={n.id}><div>{n.text}</div><div className="muted small">{n.by} · {fmtTime(n.at)}</div></li>)}</ul>
+        {d.canNote ? (
+          <div className="subform">
+            <textarea rows={3} maxLength={2000} value={text} onChange={(x) => setText(x.target.value)} placeholder="무엇을 확인했고 무엇이 원인이었는지, 어떻게 복구했는지 — 다음 같은 이벤트의 가이드에 보입니다." aria-label="조치 기록" />
+            <div><button className="primary" disabled={busy || !text.trim()} onClick={save}>기록 남기기</button></div>
+          </div>
+        ) : <div className="muted small">조치 기록은 이 법인 관리자·운영자가 남깁니다.</div>}
+      </Card>
+      <Card title={`비슷한 과거 조치 ${d.similar.length}건`}>
+        {d.similar.length === 0 ? <div className="muted">같은 종류 장비의 같은 이벤트에 남긴 기록이 없습니다.</div> : (
+          <ul className="notes">{d.similar.map((n) => (
+            <li key={n.id}>
+              <div>{n.text}</div>
+              <div className="muted small">{n.deviceId === e.deviceId ? '이 장비' : n.deviceName} · {n.by} · {fmtTime(n.at)}{n.eventId && n.deviceId ? <> · <a href={`#/corps/${n.corpId}/events/${n.eventId}`}>이벤트 #{n.eventId}</a></> : null}</div>
+            </li>
+          ))}</ul>
+        )}
+      </Card>
+    </>
+  );
+}

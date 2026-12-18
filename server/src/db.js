@@ -203,6 +203,34 @@ CREATE TABLE IF NOT EXISTS device_forecasts (
   PRIMARY KEY (device_id, metric)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_forecasts_corp ON device_forecasts(corp_id);
+-- 조치 기록 — 이벤트에 남긴 '무엇을 했고 무엇이 원인이었나'. 이벤트가 정리(prune)돼도 지식으로 남도록 이벤트에 묶지 않는다.
+CREATE TABLE IF NOT EXISTS event_notes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  corp_id INTEGER NOT NULL REFERENCES corporations(id) ON DELETE CASCADE,
+  event_id INTEGER,
+  device_id INTEGER REFERENCES devices(id) ON DELETE SET NULL,
+  device_name TEXT NOT NULL,
+  device_type TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  text TEXT NOT NULL,
+  user_id INTEGER,
+  username TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_event_notes_kind ON event_notes(kind, device_type, created_at);
+CREATE INDEX IF NOT EXISTS idx_event_notes_event ON event_notes(event_id);
+-- 운영 가이드 — 중앙(corp_id NULL, 전 법인) 또는 법인이 등록한 이벤트별 대응 절차.
+CREATE TABLE IF NOT EXISTS runbooks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  corp_id INTEGER REFERENCES corporations(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  device_type TEXT NOT NULL DEFAULT '',
+  tag_filter TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL,
+  steps TEXT NOT NULL,
+  updated_by TEXT NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL
+);
 -- 지속 시간(forMinutes) 대기 — 조건이 처음 보인 시각. 시간이 차면 이벤트로 옮기고 지운다.
 CREATE TABLE IF NOT EXISTS pending_conditions (
   device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
