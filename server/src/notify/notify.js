@@ -57,7 +57,7 @@ export function channelOut(row, targets, plainUrl) {
   try { kinds = JSON.parse(row.kinds); } catch { kinds = []; }
   return {
     id: row.id, name: row.name, format: row.format, url: plainUrl == null ? '(읽을 수 없음 — 서버 키 확인)' : maskUrl(plainUrl), urlReadable: plainUrl != null, targetAll: !!row.target_all, targetCorpIds: targets,
-    kinds, onOpen: !!row.on_open, onClose: !!row.on_close, groupIncidents: row.group_incidents !== 0, ratePerMin: row.rate_per_min ?? 20, enabled: !!row.enabled, createdAt: row.created_at, updatedAt: row.updated_at,
+    kinds, onOpen: !!row.on_open, onClose: !!row.on_close, groupIncidents: row.group_incidents !== 0, ratePerMin: row.rate_per_min ?? 20, escalateMin: row.escalate_min ?? 0, enabled: !!row.enabled, createdAt: row.created_at, updatedAt: row.updated_at,
   };
 }
 
@@ -71,8 +71,9 @@ export function buildPayload(format, phase, ev) {
   const val = ev.value == null ? ''
     : ev.kind === 'cert' ? ` 남은 ${ev.value}일${ev.threshold != null ? `(경고 ${ev.threshold}일)` : ''}`
       : ` ${ev.value}${u}${ev.threshold != null ? `(임계 ${ev.threshold}${u})` : ''}`;
+  const tag = phase === 'escalate' ? `미확인 ${ev.unackedMin}분` : phase === 'open' ? '발생' : '복구';
   const head = phase === 'test' ? '[시험] The DVC Next 알림 채널 시험 발송입니다.'
-    : `[${phase === 'open' ? '발생' : '복구'}] ${ev.corpCode} ${ev.deviceName} — ${what}${val}${ev.detail ? ` · ${ev.detail}` : ''}`;
+    : `[${tag}] ${ev.corpCode} ${ev.deviceName} — ${what}${val}${ev.detail ? ` · ${ev.detail}` : ''}`;
   if (format === 'slack' || format === 'teams') return { text: head };
   return {
     text: head, phase,
@@ -299,4 +300,55 @@ export async function deliverDue(db, { at = Date.now(), batch = 20, fetchImpl = 
 export function pruneOutbox(db, at = Date.now()) {
   return db.prepare("DELETE FROM notify_outbox WHERE id IN (SELECT id FROM notify_outbox WHERE status != 'pending' AND created_at < ? LIMIT 5000)")
     .run(at - 30 * 24 * 3600 * 1000).changes;
+}
+
+export const ESCALATE_LOOKBACK_MS = 24 * 3600000;
+const ESCALATE_PER_RUN = 100;
+
+/**
+ * 미확인 재알림 — 채널의 escalate_min(분)이 지나도록 아무도 '확인' 하지 않고 열려 있는 이벤트를 그 채널로 한 번 더 보낸다(이벤트·채널당 한 번).
+ *   대상: 무음 아님 · 확인 안 됨 · 열린 지 escalate_min 이상 · 최근 24시간 안에 열림(재알림을 켠 순간 옛 이벤트가 한꺼번에 나가지 않게) ·
+ *         채널의 대상 법인·이벤트 종류에 맞음. 발생·복구 알림을 끈 채널도 재알림만 받을 수 있다(관리자용 채널).
+ *   사건 묶기 채널은 사건마다 한 번만(같은 사건의 다른 이벤트를 이미 재알림했으면 건너뜀).
+ * 한 번에 채널당 100건까지. 대기열에 넣는 것까지만 하고 발송은 deliverDue 가 한다(속도 제한도 그대로 적용).
+ */
+export function escalateUnacked(db, at = Date.now()) {
+  const chans = db.prepare('SELECT * FROM notify_channels WHERE enabled = 1 AND escalate_min > 0').all();
+  if (!chans.length) return 0;
+  const ins = db.prepare("INSERT INTO notify_outbox (channel_id, event_id, phase, payload, next_at, created_at) VALUES (?, ?, 'escalate', ?, ?, ?)");
+  const mark = db.prepare('INSERT OR IGNORE INTO event_escalations (event_id, channel_id, sent_at) VALUES (?, ?, ?)');
+  return tx(db, () => {
+    let n = 0;
+    for (const c of chans) {
+      let kinds = [];
+      try { kinds = JSON.parse(c.kinds); } catch { kinds = []; }
+      const kindSql = kinds.length ? ` AND e.kind IN (${kinds.map(() => '?').join(',')})` : '';
+      const corpSql = c.target_all ? '' : ' AND e.corp_id IN (SELECT corp_id FROM notify_targets WHERE channel_id = ?)';
+      const rows = db.prepare(
+        `SELECT e.*, d.name AS device_name, d.type AS device_type, co.code AS corp_code FROM events e
+           JOIN devices d ON d.id = e.device_id JOIN corporations co ON co.id = e.corp_id
+          WHERE e.ended_at IS NULL AND e.acked_at IS NULL AND e.muted = 0 AND e.started_at <= ? AND e.started_at >= ?${kindSql}${corpSql}
+            AND NOT EXISTS (SELECT 1 FROM event_escalations x WHERE x.event_id = e.id AND x.channel_id = ?)
+          ORDER BY e.started_at LIMIT ?`,
+      ).all(at - c.escalate_min * 60000, at - ESCALATE_LOOKBACK_MS, ...kinds, ...(c.target_all ? [] : [c.id]), c.id, ESCALATE_PER_RUN);
+      const doneInc = new Set();
+      if (c.group_incidents) {
+        for (const r of db.prepare('SELECT DISTINCT e.incident_id FROM event_escalations x JOIN events e ON e.id = x.event_id WHERE x.channel_id = ? AND e.incident_id IS NOT NULL AND x.sent_at >= ?').all(c.id, at - ESCALATE_LOOKBACK_MS * 2)) doneInc.add(r.incident_id);
+      }
+      for (const e of rows) {
+        mark.run(e.id, c.id, at);
+        if (c.group_incidents && e.incident_id) {
+          if (doneInc.has(e.incident_id)) continue;
+          doneInc.add(e.incident_id);
+        }
+        const ev = {
+          id: e.id, kind: e.kind, corpCode: e.corp_code, deviceName: e.device_name, deviceType: e.device_type, startedAt: e.started_at, endedAt: null,
+          value: e.value, threshold: e.threshold, detail: e.detail, unackedMin: Math.floor((at - e.started_at) / 60000),
+        };
+        ins.run(c.id, e.id, JSON.stringify(buildPayload(c.format, 'escalate', ev)), at, at);
+        n += 1;
+      }
+    }
+    return n;
+  });
 }
