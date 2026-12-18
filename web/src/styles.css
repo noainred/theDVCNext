@@ -127,3 +127,4 @@ a.chip:hover { border-color: #93c5fd; color: #1d4ed8; }
 input.tagfilter { min-width: 220px; }
 @media (max-width: 760px) { input.tagfilter { min-width: 0; width: 100%; } }
 td .chips { flex-wrap: nowrap; }
+.subform { border: 1px dashed #c4ccd6; border-radius: 8px; padding: 12px; margin-bottom: 12px; }

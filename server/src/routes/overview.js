@@ -3,7 +3,7 @@
 // 장비 8,000대 × 정책 수십 개 수준을 가정한 O(장비 × 정책) 한 번 계산. 정규식은 엔진이 캐시한다.
 import express from 'express';
 import { requireAuth, readableCorpIds, requireCentralAdmin } from '../auth/access.js';
-import { evaluateDevice, effectiveMonitoring } from '../policy/engine.js';
+import { evaluateDevice, monitoringFor } from '../policy/engine.js';
 import { loadStatusMap } from '../edge/status.js';
 import { deviceHealth, emptyHealthCounts } from '../edge/health.js';
 import { listAgents } from '../edge/agents.js';
@@ -32,12 +32,12 @@ export function buildOverview(db, user) {
       if (v.length) violating += 1;
       if (v.some((x) => x.enforcement === 'enforce')) blocking += 1;
     }
-    const monitoring = effectiveMonitoring(policies);
+    const resolve = monitoringFor(policies);
     const statuses = loadStatusMap(db, c.id);
     const health = emptyHealthCounts();
     const t = Date.now();
     for (const d of devices) {
-      const h = deviceHealth(statuses.get(d.id) || null, monitoring, t);
+      const h = deviceHealth(statuses.get(d.id) || null, resolve(d.tags), t);
       health[h.state] += 1;
       if (h.breaches.length) health.breaching += 1;
     }

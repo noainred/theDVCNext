@@ -62,6 +62,11 @@ export default function DevicePage({ corpId, deviceId }) {
         )}
       </div>
       <ErrorBox error={error} />
+      {d.muted && (
+        <div className="note">
+          무음 — {d.muted.reason || '점검 시간'}{d.muted.until ? ` · ${fmtTime(d.muted.until)} 까지` : ''}. 이 동안 이벤트는 기록만 하고 알림은 보내지 않습니다.
+        </div>
+      )}
       {form && <DeviceForm form={form} setForm={setForm} dcs={dcs} onSave={save} onCancel={() => setForm(null)} />}
       <div className="grid2">
         <Card title="최신 상태">
@@ -80,6 +85,13 @@ export default function DevicePage({ corpId, deviceId }) {
               </React.Fragment>
             ))}
           </dl>
+          {(d.monitoring.forMinutes > 0 || d.monitoring.sources.some((x) => x.tagFilter)) && (
+            <p className="muted">
+              {d.monitoring.forMinutes > 0 && `조건이 ${d.monitoring.forMinutes}분 이어져야 이벤트를 엽니다. `}
+              {d.monitoring.sources.filter((x) => x.tagFilter).map((x) => `태그 범위 정책 ‘${x.name}’(${x.tagFilter})`).join(', ')}
+              {d.monitoring.sources.some((x) => x.tagFilter) && ' 적용 중.'}
+            </p>
+          )}
           {d.health.state === 'stale' && <p className="muted">마지막 보고가 수집 주기의 3배보다 오래돼 정상·장애 어느 쪽으로도 세지 않습니다.</p>}
         </Card>
         <Card title="등록 정보">

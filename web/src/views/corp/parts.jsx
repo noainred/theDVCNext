@@ -128,7 +128,7 @@ export function Devices({ corp, fixedDc = null, initialHealth = '', initialTags 
           columns={[
             { key: 'name', title: '이름', render: (d) => <a href={`#/corps/${corp.id}/devices/${d.id}`}>{d.name}</a> },
             { key: 'type', title: '종류', render: (d) => label(d.type) },
-            { key: 'health', title: '상태', sort: (d) => HEALTH_ORDER[d.health.state] * 10 - d.health.breaches.length, render: (d) => <HealthBadge health={d.health} /> },
+            { key: 'health', title: '상태', sort: (d) => HEALTH_ORDER[d.health.state] * 10 - d.health.breaches.length, render: (d) => <>{<HealthBadge health={d.health} />}{d.muted && <span className="badge" style={{ marginLeft: 4 }} title={`${d.muted.reason}${d.muted.until ? ` · ${fmtTime(d.muted.until)} 까지` : ''}`}>무음</span>}</> },
             ...(fixedDc ? [] : [{ key: 'datacenterId', title: '데이터센터', sort: (d) => dcName(d.datacenterId), render: (d) => <a href={`#/corps/${corp.id}/dc/${d.datacenterId}`}>{dcName(d.datacenterId)}</a> }]),
             { key: 'mgmtAddress', title: '관리 주소' },
             { key: 'model', title: '모델' },

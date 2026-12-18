@@ -4,10 +4,15 @@
 //   breach:<m>   : 지표가 임계치 이상 → 열림(값 갱신), 미만 → 닫힘. 값이 없으면(null) 그대로 둔다. 임계치가 없어지면 닫힘.
 //   stale        : 보고가 '수집 주기 × 3' 넘게 없으면 주기 점검(sweepStale)이 연다. 다음 보고가 오면 닫힌다.
 // '판단할 수 없음' 은 열지도 닫지도 않는다 — 못 읽은 값을 정상으로도 장애로도 세지 않는다.
+//
+// 지속 시간(forMinutes > 0): down·breach 는 조건이 처음 보인 시각을 pending_conditions 에 적어 두고, 그 뒤 보고에서도
+//   이어지며 forMinutes 가 지나야 이벤트를 연다(발생 시각 = 처음 보인 시각). 중간에 조건이 풀리면 대기를 지운다.
+// 무음(점검 시간·운영 상태 '점검'): 이벤트는 열고 닫되 muted 로 표시하고 알림은 보내지 않는다.
 import { METRICS, staleAfterMs } from './health.js';
 import { policiesForCorp, listPolicies } from '../policy/store.js';
 import { effectiveMonitoring } from '../policy/engine.js';
 import { enqueueEvents } from '../notify/notify.js';
+import { mutedMap } from '../monitor/downtime.js';
 
 export const EVENT_RETENTION_MS = 90 * 24 * 3600 * 1000;
 
@@ -33,40 +38,86 @@ export function diffConditions(report, thresholds, openKinds) {
   return { open, close, update };
 }
 
-/** 보고 반영 — 호출 쪽 트랜잭션 안에서 부른다. items: Map(name → 정제된 보고), ids: Map(name → deviceId). */
-export function applyEvents(db, corpId, items, ids, monitoring, at) {
-  const openRows = db.prepare('SELECT id, device_id, kind FROM events WHERE corp_id = ? AND ended_at IS NULL').all(corpId);
+/** 조건이 '확실히 아님' 인 종류 — 대기(pending)를 지울 근거. 값이 없거나 상태가 unknown 이면 넣지 않는다. */
+export function falseKinds(report, thresholds) {
+  const out = [];
+  if (report.state === 'up') out.push('down');
+  for (const m of METRICS) {
+    const th = thresholds?.[m];
+    const v = report[m];
+    if (th == null || (v !== null && v !== undefined && v < th)) out.push(`breach:${m}`);
+  }
+  return out;
+}
+
+/**
+ * 보고 반영 — 호출 쪽 트랜잭션 안에서 부른다.
+ * items: Map(name → 정제된 보고) · devices: Map(name → { id, tags[], status }) · resolve: (tags) → 감시 설정
+ */
+export function applyEvents(db, corpId, items, devices, resolve, at) {
+  const openRows = db.prepare('SELECT id, device_id, kind, muted FROM events WHERE corp_id = ? AND ended_at IS NULL').all(corpId);
   const byDevice = new Map();
   for (const r of openRows) {
     if (!byDevice.has(r.device_id)) byDevice.set(r.device_id, new Map());
-    byDevice.get(r.device_id).set(r.kind, r.id);
+    byDevice.get(r.device_id).set(r.kind, r);
   }
-  const ins = db.prepare('INSERT INTO events (corp_id, device_id, kind, started_at, value, threshold, detail) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  const pendingRows = db.prepare('SELECT p.* FROM pending_conditions p JOIN devices d ON d.id = p.device_id WHERE d.corp_id = ?').all(corpId);
+  const pending = new Map(pendingRows.map((p) => [`${p.device_id}|${p.kind}`, p]));
+  const muted = mutedMap(db, corpId, at);
+  const ins = db.prepare('INSERT INTO events (corp_id, device_id, kind, started_at, value, threshold, detail, muted) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
   const end = db.prepare('UPDATE events SET ended_at = ? WHERE id = ?');
   const upd = db.prepare('UPDATE events SET value = MAX(COALESCE(value, ?), ?) WHERE id = ?');
-  let opened = 0; let closed = 0;
+  const pIns = db.prepare('INSERT INTO pending_conditions (device_id, kind, since, value) VALUES (?, ?, ?, ?)');
+  const pUpd = db.prepare('UPDATE pending_conditions SET value = ? WHERE device_id = ? AND kind = ?');
+  const pDel = db.prepare('DELETE FROM pending_conditions WHERE device_id = ? AND kind = ?');
+  let opened = 0; let closed = 0; let held = 0;
   const changes = [];
   for (const [name, rep] of items) {
-    const deviceId = ids.get(name);
+    const dev = devices.get(name);
+    const deviceId = dev.id;
+    const mon = resolve(dev.tags);
+    const forMs = (mon.forMinutes || 0) * 60000;
+    const isMuted = muted.has(deviceId);
     const cur = byDevice.get(deviceId) || new Map();
-    const d = diffConditions(rep, monitoring.thresholds, new Set(cur.keys()));
+    const d = diffConditions(rep, mon.thresholds, new Set(cur.keys()));
+    for (const k of falseKinds(rep, mon.thresholds)) {
+      if (pending.has(`${deviceId}|${k}`)) { pDel.run(deviceId, k); pending.delete(`${deviceId}|${k}`); }
+    }
     for (const o of d.open) {
-      const info = ins.run(corpId, deviceId, o.kind, at, o.value, o.threshold, String(o.detail).slice(0, 200));
-      changes.push({ eventId: Number(info.lastInsertRowid), phase: 'open' });
+      let startedAt = at;
+      let value = o.value;
+      if (forMs > 0) {
+        const key = `${deviceId}|${o.kind}`;
+        const p = pending.get(key);
+        if (!p) { pIns.run(deviceId, o.kind, at, o.value); pending.set(key, { since: at, value: o.value }); held += 1; continue; }
+        const v = p.value === null ? o.value : o.value === null ? p.value : Math.max(p.value, o.value);
+        if (at - p.since < forMs) { pUpd.run(v, deviceId, o.kind); held += 1; continue; }
+        pDel.run(deviceId, o.kind);
+        pending.delete(key);
+        startedAt = p.since;
+        value = v;
+      }
+      const info = ins.run(corpId, deviceId, o.kind, startedAt, value, o.threshold, String(o.detail).slice(0, 200), isMuted ? 1 : 0);
+      changes.push({ eventId: Number(info.lastInsertRowid), phase: 'open', muted: isMuted });
       opened += 1;
     }
-    for (const k of d.close) { end.run(at, cur.get(k)); changes.push({ eventId: cur.get(k), phase: 'close' }); closed += 1; }
-    for (const u of d.update) upd.run(u.value, u.value, cur.get(u.kind));
+    for (const k of d.close) {
+      const e = cur.get(k);
+      end.run(at, e.id);
+      changes.push({ eventId: e.id, phase: 'close', muted: isMuted || !!e.muted });
+      closed += 1;
+    }
+    for (const u of d.update) upd.run(u.value, u.value, cur.get(u.kind).id);
   }
-  const queued = enqueueEvents(db, changes, at);
-  return { opened, closed, queued };
+  const queued = enqueueEvents(db, changes.filter((c) => !c.muted), at);
+  return { opened, closed, held, queued, mutedChanges: changes.filter((c) => c.muted).length };
 }
 
 /** 보고가 끊긴 장비에 stale 이벤트를 연다(엣지가 한 번이라도 보고한 장비만). 주기적으로 부른다. */
 export function sweepStale(db, at = Date.now()) {
   const all = listPolicies(db);
   const corps = db.prepare('SELECT DISTINCT corp_id FROM device_status').all().map((r) => r.corp_id);
-  const ins = db.prepare("INSERT INTO events (corp_id, device_id, kind, started_at, detail) VALUES (?, ?, 'stale', ?, ?)");
+  const ins = db.prepare("INSERT INTO events (corp_id, device_id, kind, started_at, detail, muted) VALUES (?, ?, 'stale', ?, ?, ?)");
   let opened = 0;
   db.exec('BEGIN');
   try {
@@ -77,12 +128,15 @@ export function sweepStale(db, at = Date.now()) {
           WHERE s.corp_id = ? AND s.observed_at < ?
             AND NOT EXISTS (SELECT 1 FROM events e WHERE e.device_id = s.device_id AND e.kind = 'stale' AND e.ended_at IS NULL)`,
       ).all(corpId, limit);
+      if (!rows.length) continue;
+      const muted = mutedMap(db, corpId, at);
       const changes = [];
       for (const r of rows) {
-        changes.push({ eventId: Number(ins.run(corpId, r.device_id, r.observed_at, '엣지 보고가 끊김').lastInsertRowid), phase: 'open' });
+        const m = muted.has(r.device_id);
+        changes.push({ eventId: Number(ins.run(corpId, r.device_id, r.observed_at, '엣지 보고가 끊김', m ? 1 : 0).lastInsertRowid), phase: 'open', muted: m });
         opened += 1;
       }
-      enqueueEvents(db, changes, at);
+      enqueueEvents(db, changes.filter((c) => !c.muted), at);
     }
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }

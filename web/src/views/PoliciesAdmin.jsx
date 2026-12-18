@@ -8,7 +8,7 @@ const DEVICE_TYPES = ['vcenter', 'esxi_host', 'server', 'storage', 'network', 's
 const FIELDS = { mgmtAddress: '관리 주소', vendor: '제조사', model: '모델', serial: '시리얼', owner: '담당자' };
 const EMPTY = {
   name: '', type: 'naming', enforcement: 'audit', description: '', targetAll: true, targetCorpIds: [], enabled: true,
-  rules: { pattern: '', fields: [], tagKeys: '', deviceTypes: [], pollIntervalSec: '', thresholds: { cpu: '', memory: '', disk: '' } },
+  rules: { pattern: '', fields: [], tagKeys: '', deviceTypes: [], pollIntervalSec: '', forMinutes: '', tagFilter: '', thresholds: { cpu: '', memory: '', disk: '' } },
 };
 
 function toggleIn(list, v) { return list.includes(v) ? list.filter((x) => x !== v) : [...list, v]; }
@@ -18,7 +18,12 @@ function rulesBody(f) {
   if (f.type === 'naming') return { pattern: r.pattern, deviceTypes: r.deviceTypes };
   if (f.type === 'required_fields') return { fields: r.fields, tagKeys: Array.isArray(r.tagKeys) ? r.tagKeys : String(r.tagKeys || ''), deviceTypes: r.deviceTypes };
   const th = Object.fromEntries(Object.entries(r.thresholds || {}).filter(([, v]) => v !== '' && v != null).map(([k, v]) => [k, Number(v)]));
-  return { ...(r.pollIntervalSec !== '' && r.pollIntervalSec != null ? { pollIntervalSec: Number(r.pollIntervalSec) } : {}), thresholds: th };
+  return {
+    ...(r.pollIntervalSec !== '' && r.pollIntervalSec != null && !String(r.tagFilter || '').trim() ? { pollIntervalSec: Number(r.pollIntervalSec) } : {}),
+    ...(r.forMinutes !== '' && r.forMinutes != null ? { forMinutes: Number(r.forMinutes) } : {}),
+    ...(String(r.tagFilter || '').trim() ? { tagFilter: r.tagFilter } : {}),
+    thresholds: th,
+  };
 }
 
 function describeRules(p) {
@@ -27,7 +32,7 @@ function describeRules(p) {
   if (p.type === 'naming') return `${r.pattern}${types}`;
   if (p.type === 'required_fields') return `${[...r.fields.map((f) => FIELDS[f] || f), ...(r.tagKeys || []).map((k) => `태그 ${k}:…`)].join(', ')}${types}`;
   const th = r.thresholds || {};
-  return [r.pollIntervalSec != null && `주기 ${r.pollIntervalSec}초`, th.cpu != null && `CPU ${th.cpu}%`, th.memory != null && `메모리 ${th.memory}%`, th.disk != null && `디스크 ${th.disk}%`]
+  return [r.tagFilter && `태그 ${r.tagFilter}`, r.pollIntervalSec != null && `주기 ${r.pollIntervalSec}초`, r.forMinutes ? `${r.forMinutes}분 지속 시` : null, th.cpu != null && `CPU ${th.cpu}%`, th.memory != null && `메모리 ${th.memory}%`, th.disk != null && `디스크 ${th.disk}%`]
     .filter(Boolean).join(' · ');
 }
 
@@ -63,6 +68,8 @@ export default function PoliciesAdmin({ corps, canEdit }) {
     rules: {
       ...EMPTY.rules, ...p.rules,
       pollIntervalSec: p.rules.pollIntervalSec ?? '',
+      forMinutes: p.rules.forMinutes ?? '',
+      tagFilter: p.rules.tagFilter ?? '',
       thresholds: { ...EMPTY.rules.thresholds, ...(p.rules.thresholds || {}) },
     },
   });
@@ -123,7 +130,15 @@ export default function PoliciesAdmin({ corps, canEdit }) {
             )}
             {form.type === 'monitoring' && (
               <div className="form">
-                <Field label="수집 주기(초, 30~86400)"><input value={form.rules.pollIntervalSec} onChange={(e) => setRule('pollIntervalSec', e.target.value)} /></Field>
+                <Field label="태그 범위(비우면 법인 전체 · 예: role:db -env:dev)">
+                  <input value={form.rules.tagFilter} onChange={(e) => setRule('tagFilter', e.target.value)} />
+                </Field>
+                <Field label={form.rules.tagFilter.trim() ? '수집 주기 — 법인 단위라 태그 범위에서는 쓰지 않음' : '수집 주기(초, 30~86400)'}>
+                  <input value={form.rules.pollIntervalSec} disabled={!!form.rules.tagFilter.trim()} onChange={(e) => setRule('pollIntervalSec', e.target.value)} />
+                </Field>
+                <Field label="지속 시간(분) — 이만큼 이어져야 이벤트">
+                  <input value={form.rules.forMinutes} onChange={(e) => setRule('forMinutes', e.target.value)} placeholder="0 = 바로" />
+                </Field>
                 {['cpu', 'memory', 'disk'].map((k) => (
                   <Field key={k} label={`${{ cpu: 'CPU', memory: '메모리', disk: '디스크' }[k]} 임계치(%)`}>
                     <input value={form.rules.thresholds[k]} onChange={(e) => setRule('thresholds', { ...form.rules.thresholds, [k]: e.target.value })} />
