@@ -269,7 +269,7 @@ export function clustersOf(clusterObjs, hosts) {
       ha: bool(p['configuration.dasConfig.enabled']), admission: bool(p['configuration.dasConfig.admissionControlEnabled']),
       drs: bool(p['configuration.drsConfig.enabled']), drsMode: s128(p['configuration.drsConfig.defaultVmBehavior']),
       hosts: (byParent.get(o.ref) || []).slice(0, MAX_CLUSTER_HOSTS).map((h) => ({
-        name: h.name, connection: h.connection, maintenance: h.maintenance,
+        name: h.name, connection: h.connection, maintenance: h.maintenance, cores: h.cores,
         cpuTotal: r0(h.cpuTotal), cpuUsed: r0(h.cpuUsed), memTotalMb: r0(h.memTotalMb), memUsedMb: r0(h.memUsed),
       })),
     };

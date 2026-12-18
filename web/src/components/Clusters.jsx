@@ -21,6 +21,26 @@ function N1({ pct, n1 }) {
   );
 }
 
+const ratioText = (v) => (v === null || v === undefined ? '—' : `${v}:1`);
+const ocClass = (v, warn) => (v === null || v === undefined ? 'muted' : v > warn ? 'warn-text-inline' : '');
+// 과할당 참고 기준(서버 clusters.js VCPU_RATIO_WARN·VRAM_PCT_WARN 과 같은 값 — 워크로드마다 다르다).
+const VCPU_WARN = 4;
+const VRAM_WARN = 100;
+
+/** 과할당 한 칸 — vCPU:pCPU 와 켜진 VM 메모리 ÷ 물리 메모리, 지금 → 1대 장애 시. */
+function Overcommit({ oc }) {
+  if (!oc) return <span className="muted">—</span>;
+  if (!oc.known) return <span className="muted" title={oc.reason || ''}>—</span>;
+  const cpuTitle = oc.vcpuRatio === null ? (oc.unknownCpu ? `vCPU 를 못 읽은 VM ${oc.unknownCpu}대` : '물리 코어 수를 못 읽음(엣지 0.8.0 부터 보냄)') : `켜진 VM ${oc.vmsOn}대 vCPU ${oc.vcpu} ÷ 물리 코어 ${oc.pcores}`;
+  const memTitle = oc.vramPct === null ? (oc.unknownMem ? `메모리를 못 읽은 VM ${oc.unknownMem}대` : '호스트 메모리를 못 읽음') : `켜진 VM 메모리 ${oc.vramGb}GB ÷ 일하는 호스트 메모리`;
+  return (
+    <span className="cl-oc">
+      <span title={cpuTitle}>vCPU <span className={ocClass(oc.vcpuRatio, VCPU_WARN) || 'muted'}>{ratioText(oc.vcpuRatio)}</span>{oc.vcpuRatioN1 !== null && <> → <b className={ocClass(oc.vcpuRatioN1, VCPU_WARN)}>{ratioText(oc.vcpuRatioN1)}</b></>}</span>
+      <span title={memTitle}>vRAM <span className={ocClass(oc.vramPct, VRAM_WARN) || 'muted'}>{pctText(oc.vramPct)}</span>{oc.vramPctN1 !== null && <> → <b className={ocClass(oc.vramPctN1, VRAM_WARN)}>{pctText(oc.vramPctN1)}</b></>}</span>
+    </span>
+  );
+}
+
 function Settings({ c }) {
   const out = [];
   if (c.ha === false) out.push(<span key="ha" className="badge warn" title="vSphere HA 꺼짐 — 호스트 장애 때 VM 을 다른 호스트에서 다시 켜지 않습니다">HA 꺼짐</span>);
@@ -44,6 +64,7 @@ export function ClusterTable({ rows, showVcenter = false, onPick = null, picked 
       { key: 'ha', title: 'HA·DRS', nosort: true, render: (c) => <Settings c={c} /> },
       { key: 'cpuN1', title: 'CPU (지금 → 1대 장애 시)', render: (c) => <N1 pct={c.cpuPct} n1={c.cpuN1} /> },
       { key: 'memN1', title: '메모리 (지금 → 1대 장애 시)', render: (c) => <N1 pct={c.memPct} n1={c.memN1} /> },
+      { key: 'overcommit', title: '과할당 (지금 → 1대 장애 시)', sort: (c) => (c.overcommit?.known ? c.overcommit.vcpuRatio : null), render: (c) => <Overcommit oc={c.overcommit} /> },
       { key: 'status', title: '상태', sort: (c) => ['over', 'tight', 'single', 'unknown', 'ok', 'empty'].indexOf(c.status), render: (c) => { const [cls, label] = STATUS[c.status] || ['', c.status]; return <span className={`badge ${cls}`}>{label}</span>; } },
     ]} />
   );
@@ -79,6 +100,7 @@ export function VcenterClusters({ rows, warn }) {
       {sel && <HostRows cluster={sel} corpId={sel.corpId} />}
       <p className="muted small" style={{ marginBottom: 0 }}>1대 장애 시 = 일하는 호스트(연결됨·유지보수 아님) 사용량 합 ÷ 가장 큰 호스트를 뺀 용량. 지금 사용량으로 본 추정이며 HA 승인 제어(예약 기준)와는 다릅니다.
         메모리가 기준 이상이면 '클러스터 N+1 부족' 이벤트가 열립니다. CPU 는 순간 사용량이라 화면에만 보입니다. 클러스터 이름을 누르면 호스트별 용량이 보입니다.</p>
+      <p className="muted small" style={{ marginBottom: 0 }}>과할당 = 켜진 VM 의 vCPU 합 ÷ 일하는 호스트 물리 코어 합, 켜진 VM 메모리 합 ÷ 물리 메모리 합(VM 목록 기준). 참고 기준 vCPU {VCPU_WARN}:1 · 메모리 {VRAM_WARN}% 를 넘으면 주황으로 보이며 이벤트는 열지 않습니다 — 알맞은 값은 워크로드마다 다릅니다.</p>
     </Card>
   );
 }
