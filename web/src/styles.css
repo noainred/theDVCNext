@@ -590,3 +590,6 @@ a.badge { text-decoration: none; } a.badge:hover { filter: brightness(.95); }
 .chg-kinds { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .cmp-vmview { margin: 0 0 10px; }
 @media (max-width: 760px) { .chg-list li, .chg-list.no-vm li { grid-template-columns: 1fr; gap: 0; padding-bottom: 4px; border-bottom: 1px solid #f2f4f7; } .chg-search { margin-left: 0; } }
+.busy-vms { margin-top: 10px; border-top: 1px solid #eaecf0; padding-top: 8px; }
+.busy-vms ol { margin: 4px 0 0; padding-left: 20px; }
+.busy-vms li { margin: 2px 0; overflow-wrap: anywhere; }
