@@ -10,6 +10,7 @@
 //         줄이기 전에 그 VM 담당자와 확인할 것 — 포탈은 vCenter 에 아무것도 바꾸지 않는다.
 import { kstDay } from '../service/trend.js';
 import { vmServiceMatcher } from '../service/services.js';
+import { dayOut } from '../vms/usage.js';
 
 export const RS_DAYS = 30;
 export const MIN_DAYS = 7;
@@ -85,7 +86,7 @@ export function rightsizeView(db, corps, at = Date.now(), { top = TOP } = {}) {
   for (const r of db.prepare('SELECT * FROM vm_usage_daily WHERE corp_id IN (SELECT value FROM json_each(?)) AND day >= ?').all(arg, from)) {
     const k = `${r.vcenter_id}|${r.vm_key}`;
     if (!usage.has(k)) usage.set(k, []);
-    usage.get(k).push({ cpuMax: r.cpu_n ? r.cpu_max : null, cpuAvg: r.cpu_n ? r.cpu_sum / r.cpu_n : null, memMax: r.mem_n ? r.mem_max : null, memAvg: r.mem_n ? r.mem_sum / r.mem_n : null });
+    usage.get(k).push(dayOut(r)); // VM 화면·서비스 상세와 같은 반올림(경계에서 판정이 갈리지 않게)
   }
   const vms = db.prepare(`SELECT v.vcenter_id, v.vm_key, v.corp_id, v.name, v.cpu, v.mem_mb, v.host_name, d.name AS vcenter_name FROM vms v JOIN devices d ON d.id = v.vcenter_id
     WHERE v.corp_id IN (SELECT value FROM json_each(?)) AND v.power = 'on' AND d.status != 'retired'`).all(arg);

@@ -68,6 +68,31 @@ test('엣지 표본 → 일별 · API · VM 상세', async () => {
     a = await ask(tok.krview, 'zzz VM 크기 줄일'); assert.equal(a.total, 0);
     a = await ask(tok.krview, '모자란 VM'); assert.deepEqual([a.rsMode, a.total], ['under', 0]);
     assert.equal((await ask(tok.usadmin, '과하게 잡힌 VM')).total, 0);
+
+    // 서비스 상세 자원 사용 — 구성원 big-01(8 vCPU·16GB) + old-edge(2 vCPU, 표본 없음). 하루 칸은 vCPU 가중(표본 있는 VM 만).
+    const sid = (await t.call(tok.krop, 'POST', '/api/services', { corpId: kr.id, name: 'BIG', vmPatterns: ['big-*', 'old-*'] })).body.id;
+    const u = (await t.call(tok.krview, 'GET', `/api/services/${sid}`)).body.usage;
+    assert.deepEqual([u.totals.vmsOn, u.totals.withSamples, u.totals.judged, u.totals.noData, u.totals.over, u.totals.reclaimVcpu], [2, 1, 1, 1, 1, 6]);
+    assert.equal(u.days.length, 10);
+    assert.deepEqual([u.days[0].cpuAvg, u.days[0].cpuMax, u.days[0].memAvg, u.days[0].vms], [6, 15, 8, 1]); // 지난 날 합성(평균 6·최대 15)
+    assert.deepEqual([u.over[0].name, u.over[0].cpuTo], ['big-01', 2]);
+  } finally { await t.close(); }
+});
+
+test('serviceUsage — 날짜별 vCPU·메모리 가중 합', async () => {
+  const { serviceUsage } = await import('../src/service/usage.js');
+  const t = await startServer(); const { kr, krDc1, tok } = await seed(t);
+  try {
+    const vc = (await t.call(tok.kradmin, 'POST', `/api/corps/${kr.id}/devices`, { datacenterId: krDc1.id, type: 'vcenter', name: 'kr-vc-09' })).body.id;
+    const ins = t.db.prepare('INSERT INTO vm_usage_daily (vcenter_id, vm_key, day, corp_id, cpu_n, cpu_max, cpu_sum, mem_n, mem_max, mem_sum) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    const day = kstDay(Date.now());
+    ins.run(vc, 'a', day, kr.id, 2, 40, 40, 2, 50, 60); // 평균 CPU 20·메모리 30
+    ins.run(vc, 'b', day, kr.id, 1, 90, 90, 0, null, 0); // CPU 90 만, 메모리 못 읽음
+    const svc = { corpCode: 'KR', roles: [{ vms: [{ vcenterId: vc, key: 'a', name: 'a', power: 'on', cpu: 2, memMb: 4096 }, { vcenterId: vc, key: 'b', name: 'b', power: 'on', cpu: 6, memMb: 8192 }] }] };
+    const u = serviceUsage(t.db, svc);
+    // CPU (20×2 + 90×6) ÷ 8 = 72.5, 최대 (40×2 + 90×6) ÷ 8 = 77.5 · 메모리는 a 만(못 읽은 b 는 분모에서도 뺌)
+    assert.deepEqual(u.days, [{ day, vms: 2, cpuAvg: 72.5, cpuMax: 77.5, memAvg: 30, memMax: 50 }]);
+    assert.deepEqual([u.totals.withSamples, u.totals.noData], [2, 2]); // 하루치라 판단 안 함
   } finally { await t.close(); }
 });
 
