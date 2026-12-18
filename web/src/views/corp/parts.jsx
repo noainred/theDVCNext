@@ -6,6 +6,7 @@ import { HealthBadge } from '../../components/health.jsx';
 import DeviceImport from './DeviceImport.jsx';
 import { TagChips, TagFilter } from '../../components/Tags.jsx';
 import FixSuggestions from './FixSuggestions.jsx';
+import BulkEdit from './BulkEdit.jsx';
 
 const DEVICE_TYPES = ['vcenter', 'esxi_host', 'server', 'storage', 'network', 'san_switch', 'other'];
 const HEALTH_ORDER = { down: 0, stale: 1, unknown: 2, unreported: 3, up: 4 };
@@ -63,6 +64,7 @@ export function Devices({ corp, fixedDc = null, initialHealth = '', initialTags 
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState(null);
   const [msg, setMsg] = useState(null);
+  const [sel, setSel] = useState(() => new Set());
   const base = `/api/corps/${corp.id}`;
 
   const load = useCallback(async () => {
@@ -92,12 +94,22 @@ export function Devices({ corp, fixedDc = null, initialHealth = '', initialTags 
   };
   const shown = hf ? rows.filter((d) => (hf === 'breach' ? d.health.breaches.length > 0 : d.health.state === hf)) : rows;
   const dcName = (id) => dcs.find((d) => d.id === id)?.code || '—';
+  // 선택은 지금 보이는(필터를 통과한) 장비 안에서만 센다 — 필터를 바꾸면 가려진 장비는 일괄 수정에 들어가지 않는다.
+  const picked = shown.filter((d) => sel.has(d.id)).map((d) => d.id);
+  const allOn = shown.length > 0 && picked.length === shown.length;
+  const toggle = (id) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  const selCol = corp.canManageDevices ? [{
+    key: 'sel', nosort: true,
+    title: <input type="checkbox" aria-label="보이는 장비 모두 선택" checked={allOn} onChange={() => setSel(allOn ? new Set() : new Set(shown.map((d) => d.id)))} />,
+    render: (d) => <input type="checkbox" aria-label={`${d.name} 선택`} checked={sel.has(d.id)} onChange={() => toggle(d.id)} />,
+  }] : [];
   return (
     <>
       <ErrorBox error={error} />
       {msg && <div className="ok">{msg}</div>}
       {importing && <DeviceImport corp={corp} onClose={() => setImporting(false)} onDone={() => load()} />}
       {form && <DeviceForm form={form} setForm={setForm} dcs={dcs} onSave={save} onCancel={() => setForm(null)} />}
+      {picked.length > 0 && <BulkEdit corp={corp} ids={picked} dcs={dcs} onClear={() => setSel(new Set())} onDone={(m) => { setMsg(m); setError(null); setSel(new Set()); load(); }} />}
       <Card
         title={`장비 ${shown.length}대`}
         actions={(
@@ -127,6 +139,7 @@ export function Devices({ corp, fixedDc = null, initialHealth = '', initialTags 
           rows={shown}
           limit={500}
           columns={[
+            ...selCol,
             { key: 'name', title: '이름', render: (d) => <a href={`#/corps/${corp.id}/devices/${d.id}`}>{d.name}</a> },
             { key: 'type', title: '종류', render: (d) => label(d.type) },
             { key: 'health', title: '상태', sort: (d) => HEALTH_ORDER[d.health.state] * 10 - d.health.breaches.length, render: (d) => <>{<HealthBadge health={d.health} />}{d.muted && <span className="badge" style={{ marginLeft: 4 }} title={`${d.muted.reason}${d.muted.until ? ` · ${fmtTime(d.muted.until)} 까지` : ''}`}>무음</span>}</> },

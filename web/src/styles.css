@@ -185,3 +185,10 @@ a.badge-link { text-decoration: none; }
 .transfer-item > div:first-child { min-width: 0; }
 .qr { display: block; margin: 8px 0; border: 1px solid #e3e8ef; border-radius: 6px; max-width: 100%; height: auto; }
 .ellipsis { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bulk { background: #f7f9fc; }
+.bulk-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.bulk-head button { margin-left: auto; }
+.bulk-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 10px; }
+.bulk-row label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #4a5565; min-width: 0; }
+.bulk-row label > span { display: flex; align-items: center; gap: 4px; }
+.bulk-row input:not([type=checkbox]), .bulk-row select { width: 100%; box-sizing: border-box; }

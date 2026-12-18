@@ -24,7 +24,7 @@ import { tlsOut } from '../cert/tls.js';
 import { storageOut } from '../storage/storage.js';
 import { networkOut } from '../network/network.js';
 import { changesFor } from '../inventory/inventory.js';
-import { normalizeTags, tagsToCol, colToTags, parseTagFilter, matchTags, tagKey } from '../tags.js';
+import { normalizeTags, tagsToCol, colToTags, parseTagFilter, matchTags, tagKey, MAX_TAGS } from '../tags.js';
 import {
   wrap, bad, notFound, forbidden, conflict, reqStr, optStr, oneOf, intId, mapUnique, HttpError,
 } from '../validate.js';
@@ -32,6 +32,7 @@ import {
 const CORP_STATUS = ['active', 'inactive'];
 const DEVICE_STATUS = ['active', 'maintenance', 'retired'];
 export const MAX_IMPORT_ROWS = 10000;
+export const MAX_BULK = 1000;
 const CSV_COLUMNS = ['datacenter', 'type', 'name', 'mgmtAddress', 'vendor', 'model', 'serial', 'owner', 'status', 'tags', 'notes'];
 const CSV_ALIASES = {
   ...Object.fromEntries(CSV_COLUMNS.flatMap((k) => [[k, k], [k.toLowerCase(), k]])),
@@ -356,6 +357,73 @@ export function corpsRouter(db) {
     } catch (e) { mapUnique(e, '이 법인에 같은 이름의 장비가 있습니다.'); }
     audit(db, req.user, 'device.update', { corpId: c.id, target: d.name });
     res.json({ ...deviceOut(db.prepare('SELECT * FROM devices WHERE id = ?').get(cur.id)), violations: warnings });
+  }));
+
+  /**
+   * 일괄 수정 — 고른 장비(최대 MAX_BULK)의 운영 상태·담당자·데이터센터를 바꾸고 태그를 더하거나 뺀다. 법인 소속 관리자·운영자만.
+   *   모두 이 법인 장비여야 한다(하나라도 아니면 404 — 다른 법인 장비 id 로 범위를 넘지 못하게).
+   *   enforce 정책을 어기는 장비가 하나라도 생기면 하나도 바꾸지 않는다(422, 장비 이름 앞 20개). 바뀌지 않는 장비는 쓰지 않는다.
+   *   removeTags 의 'key:*' 는 그 키의 태그 전부. 같은 태그를 더하고 빼면 400.
+   */
+  r.post('/:corpId/devices/bulk', wrap((req, res) => {
+    const c = readCorp(req);
+    needDevices(req, c);
+    const b = req.body || {};
+    if (!Array.isArray(b.ids) || !b.ids.length || b.ids.length > MAX_BULK) throw bad(`ids 는 장비 id 배열(1~${MAX_BULK}개)입니다.`);
+    const ids = [...new Set(b.ids.map((x) => intId(x, 'ids')))];
+    const set = {};
+    if (b.status !== undefined) set.status = oneOf(b.status, DEVICE_STATUS, 'status');
+    if (b.owner !== undefined) set.owner = optStr(b.owner, 100, 'owner');
+    if (b.datacenterId !== undefined) {
+      set.datacenterId = intId(b.datacenterId, 'datacenterId');
+      if (!db.prepare('SELECT 1 FROM datacenters WHERE id = ? AND corp_id = ?').get(set.datacenterId, c.id)) throw bad('이 법인의 데이터센터가 아닙니다.');
+    }
+    const add = normalizeTags(b.addTags ?? []);
+    if (add.error) throw bad(add.error);
+    const rmRaw = b.removeTags ?? [];
+    if (!Array.isArray(rmRaw)) throw bad('removeTags 는 배열이어야 합니다.');
+    const rmKeys = new Set(); const rmTags = [];
+    for (const x of rmRaw.slice(0, MAX_TAGS)) {
+      if (typeof x !== 'string') throw bad('removeTags 는 문자열 배열입니다.');
+      const t = x.trim().toLowerCase();
+      const wild = t.endsWith(':*');
+      const n = normalizeTags([wild ? t.slice(0, -2) : t]);
+      if (n.error || !n.tags.length) throw bad(n.error || `빼는 태그 '${t.slice(0, 64)}' 가 비었습니다.`);
+      if (wild) rmKeys.add(n.tags[0]); else rmTags.push(n.tags[0]);
+    }
+    if (add.tags.some((t) => rmTags.includes(t) || rmKeys.has(tagKey(t)))) throw bad('같은 태그를 더하면서 뺄 수 없습니다.');
+    if (!Object.keys(set).length && !add.tags.length && !rmTags.length && !rmKeys.size) throw bad('바꿀 내용이 없습니다.');
+    const rows = [];
+    for (let i = 0; i < ids.length; i += 500) {
+      const part = ids.slice(i, i + 500);
+      rows.push(...db.prepare(`SELECT * FROM devices WHERE corp_id = ? AND id IN (${part.map(() => '?').join(',')})`).all(c.id, ...part));
+    }
+    if (rows.length !== ids.length) throw notFound('device');
+    const policies = policiesForCorp(db, c.id);
+    const plans = []; const blocked = []; let warned = 0;
+    for (const row of rows) {
+      const cur = deviceOut(row);
+      let tags = cur.tags.filter((t) => !rmTags.includes(t) && !rmKeys.has(tagKey(t)));
+      tags = [...new Set([...tags, ...add.tags])].sort();
+      if (tags.length > MAX_TAGS) throw bad(`${cur.name}: 태그는 장비당 ${MAX_TAGS}개까지입니다.`);
+      const next = { ...cur, ...set, tags };
+      const same = next.status === cur.status && next.owner === cur.owner && next.datacenterId === cur.datacenterId && tagsToCol(tags) === tagsToCol(cur.tags);
+      if (same) continue;
+      const v = evaluateDevice(next, policies);
+      if (v.some((x) => x.enforcement === 'enforce')) blocked.push(cur.name);
+      else if (v.length) warned += 1;
+      plans.push(next);
+    }
+    if (blocked.length) {
+      throw new HttpError(422, 'policy_violation', `강제 정책을 어기게 되는 장비 ${blocked.length}대 — 하나도 바꾸지 않았습니다: ${blocked.slice(0, 20).join(', ')}${blocked.length > 20 ? ' …' : ''}`);
+    }
+    const t = now();
+    tx(db, () => {
+      const up = db.prepare('UPDATE devices SET status = ?, owner = ?, datacenter_id = ?, tags = ?, updated_by = ?, updated_at = ? WHERE id = ?');
+      for (const d of plans) up.run(d.status, d.owner, d.datacenterId, tagsToCol(d.tags), req.user.id, t, d.id);
+    });
+    if (plans.length) audit(db, req.user, 'device.bulk_update', { corpId: c.id, target: `${plans.length}대`, detail: { ids: plans.map((d) => d.id).slice(0, 200), set, addTags: add.tags, removeTags: [...rmTags, ...[...rmKeys].map((k) => `${k}:*`)] } });
+    res.json({ updated: plans.length, unchanged: rows.length - plans.length, policyWarnings: warned });
   }));
 
   r.delete('/:corpId/devices/:id', wrap((req, res) => {
