@@ -295,3 +295,5 @@ a.hm-cell:hover, a.hm-cell:focus { outline: 2px solid #101828; outline-offset: 1
 .hm-tip { min-width: 180px; }
 .hm-warn { color: #b54708; }
 .hm-bad { color: #b42318; }
+button.chip { cursor: pointer; font-family: inherit; }
+button.chip.on { background: #eff6ff; border-color: #84adff; color: #1d4ed8; }
