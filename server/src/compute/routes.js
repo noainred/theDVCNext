@@ -4,6 +4,7 @@ import { requireAuth, readableCorpIds, canReadCorp } from '../auth/access.js';
 import { readCorpOr404 } from '../routes/corps.js';
 import { wrap, intId, notFound } from '../validate.js';
 import { vcenterList, vcenterView, serversView, computeSummary } from './compute.js';
+import { annotateVcenterServices } from '../service/services.js';
 
 /** ?corpId= 가 있으면 그 법인 하나(범위 밖 404), 없으면 볼 수 있는 법인 전부. */
 export function scopeCorps(db, user, corpIdRaw) {
@@ -29,7 +30,9 @@ export function computeRouter(db) {
     const vc = db.prepare(`SELECT v.id, v.name, v.corp_id, v.status, k.code AS corp_code, d.code AS dc_code FROM devices v JOIN corporations k ON k.id = v.corp_id
       JOIN datacenters d ON d.id = v.datacenter_id WHERE v.id = ? AND v.type = 'vcenter'`).get(id);
     if (!vc || !canReadCorp(req.user, vc.corp_id)) throw notFound('vcenter');
-    res.json({ vcenter: { id: vc.id, name: vc.name, corpId: vc.corp_id, corpCode: vc.corp_code, datacenterCode: vc.dc_code, retired: vc.status === 'retired' }, ...vcenterView(db, vc) });
+    const view = vcenterView(db, vc);
+    const services = annotateVcenterServices(db, vc.corp_id, vc.id, view);
+    res.json({ vcenter: { id: vc.id, name: vc.name, corpId: vc.corp_id, corpCode: vc.corp_code, datacenterCode: vc.dc_code, retired: vc.status === 'retired' }, ...view, services });
   }));
   r.get('/compute/servers', wrap((req, res) => {
     const corps = scopeCorps(db, req.user, req.query.corpId);

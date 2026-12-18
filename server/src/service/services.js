@@ -355,3 +355,19 @@ export function previewPatterns(db, corpId, { id = null, key = '', patterns }) {
   const devices = key ? m.devices.filter((d) => d.sids.includes(sid)).length : 0;
   return { vms: mine.length, sample: mine.slice(0, 12).map((v) => v.name), pinned: mine.filter((v) => v.pinned).length, taken: taken.length, takenSample: taken.slice(0, 5).map((v) => v.name), devices };
 }
+
+/** vCenter 하나의 VM → 서비스(가상화 화면 'VM 색: 서비스'). view 의 VM 칸마다 svc(서비스 id 또는 null)를 붙이고, 이 vCenter 에 있는 서비스 목록(id 순)을 돌려준다. */
+export function annotateVcenterServices(db, corpId, vcenterId, view) {
+  const m = membership(db, [corpId]);
+  const sid = new Map(m.vms.filter((v) => v.vcenter_id === vcenterId).map((v) => [v.vm_key, v.sid]));
+  const count = new Map();
+  for (const c of view.clusters) {
+    for (const h of c.hosts) {
+      for (const vm of h.vms) {
+        vm.svc = sid.get(vm.key) ?? null;
+        if (vm.svc !== null) count.set(vm.svc, (count.get(vm.svc) || 0) + 1);
+      }
+    }
+  }
+  return [...count.entries()].sort((a, b) => a[0] - b[0]).map(([id, n]) => ({ id, name: m.services.get(id)?.name || '', key: m.services.get(id)?.key || '', count: n }));
+}
