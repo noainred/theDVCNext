@@ -40,7 +40,7 @@ export function sanitizeHardware(h) {
   return {
     health: hs(h.health), powerState: s64(h.powerState, 16), manufacturer: s64(h.manufacturer), model: s64(h.model), serial: s64(h.serial),
     bios: s64(h.bios), bmcFirmware: s64(h.bmcFirmware), cpuCount: inRange(h.cpuCount, 0, 4096), memoryGiB: inRange(h.memoryGiB, 0, 1e6),
-    powerWatts: inRange(h.powerWatts, 0, 100000), maxTempC: inRange(h.maxTempC, -50, 200), partial: h.partial === true,
+    powerWatts: inRange(h.powerWatts, 0, 100000), maxTempC: inRange(h.maxTempC, -50, 200), inletC: inRange(h.inletC, -50, 200), partial: h.partial === true,
     components: comps.filter((c) => c && typeof c === 'object' && HW_KINDS.has(c.kind)).map((c) => ({
       kind: c.kind, name: s64(c.name) || c.kind, health: hs(c.health), reading: inRange(c.reading, -1e6, 1e7), unit: s64(c.unit, 12), threshold: inRange(c.threshold, -1e6, 1e7),
     })),

@@ -70,7 +70,8 @@ function hardwareOf(name, seed, i, at) {
   const drivePred = seed === 1 && firstDc && name.endsWith('-esx-05');
   const hot = seed === 2 && firstDc && name.endsWith('-srv-01');
   const k = seed * 1000 + i * 31 + Math.floor(at / STEP);
-  const inlet = hot ? 41 + Math.round(rnd(k + 5) * 2) : 22 + Math.round(rnd(k + 5) * 4);
+  // 흡기는 열(랙) 끝으로 갈수록 조금 더 따뜻하게(데이터센터 안 12대 순서) — 흡기 온도 보기에서 차이가 보이게
+  const inlet = hot ? 41 + Math.round(rnd(k + 5) * 2) : 20 + Math.round((i % 12) * 0.6 + rnd(k + 5) * 2);
   const comps = [
     { kind: 'temp', name: 'System Board Inlet Temp', health: hot ? 'warning' : 'ok', reading: inlet, unit: 'C', threshold: 40 },
     { kind: 'temp', name: 'CPU1 Temp', health: 'ok', reading: 52 + Math.round(rnd(k + 6) * 10), unit: 'C', threshold: 90 },
@@ -86,7 +87,8 @@ function hardwareOf(name, seed, i, at) {
   return {
     health: psuDown ? 'critical' : drivePred || hot ? 'warning' : 'ok', powerState: 'On', manufacturer: 'Dell Inc.', model: srv ? 'PowerEdge R660' : 'PowerEdge R750',
     serial: `${srv ? 'SV' : 'HX'}${seed}${String(i).padStart(3, '0')}K`, bios: '1.12.3', bmcFirmware: '7.10.30.00', cpuCount: 2, memoryGiB: srv ? 256 : 512,
-    powerWatts: (srv ? 310 : 520) + Math.round(rnd(k + 9) * 60), maxTempC: Math.max(inlet, 60), components: comps,
+    // 최고 온도 = 온도 센서 중 가장 높은 값(엣지와 같은 규칙), 흡기 = Inlet 센서(엣지 0.11.0+ inletC)
+    powerWatts: (srv ? 310 : 520) + Math.round(rnd(k + 9) * 60), maxTempC: Math.max(...comps.filter((c) => c.kind === 'temp').map((c) => c.reading)), inletC: inlet, components: comps,
   };
 }
 

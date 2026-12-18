@@ -398,6 +398,9 @@ button.cmp-sq { cursor: pointer; } button.cmp-sq:hover { outline: 2px solid #111
 .cmp-dot.l-ok { background: #12b76a; } .cmp-dot.l-bad { background: #d92d20; } .cmp-dot.l-warn { background: #f79009; } .cmp-dot.l-info { background: #98a2b3; }
 .cmp-srvs { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; }
 .cmp-srv { text-align: left; display: flex; flex-direction: column; gap: 6px; border: 1px solid #e3e8ef; border-radius: 8px; padding: 9px 10px; min-width: 0; background: #fff; }
+.cmp-srv.val { box-shadow: inset 0 4px 0 var(--srv-c, #e4e7ec); padding-top: 12px; }
+.cmp-srv.val.on { padding-top: 11px; }
+.cmp-dc-sum { color: #344054; }
 .cmp-srv:hover { border-color: #98a2b3; } .cmp-srv.on { border: 2px solid #1d4ed8; background: #eff4ff; padding: 8px 9px; } .cmp-srv.dim { opacity: .25; }
 .cmp-srv-h { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .cmp-srv-h b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }

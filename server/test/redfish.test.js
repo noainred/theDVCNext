@@ -9,9 +9,10 @@ import { startServer, seed } from './_helpers.js';
 import { collectRedfish, healthOf } from '../../edge/redfish.js';
 import { runOnce } from '../../edge/agent.js';
 import { sanitizeHardware } from '../src/edge/agentApi.js';
+import { inletOf } from '../src/compute/compute.js';
 
 const ok = { State: 'Enabled', Health: 'OK' };
-function bmc(style, { failDisk = false, fanHealth = 'OK', hang = false } = {}) {
+function bmc(style, { failDisk = false, fanHealth = 'OK', hang = false, intake = false } = {}) {
   const stats = { auth: 0, req: 0 };
   const R = {
     '/redfish/v1': { Systems: { '@odata.id': '/redfish/v1/Systems' }, Chassis: { '@odata.id': '/redfish/v1/Chassis' }, Managers: { '@odata.id': '/redfish/v1/Managers' } },
@@ -32,14 +33,16 @@ function bmc(style, { failDisk = false, fanHealth = 'OK', hang = false } = {}) {
   if (style === 'legacy') {
     R['/redfish/v1/Chassis/1'] = { Thermal: { '@odata.id': '/redfish/v1/Chassis/1/Thermal' }, Power: { '@odata.id': '/redfish/v1/Chassis/1/Power' } };
     R['/redfish/v1/Chassis/1/Thermal'] = {
-      Temperatures: [{ Name: 'Inlet', ReadingCelsius: 24, UpperThresholdCritical: 47, Status: ok }, { Name: 'CPU1', ReadingCelsius: 61, Status: ok }],
+      Temperatures: [{ Name: 'Inlet', ReadingCelsius: 24, UpperThresholdCritical: 47, Status: ok }, { Name: 'CPU1', ReadingCelsius: 61, Status: ok },
+        ...(intake ? [{ Name: 'Front Air', PhysicalContext: 'Intake', ReadingCelsius: 26, Status: ok }] : [])],
       Fans: [{ Name: 'Fan1', Reading: 7200, ReadingUnits: 'RPM', Status: { State: 'Enabled', Health: fanHealth } }],
     };
     R['/redfish/v1/Chassis/1/Power'] = { PowerControl: [{ PowerConsumedWatts: 412 }], PowerSupplies: [{ Name: 'PSU1', PowerCapacityWatts: 1400, Status: ok }] };
   } else {
     R['/redfish/v1/Chassis/1'] = { ThermalSubsystem: { '@odata.id': '/redfish/v1/Chassis/1/ThermalSubsystem' }, PowerSubsystem: { '@odata.id': '/redfish/v1/Chassis/1/PowerSubsystem' }, EnvironmentMetrics: { '@odata.id': '/redfish/v1/Chassis/1/EnvironmentMetrics' } };
     R['/redfish/v1/Chassis/1/ThermalSubsystem'] = { ThermalMetrics: { '@odata.id': '/redfish/v1/Chassis/1/ThermalSubsystem/ThermalMetrics' }, Fans: { '@odata.id': '/redfish/v1/Chassis/1/ThermalSubsystem/Fans' } };
-    R['/redfish/v1/Chassis/1/ThermalSubsystem/ThermalMetrics'] = { TemperatureReadingsCelsius: [{ DataSourceUri: '/redfish/v1/Chassis/1/Sensors/Inlet', Reading: 23 }, { DeviceName: 'CPU 1', Reading: 66 }] };
+    R['/redfish/v1/Chassis/1/ThermalSubsystem/ThermalMetrics'] = { TemperatureReadingsCelsius: [{ DataSourceUri: '/redfish/v1/Chassis/1/Sensors/Inlet', Reading: 23 }, { DeviceName: 'CPU 1', Reading: 66 }],
+      ...(intake ? { TemperatureSummaryCelsius: { Intake: { DataSourceUri: '/redfish/v1/Chassis/1/Sensors/FrontAir', Reading: 25 } } } : {}) };
     R['/redfish/v1/Chassis/1/ThermalSubsystem/Fans'] = { Members: [{ '@odata.id': '/redfish/v1/Chassis/1/ThermalSubsystem/Fans/1' }] };
     R['/redfish/v1/Chassis/1/ThermalSubsystem/Fans/1'] = { Name: 'Fan 1', Status: { State: 'Enabled', Health: fanHealth }, SpeedPercent: { Reading: 40 } };
     R['/redfish/v1/Chassis/1/PowerSubsystem'] = { PowerSupplies: { '@odata.id': '/redfish/v1/Chassis/1/PowerSubsystem/PowerSupplies' } };
@@ -76,12 +79,26 @@ for (const style of ['legacy', 'subsystem']) {
       assert.equal(r.cpuCount, 2);
       assert.equal(r.powerWatts, style === 'legacy' ? 412 : 388);
       assert.equal(r.maxTempC, style === 'legacy' ? 61 : 66);
+      assert.equal(r.inletC, style === 'legacy' ? 24 : 23); // Intake 표시가 없으면 이름(Inlet)으로
       assert.deepEqual(r.components.filter((c) => c.kind === 'drive').map((c) => c.name), ['Disk 0']); // Absent 디스크는 빠진다
       assert.equal(r.components.find((c) => c.kind === 'psu').reading, style === 'legacy' ? 1400 : 1600);
       assert.deepEqual(r.partial, []);
     } finally { b.srv.close(); }
   });
 }
+
+test('흡기 온도 — Redfish Intake(TemperatureSummaryCelsius·PhysicalContext)가 이름보다 먼저, 중앙은 옛 보고를 이름으로', async () => {
+  for (const [style, want] of [['legacy', 26], ['subsystem', 25]]) {
+    const b = await bmc(style, { intake: true });
+    try { assert.equal((await collectRedfish({ url: b.url, username: 'mon', password: 'pw' })).inletC, want, style); } finally { b.srv.close(); }
+  }
+  assert.equal(sanitizeHardware({ inletC: '27' }).inletC, 27);
+  assert.equal(sanitizeHardware({ inletC: 999 }).inletC, null);
+  assert.equal(inletOf({ inletC: 22, components: [{ kind: 'temp', name: 'Inlet', reading: 30 }] }), 22);
+  assert.equal(inletOf({ components: [{ kind: 'temp', name: '01-Inlet Ambient', reading: 21 }, { kind: 'temp', name: 'CPU 1', reading: 70 }] }), 21);
+  assert.equal(inletOf({ components: [{ kind: 'temp', name: 'CPU 1', reading: 70 }] }), null); // 최고 온도로 대신하지 않는다
+  assert.equal(inletOf(null), null);
+});
 
 test('부속 일부를 못 읽어도 나머지는 보고하고 partial 로 표시', async () => {
   const b = await bmc('legacy', { failDisk: true, fanHealth: 'Critical' });
