@@ -10,6 +10,7 @@ import Runbooks from '../Runbooks.jsx';
 import Downtimes from './Downtimes.jsx';
 import Schedules from './Schedules.jsx';
 import OnCall from './OnCall.jsx';
+import OpsCalendar from './OpsCalendar.jsx';
 import { CorpCerts } from '../../components/Certs.jsx';
 import { CorpConfig } from '../../components/Config.jsx';
 import { SloCard } from '../SloPage.jsx';
@@ -52,6 +53,7 @@ export default function CorpPage({ corpId, tab, me, tags = '' }) {
       {tab === 'policies' && <CorpPolicies corp={corp} />}
       {tab === 'ops' && (
         <>
+          <OpsCalendar corp={corp} />
           <OnCall corp={corp} />
           <CorpTransfers corp={corp} />
           <CorpCerts corp={corp} />

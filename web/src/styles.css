@@ -210,3 +210,7 @@ a.badge-link { text-decoration: none; }
 .oc-members li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 3px 0; max-width: 360px; }
 .oc-members .actions button { padding: 2px 8px; font-size: 12px; }
 .oc-add { max-width: 360px; margin-bottom: 10px; }
+/* 운영 일정 */
+.cal { max-height: 520px; overflow-y: auto; }
+.cal-downtime::before { background: #f79009; } .cal-schedule::before { background: #fdb022; } .cal-oncall::before { background: #2e90fa; }
+.cal-cert::before { background: #f04438; } .cal-forecast::before { background: #7a5af8; }
