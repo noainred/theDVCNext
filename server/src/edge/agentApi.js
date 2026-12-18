@@ -35,6 +35,15 @@ export function sanitizeHardware(h) {
     })),
   };
 }
+/** vCenter 성능 카운터 정제 — 아는 필드만, 범위 밖은 null. 모두 null 이면 null. */
+export function sanitizePerf(p) {
+  if (!p || typeof p !== 'object' || Array.isArray(p)) return null;
+  const out = {
+    cpuReadyPct: inRange(p.cpuReadyPct, 0, 100), memSwapInKBps: inRange(p.memSwapInKBps, 0, 1e8), memBalloonMB: inRange(p.memBalloonMB, 0, 1e8),
+    netMbps: inRange(p.netMbps, 0, 1e7), netDropped: inRange(p.netDropped, 0, 1e12), diskLatencyMs: inRange(p.diskLatencyMs, 0, 1e6), diskMBps: inRange(p.diskMBps, 0, 1e7),
+  };
+  return Object.values(out).some((v) => v !== null) ? out : null;
+}
 const STATES = new Set(['up', 'down', 'unknown']);
 const AGENT_RE = /^Agent\s+(\S+)$/;
 
@@ -76,6 +85,7 @@ export function sanitizeReport(body, knownNames, receivedAt) {
       disk: pctOrNull(d.disk),
       detail: typeof d.detail === 'string' ? d.detail.slice(0, 200) : '',
       hardware: sanitizeHardware(d.hardware),
+      perf: sanitizePerf(d.perf),
     });
   }
   return { observedAt, items: out, unknownNames, invalid };
@@ -114,10 +124,10 @@ export function agentApiRouter(db) {
     const devices = new Map(devRows.map((d) => [d.name, { id: d.id, tags: colToTags(d.tags), status: d.status }]));
     const rep = sanitizeReport(req.body, ids, receivedAt);
     const up = db.prepare(
-      `INSERT INTO device_status (device_id, corp_id, state, cpu, memory, disk, detail, observed_at, received_at, agent_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO device_status (device_id, corp_id, state, cpu, memory, disk, detail, observed_at, received_at, agent_id, perf)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (device_id) DO UPDATE SET state = excluded.state, cpu = excluded.cpu, memory = excluded.memory, disk = excluded.disk,
-         detail = excluded.detail, observed_at = excluded.observed_at, received_at = excluded.received_at, agent_id = excluded.agent_id
+         detail = excluded.detail, perf = excluded.perf, observed_at = excluded.observed_at, received_at = excluded.received_at, agent_id = excluded.agent_id
        WHERE excluded.observed_at >= device_status.observed_at`,
     );
     const counts = { up: 0, down: 0, unknown: 0 };
@@ -134,7 +144,7 @@ export function agentApiRouter(db) {
     tx(db, () => {
       for (const [name, s] of rep.items) {
         const id = ids.get(name);
-        const changed = up.run(id, c.id, s.state, s.cpu, s.memory, s.disk, s.detail, rep.observedAt, receivedAt, req.agent.id).changes;
+        const changed = up.run(id, c.id, s.state, s.cpu, s.memory, s.disk, s.detail, rep.observedAt, receivedAt, req.agent.id, s.perf ? JSON.stringify(s.perf) : null).changes;
         // 더 새 관측일 때만 추이에 누적(같은 보고 재전송·늦게 온 옛 보고를 두 번 세지 않는다).
         // 같은 시각 재전송은 device_status 갱신은 되지만(>=) 추이에는 한 번만 — 이전 관측 시각과 비교한다.
         if (changed && (prevObs.get(id) ?? -1) < rep.observedAt) { addRollup(id, c.id, s, rep.observedAt); rolled += 1; }

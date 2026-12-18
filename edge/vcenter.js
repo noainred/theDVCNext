@@ -125,7 +125,7 @@ export class VcClient {
     const xml = await this.call('<RetrieveServiceContent xmlns="urn:vim25"><_this type="ServiceInstance">ServiceInstance</_this></RetrieveServiceContent>');
     this.sc = {
       rootFolder: tag(xml, 'rootFolder'), propertyCollector: tag(xml, 'propertyCollector'),
-      viewManager: tag(xml, 'viewManager'), sessionManager: tag(xml, 'sessionManager'),
+      viewManager: tag(xml, 'viewManager'), sessionManager: tag(xml, 'sessionManager'), perfManager: tag(xml, 'perfManager'),
       version: tag(xml, 'version'),
     };
     if (!this.sc.propertyCollector || !this.sc.sessionManager) throw new VcError('vCenter 서비스 정보를 읽지 못했습니다.');
@@ -197,7 +197,7 @@ export function summarize(objects) {
       const cpuTotal = mhz !== null && cores !== null ? mhz * cores : null;
       const memTotalMb = memBytes !== null ? memBytes / 1048576 : null;
       hosts.push({
-        name: p.name || o.ref, connection: conn, maintenance: p['runtime.inMaintenanceMode'] === 'true',
+        ref: o.ref, cores, name: p.name || o.ref, connection: conn, maintenance: p['runtime.inMaintenanceMode'] === 'true',
         cpuUsed, cpuTotal, memUsed, memTotalMb,
         cpu: ratio(cpuUsed, cpuTotal), memory: ratio(memUsed, memTotalMb),
       });
@@ -226,6 +226,120 @@ export function summarize(objects) {
   };
 }
 
+// ── 성능 카운터(PerformanceManager) ─────────────────────────────────────────
+// quickStats 에 없는 '체감 성능' 지표를 호스트별 실시간(20초) 최신 표본 1개로 읽는다. 카운터 id 는 vCenter 마다 다르므로
+// 이름(그룹.이름.롤업)으로 찾고 vCenter 별로 캐시한다. 성능 카운터를 못 읽어도 기본 수집은 그대로 보고한다(perfError).
+export const PERF_COUNTERS = {
+  ready: 'cpu.ready.summation',          // ms / 20초 — 호스트 전체 합
+  swapin: 'mem.swapinRate.average',      // KBps
+  balloon: 'mem.vmmemctl.average',       // KB
+  net: 'net.usage.average',              // KBps
+  dropRx: 'net.droppedRx.summation',     // 개 / 20초
+  dropTx: 'net.droppedTx.summation',
+  latency: 'disk.maxTotalLatency.latest', // ms — 호스트의 모든 디스크·데이터스토어 중 최대
+  diskIo: 'disk.usage.average',          // KBps
+};
+const REALTIME_SEC = 20;
+const PERF_BATCH = 50;
+const counterCache = new Map(); // vCenter url → { 이름: id }
+
+/** RetrievePropertiesEx(perfCounter) 응답 → { 'group.name.rollup': key } */
+export function parsePerfCounters(xml) {
+  const out = {};
+  const re = /<PerfCounterInfo>([\s\S]*?)<\/PerfCounterInfo>/g;
+  let m;
+  while ((m = re.exec(xml))) {
+    const b = m[1];
+    const key = /^\s*<key>(\d+)<\/key>/.exec(b)?.[1];
+    const name = /<nameInfo>[\s\S]*?<key>([^<]*)<\/key>\s*<\/nameInfo>/.exec(b)?.[1];
+    const group = /<groupInfo>[\s\S]*?<key>([^<]*)<\/key>\s*<\/groupInfo>/.exec(b)?.[1];
+    const rollup = /<rollupType>([^<]*)<\/rollupType>/.exec(b)?.[1];
+    if (key && name && group && rollup) out[`${group}.${name}.${rollup}`] = Number(key);
+  }
+  return out;
+}
+
+/** QueryPerf(csv) 응답 → { 개체 ref: { counterId: 최신값 } } — 인스턴스 ''(합계)만 */
+export function parsePerfCsv(xml) {
+  const out = {};
+  const re = /<returnval[^>]*>([\s\S]*?)<\/returnval>/g;
+  let m;
+  while ((m = re.exec(xml))) {
+    const b = m[1];
+    const ref = /<entity type="HostSystem">([^<]*)<\/entity>/.exec(b)?.[1];
+    if (!ref) continue;
+    const vals = {};
+    const vr = /<value>\s*<id>\s*<counterId>(\d+)<\/counterId>\s*(?:<instance>([^<]*)<\/instance>|<instance\/>)?\s*<\/id>\s*<value>([^<]*)<\/value>\s*<\/value>/g;
+    let v;
+    while ((v = vr.exec(b))) {
+      if (v[2]) continue;
+      const last = v[3].split(',').pop().trim();
+      const n = last === '' ? null : Number(last);
+      // -1 은 vSphere 가 '값 없음' 으로 쓰는 값이다 — 0 이나 음수로 쓰지 않는다.
+      vals[Number(v[1])] = Number.isFinite(n) && n >= 0 ? n : null;
+    }
+    out[ref] = vals;
+  }
+  return out;
+}
+
+async function perfCounterIds(c, url) {
+  if (counterCache.has(url)) return counterCache.get(url);
+  if (!c.sc.perfManager) throw new VcError('PerformanceManager 가 없습니다.');
+  const xml = await c.call(`<RetrievePropertiesEx xmlns="urn:vim25"><_this type="PropertyCollector">${esc(c.sc.propertyCollector)}</_this>`
+    + `<specSet><propSet><type>PerformanceManager</type><pathSet>perfCounter</pathSet></propSet><objectSet><obj type="PerformanceManager">${esc(c.sc.perfManager)}</obj><skip>false</skip></objectSet></specSet>`
+    + '<options/></RetrievePropertiesEx>');
+  const all = parsePerfCounters(xml);
+  const ids = {};
+  for (const [k, name] of Object.entries(PERF_COUNTERS)) if (all[name] !== undefined) ids[k] = all[name];
+  if (!Object.keys(ids).length) throw new VcError('성능 카운터 목록을 읽지 못했습니다.');
+  counterCache.set(url, ids);
+  return ids;
+}
+
+const r1 = (v) => (v === null || v === undefined ? null : Math.round(v * 10) / 10);
+
+/** 카운터 원값 → 보고용 지표(순수 함수). cores 는 그 호스트 물리 코어 수. */
+export function perfOf(vals, ids, cores) {
+  const g = (k) => (ids[k] === undefined ? null : vals[ids[k]] ?? null);
+  const ready = g('ready'); const net = g('net'); const io = g('diskIo'); const bal = g('balloon');
+  const dr = g('dropRx'); const dt = g('dropTx');
+  return {
+    // 코어당 평균 준비율(추정) = 준비 시간 /(20초 × 코어 수). vCPU 별 값이 아니라 호스트 합계를 코어로 나눈 근사다.
+    cpuReadyPct: ready === null || !cores ? null : r1((ready / (REALTIME_SEC * 1000 * cores)) * 100),
+    memSwapInKBps: g('swapin'),
+    memBalloonMB: bal === null ? null : r1(bal / 1024),
+    netMbps: net === null ? null : r1((net * 8) / 1000),
+    netDropped: dr === null && dt === null ? null : (dr || 0) + (dt || 0),
+    diskLatencyMs: g('latency'),
+    diskMBps: io === null ? null : r1(io / 1024),
+  };
+}
+
+/** 연결된 호스트들의 성능 카운터 — { ref: perf } */
+async function queryHostPerf(c, url, hosts) {
+  const ids = await perfCounterIds(c, url);
+  const metricIds = Object.values(ids).map((id) => `<metricId><counterId>${id}</counterId><instance></instance></metricId>`).join('');
+  const out = {};
+  for (let i = 0; i < hosts.length; i += PERF_BATCH) {
+    const batch = hosts.slice(i, i + PERF_BATCH);
+    const specs = batch.map((h) => `<querySpec><entity type="HostSystem">${esc(h.ref)}</entity><maxSample>1</maxSample>${metricIds}<intervalId>${REALTIME_SEC}</intervalId><format>csv</format></querySpec>`).join('');
+    const raw = parsePerfCsv(await c.call(`<QueryPerf xmlns="urn:vim25"><_this type="PerformanceManager">${esc(c.sc.perfManager)}</_this>${specs}</QueryPerf>`));
+    for (const h of batch) if (raw[h.ref]) out[h.ref] = perfOf(raw[h.ref], ids, h.cores);
+  }
+  return out;
+}
+
+/** 호스트 성능 → vCenter(클러스터 합계) 성능: 지연은 최대, 처리량·스왑·벌룬·드롭은 합, 준비율은 평균 */
+export function aggregatePerf(list) {
+  const vals = (k) => list.map((p) => p[k]).filter((v) => v !== null && v !== undefined);
+  const sum = (k) => { const v = vals(k); return v.length ? r1(v.reduce((a, b) => a + b, 0)) : null; };
+  const max = (k) => { const v = vals(k); return v.length ? Math.max(...v) : null; };
+  const avg = (k) => { const v = vals(k); return v.length ? r1(v.reduce((a, b) => a + b, 0) / v.length) : null; };
+  if (!list.length) return null;
+  return { cpuReadyPct: avg('cpuReadyPct'), memSwapInKBps: sum('memSwapInKBps'), memBalloonMB: sum('memBalloonMB'), netMbps: sum('netMbps'), netDropped: sum('netDropped'), diskLatencyMs: max('diskLatencyMs'), diskMBps: sum('diskMBps') };
+}
+
 /** vCenter 1대 수집 — 전체 시한(deadlineMs) 안에 끝나지 않으면 실패로 본다. */
 export async function collectVcenter(conf, { deadlineMs = 120000 } = {}) {
   const password = conf.password ?? (conf.passwordEnv ? process.env[conf.passwordEnv] : undefined);
@@ -239,7 +353,21 @@ export async function collectVcenter(conf, { deadlineMs = 120000 } = {}) {
   try {
     return await Promise.race([(async () => {
       await c.login();
-      try { return { version: c.sc.version, ...summarize(await c.retrieve(SPECS)) }; } finally { await c.logout(); }
+      try {
+        const sum = { version: c.sc.version, ...summarize(await c.retrieve(SPECS)), perf: null, perfError: null };
+        if (conf.perf !== false) {
+          try {
+            const per = await queryHostPerf(c, conf.url, sum.hosts.filter((h) => h.connection === 'connected'));
+            for (const h of sum.hosts) h.perf = per[h.ref] || null;
+            sum.perf = aggregatePerf(Object.values(per));
+          } catch (e) {
+            if (c.aborted) throw e;
+            counterCache.delete(conf.url);
+            sum.perfError = String(e.message).slice(0, 120);
+          }
+        }
+        return sum;
+      } finally { await c.logout(); }
     })(), deadline]);
   } finally { clearTimeout(timer); }
 }

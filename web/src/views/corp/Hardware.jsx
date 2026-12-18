@@ -17,7 +17,7 @@ export function HwBadge({ health }) {
 /** 서버 하드웨어(Redfish) — 엣지가 BMC 에서 읽은 최신값. 이상 부속을 먼저 보인다. */
 export default function Hardware({ hw }) {
   if (!hw) return null;
-  const v = (x, u = '') => (x === null || x === undefined ? '—' : `${x}${u}`);
+  const v = (x, u = '') => (x === null || x === undefined ? '—' : `${typeof x === 'number' ? Math.round(x * 10) / 10 : x}${u}`);
   const comps = [...hw.components].sort((a, b) => (RANK[a.health] ?? 3) - (RANK[b.health] ?? 3) || a.kind.localeCompare(b.kind));
   const bad = comps.filter((c) => c.health === 'warning' || c.health === 'critical').length;
   return (
