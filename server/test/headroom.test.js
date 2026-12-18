@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, seed } from './_helpers.js';
 import { headroomOf, typicalSize } from '../src/capacity/headroom.js';
+import { parseQuestion } from '../src/ask/parse.js';
 
 const GB = 1024;
 const h = (memGb, memUsedGb, cpu = 100000, cpuUsed = 10000) => ({ mem: memGb * GB, memUsed: memUsedGb === null ? null : memUsedGb * GB, cpu, cpuUsed });
@@ -81,6 +82,12 @@ test('VM 놓을 곳 API — 7일 최대 · 데이터센터 합 · 범위 · 입�
     assert.equal((await get(`?corpId=${kr.id}`, tok.usadmin)).status, 404);
     assert.equal((await get('', tok.usadmin)).body.rows.length, 0);
     assert.equal((await t.call(null, 'GET', '/api/capacity/headroom')).status, 401);
+    // 질문 — 8 vCPU·32GB 10대 다 들어가는 곳 = prod 하나, 13대면 없음 → 가장 많이 들어가는 곳
+    let a = (await t.call(tok.krview, 'POST', '/api/ask', { q: '8 vcpu 32gb VM 10대 놓을 곳' })).body;
+    assert.deepEqual([a.topic, a.total, a.rows.map((x) => x.cluster), a.near.length, a.size], ['headroom', 1, ['prod'], 0, { vcpu: 8, memGb: 32 }]);
+    a = (await t.call(tok.krview, 'POST', '/api/ask', { q: '8 vcpu 32gb VM 13대 놓을 곳' })).body;
+    assert.deepEqual([a.total, a.near.map((x) => [x.cluster, x.slots])], [0, [['prod', 12]]]);
+    assert.equal((await t.call(tok.usadmin, 'POST', '/api/ask', { q: 'VM 놓을 곳' })).body.total, 0);
   } finally { await t.close(); }
 });
 
@@ -120,4 +127,21 @@ test('서비스 역할별 늘릴 수 있는 수 API', async () => {
     assert.deepEqual([role('batch').clusters.length, role('batch').slots, role('batch').unplaced], [0, null, 1]);
     assert.equal((await t.call(tok.usadmin, 'GET', `/api/services/${svc.id}/headroom`)).status, 404);
   } finally { await t.close(); }
+});
+
+test('질문 — VM 놓을 곳: 크기·대수를 지표 조건으로 읽지 않는다', () => {
+  const ctx = { corps: [{ id: 1, code: 'KR', name: '한국 법인' }], dcs: [{ id: 10, code: 'ICN1', name: '인천', corpId: 1 }] };
+  let p = parseQuestion('4vCPU 16GB VM 10대 놓을 곳', ctx);
+  assert.deepEqual([p.topic, p.hrSize, p.hrCount, p.conds, p.unknown], ['headroom', { vcpu: 4, memGb: 16 }, 10, [], []]);
+  p = parseQuestion('ICN1 에 8코어 32기가 5대 배치할 곳', ctx);
+  assert.deepEqual([p.topic, p.hrSize, p.hrCount, p.dcIds], ['headroom', { vcpu: 8, memGb: 32 }, 5, [10]]);
+  p = parseQuestion('vcpu 2 메모리 8 가상머신 더 들어갈 수 있는 곳', ctx);
+  assert.deepEqual([p.topic, p.hrSize, p.hrCount], ['headroom', { vcpu: 2, memGb: 8 }, 1]);
+  assert.deepEqual(parseQuestion('남은 자리', ctx).hrSize, { vcpu: 4, memGb: 16 }); // 기본 크기
+  assert.deepEqual(parseQuestion('4c16g 놓을 곳', ctx).hrSize, { vcpu: 4, memGb: 16 });
+  assert.equal(parseQuestion('999 vcpu 놓을 곳', ctx).hrSize.vcpu, 4); // 범위 밖은 기본
+  // 다른 주제는 그대로
+  assert.equal(parseQuestion('cpu 80% 넘는 ESXi', ctx).topic, 'devices');
+  assert.equal(parseQuestion('여유 호스트', ctx).topic, 'reclaim');
+  assert.equal(parseQuestion('과하게 잡힌 VM', ctx).topic, 'rightsize');
 });
