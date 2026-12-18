@@ -82,6 +82,21 @@ test('쏠림 이동안 — 표본 있는 VM 을 가장 낮은 호스트로 · �
     assert.ok(r.notes.some((n) => /기준\(30%p\) 아래라 옮길 것이 없습니다/.test(n)));
     assert.ok(!r.notes.some((n) => /DRS/.test(n))); // 쏠리지 않았으면 DRS 안내 없음
 
+    // 한눈에 — 클러스터 목록 balance · ?imbalance=1 · 용량 요약 · 컴퓨팅 요약 · vCenter 칩 · 질문 주제
+    let l = (await t.call(tok.krview, 'GET', '/api/clusters?imbalance=1')).body;
+    assert.deepEqual([l.matched, l.rows[0].key, l.rows[0].balance.metric, l.rows[0].balance.cpu.spread], [1, 'domain-c1', 'cpu', 64]);
+    assert.equal((await t.call(tok.usadmin, 'GET', '/api/clusters?imbalance=1')).body.rows.length, 0);
+    l = (await t.call(tok.krview, 'GET', '/api/clusters')).body;
+    assert.equal(l.rows[0].balance.imbalanced, true);
+    const cap = (await t.call(tok.krview, 'GET', '/api/capacity/summary')).body;
+    assert.deepEqual([cap.totals.clusters.imbalanced, cap.corps.find((c) => c.corpId === kr.id).clusters.imbalanced], [1, 1]);
+    assert.equal((await t.call(tok.krview, 'GET', '/api/compute/summary')).body.clusterImbalanced, 1);
+    assert.equal((await t.call(tok.usadmin, 'GET', '/api/compute/summary')).body.clusterImbalanced, 0);
+    assert.equal((await t.call(tok.krview, 'GET', '/api/compute/vcenters')).body.vcenters.find((x) => x.id === vcId).clusterImbalanced, 1);
+    const a = (await t.call(tok.krview, 'POST', '/api/ask', { q: '쏠린 클러스터' })).body;
+    assert.deepEqual([a.topic, a.rows.map((x) => x.key)], ['clusters', ['domain-c1']]);
+    assert.equal((await t.call(tok.usadmin, 'POST', '/api/ask', { q: '호스트 간 불균형 클러스터' })).body.rows.length, 0);
+
     // 범위·입력
     assert.equal((await plan('cluster=domain-c1', tok.usadmin)).status, 404);
     assert.equal((await plan('cluster=domain-zz')).status, 404);

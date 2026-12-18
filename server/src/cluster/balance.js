@@ -30,3 +30,12 @@ export function balanceText(b) {
   const x = b[b.metric];
   return `호스트 간 ${METRIC_TEXT[b.metric]} 사용률 차이 ${x.spread}%p (${x.hot} ${x.max}% ↔ ${x.cool} ${x.min}%)`;
 }
+
+const pctOf = (used, total) => (typeof used === 'number' && typeof total === 'number' && total > 0 ? r1((used / total) * 100) : null);
+/** 클러스터 보고 그대로의 호스트(cpuUsed·cpuTotal·memUsedMb·memTotalMb) → balanceOf. 사용률은 vCenter 화면과 같은 반올림. */
+export function balanceFromHosts(hosts) {
+  return balanceOf(hosts.map((h) => ({ name: h.name, connection: h.connection, maintenance: h.maintenance, cpuPct: pctOf(h.cpuUsed, h.cpuTotal), memPct: pctOf(h.memUsedMb, h.memTotalMb) })));
+}
+
+/** 쏠림 정도(정렬용) — 쏠린 지표의 차이. 쏠리지 않았으면 null. */
+export const balanceScore = (b) => (b?.imbalanced ? b[b.metric].spread : null);

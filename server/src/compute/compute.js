@@ -1,7 +1,7 @@
 // 컴퓨팅 — vCenter · 클러스터 · 호스트 · VM 과 물리 서버를 한 화면에서 보기 위한 모음 조회.
 // 새로 수집하지 않는다: clusters(엣지 vCenter 보고) · vms(VM 목록) · devices · device_status · device_hardware(Redfish) ·
 // host_maintenance · 보증을 읽는 시점에 맞춘다. 판정은 각 모듈의 것을 그대로 쓴다(N+1·과할당 = cluster/clusters.js, VM 점검 = vms/vms.js).
-import { vcenterClusters } from '../cluster/clusters.js';
+import { vcenterClusters, imbalancedClusters } from '../cluster/clusters.js';
 import { balanceOf, balanceText } from '../cluster/balance.js';
 import { flagsOf } from '../vms/vms.js';
 import { getAlerting } from '../settings.js';
@@ -66,11 +66,13 @@ export function vcenterList(db, corps, at = Date.now()) {
   const rows = db.prepare(`SELECT v.id, v.name, v.corp_id, v.tags, k.code AS corp_code, d.id AS dc_id, d.code AS dc_code FROM devices v
       JOIN corporations k ON k.id = v.corp_id JOIN datacenters d ON d.id = v.datacenter_id
       WHERE v.type = 'vcenter' AND v.status != 'retired' AND v.corp_id IN (SELECT value FROM json_each(?))`).all(ids(corps));
+  const tilted = new Map();
+  for (const x of imbalancedClusters(db, corps.map((c) => c.id))) tilted.set(x.vcenterId, (tilted.get(x.vcenterId) || 0) + 1);
   const out = rows.map((v) => {
     const c = cl.get(v.id); const m = vm.get(v.id);
     return {
       id: v.id, name: v.name, corpId: v.corp_id, corpCode: v.corp_code, datacenterId: v.dc_id, datacenterCode: v.dc_code, state: health(v.corp_id, v.id, v.tags).state,
-      clusters: c?.n || 0, hosts: c?.hosts || 0, hostsActive: c?.active || 0, clusterIssues: c?.issues || 0, vms: m?.n || 0, vmsOn: m?.on_n || 0, vmListed: !!m,
+      clusters: c?.n || 0, hosts: c?.hosts || 0, hostsActive: c?.active || 0, clusterIssues: c?.issues || 0, clusterImbalanced: tilted.get(v.id) || 0, vms: m?.n || 0, vmsOn: m?.on_n || 0, vmListed: !!m,
     };
   });
   const bad = (x) => (x.state === 'down' || x.state === 'stale' ? 2 : x.clusterIssues ? 1 : 0);
@@ -219,7 +221,7 @@ export function serversView(db, corps, at = Date.now(), { datacenterId = null } 
 
 /** 머리 요약 — 탭 수와 숫자 칸. */
 export function computeSummary(db, corps, at = Date.now()) {
-  if (!corps.length) return { vcenters: 0, clusters: 0, clusterIssues: 0, hosts: 0, maintHosts: 0, vms: 0, vmsOn: 0, servers: 0, esxi: 0, hwIssues: 0, services: 0 };
+  if (!corps.length) return { vcenters: 0, clusters: 0, clusterIssues: 0, clusterImbalanced: 0, hosts: 0, maintHosts: 0, vms: 0, vmsOn: 0, servers: 0, esxi: 0, hwIssues: 0, services: 0 };
   const q = (sql) => db.prepare(sql).get(ids(corps));
   const dev = q(`SELECT SUM(type = 'vcenter') AS vc, SUM(type = 'esxi_host') AS esxi, SUM(type IN ('esxi_host', 'server')) AS servers FROM devices
     WHERE status != 'retired' AND corp_id IN (SELECT value FROM json_each(?))`);
@@ -233,7 +235,7 @@ export function computeSummary(db, corps, at = Date.now()) {
   let maint = 0;
   for (const m of maintCountsByCorp(db, corps.map((c) => c.id), at, getAlerting(db)).values()) maint += m.hosts;
   return {
-    vcenters: dev.vc || 0, clusters: cl.n || 0, clusterIssues: cl.issues || 0, hosts: cl.hosts || 0, maintHosts: maint,
+    vcenters: dev.vc || 0, clusters: cl.n || 0, clusterIssues: cl.issues || 0, clusterImbalanced: imbalancedClusters(db, corps.map((c) => c.id)).length, hosts: cl.hosts || 0, maintHosts: maint,
     vms: vm.n || 0, vmsOn: vm.on_n || 0, servers: dev.servers || 0, esxi: dev.esxi || 0, hwIssues: hw.n || 0, services: svc.n || 0,
   };
 }

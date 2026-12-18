@@ -72,7 +72,7 @@ export default function ComputePage({ tab, corps, query }) {
       {sum && (
         <div className="stats cmp-stats">
           <div className="stat"><div className="l">vCenter</div><div className="v">{n0(sum.vcenters)}</div></div>
-          <div className={`stat ${sum.clusterIssues ? 'warn' : ''}`}><div className="l">클러스터</div><div className="v">{n0(sum.clusters)}{sum.clusterIssues > 0 && <small> N+1 문제 {sum.clusterIssues}</small>}</div></div>
+          <div className={`stat ${sum.clusterIssues || sum.clusterImbalanced ? 'warn' : ''}`}><div className="l">클러스터</div><div className="v">{n0(sum.clusters)}{sum.clusterIssues > 0 && <small> N+1 문제 {sum.clusterIssues}</small>}{sum.clusterImbalanced > 0 && <small> 쏠림 {sum.clusterImbalanced}</small>}</div></div>
           <div className="stat"><div className="l">ESXi 호스트</div><div className="v">{n0(sum.hosts)}{sum.maintHosts > 0 && <small className="warn-text-inline"> 유지보수 {sum.maintHosts}</small>}</div></div>
           <div className="stat"><div className="l">VM</div><div className="v">{n0(sum.vms)}<small> 켜짐 {n0(sum.vmsOn)}</small></div></div>
           <div className={`stat ${sum.hwIssues ? 'warn' : ''}`}><div className="l">물리 서버</div><div className="v">{n0(sum.servers)}{sum.hwIssues > 0 && <small> 하드웨어 {sum.hwIssues}</small>}</div></div>
@@ -91,7 +91,7 @@ export default function ComputePage({ tab, corps, query }) {
               : <VmList key={`${corpId}-${query.get('q') || ''}`} corpId={corpId} showCorp={!corpId} initialQ={query.get('q') || ''} initialFlag={query.get('flag') || ''} />}
           </>
         )
-          : tab === 'virtual' ? <VirtualTab key={corpId} corpId={corpId} vcId={query.get('vc') || ''} initialOut={query.get('out') || ''} onPick={(id) => go('virtual', { vc: id })} />
+          : tab === 'virtual' ? <VirtualTab key={corpId} corpId={corpId} vcId={query.get('vc') || ''} initialOut={query.get('out') || ''} initialBal={query.get('bal') || ''} onPick={(id) => go('virtual', { vc: id })} />
             : <ServicesTab corpId={corpId} svcId={/^\d+$/.test(query.get('svc') || '') ? query.get('svc') : null} onOpen={(id) => go('services', { svc: id })} onBack={() => go('services')} onChanged={reloadSum} />}
     </>
   );
@@ -304,7 +304,7 @@ function VmDetail({ vm, host, cluster, services, vcId }) {
   );
 }
 
-function VirtualTab({ corpId, vcId, initialOut, onPick }) {
+function VirtualTab({ corpId, vcId, initialOut, initialBal, onPick }) {
   const [list, listErr] = useLoad(`/api/compute/vcenters${q({ corpId })}`);
   const vcs = list?.vcenters || [];
   const cur = vcId && vcs.some((v) => String(v.id) === String(vcId)) ? vcId : vcs[0]?.id ? String(vcs[0].id) : '';
@@ -316,13 +316,14 @@ function VirtualTab({ corpId, vcId, initialOut, onPick }) {
   const [balKey, setBalKey] = useState(null); // 쏠림 줄이기 패널을 연 클러스터 key
   const sideRef = useReveal(picked ?? (outHosts.length ? outHosts.join(',') : balKey));
   const [find, setFind] = useState('');
-  // VM 화면의 '이 호스트를 빼면?' 으로 왔으면(?out=) 그 vCenter 를 처음 열 때 한 번만 미리 고른다.
+  // VM 화면의 '이 호스트를 빼면?'(?out=)·용량 화면의 쏠린 클러스터(?bal=) 로 왔으면 그 vCenter 를 처음 열 때 한 번만 미리 고른다.
   const usedOut = React.useRef(false);
   useEffect(() => {
-    setPicked(null); setFocus(null); setBalKey(null);
-    const first = !usedOut.current && cur && cur === String(vcId) && initialOut;
+    setPicked(null); setFocus(null);
+    const first = !usedOut.current && cur && cur === String(vcId);
     if (cur) usedOut.current = true;
-    setOutHosts(first ? initialOut.split(',').filter(Boolean).slice(0, 32) : []);
+    setOutHosts(first && initialOut ? initialOut.split(',').filter(Boolean).slice(0, 32) : []);
+    setBalKey(first && initialBal ? initialBal : null);
   }, [cur]); // eslint-disable-line react-hooks/exhaustive-deps
   const toggleOut = (name) => setOutHosts((xs) => (xs.includes(name) ? xs.filter((x) => x !== name) : [...xs, name].slice(0, 32)));
   const index = useMemo(() => {
@@ -357,7 +358,8 @@ function VirtualTab({ corpId, vcId, initialOut, onPick }) {
             <b>{v.name}</b>
             <span className="small">{v.corpCode} › {v.datacenterCode} · 호스트 {v.hostsActive === v.hosts ? v.hosts : `${v.hostsActive}/${v.hosts}`} · VM {v.vmListed ? n0(v.vms) : '—'}
               {(v.state === 'down' || v.state === 'stale') && <span className="cmp-flag"> · {STATE_LABEL[v.state]}</span>}
-              {v.clusterIssues > 0 && <span className="cmp-flag"> · N+1 문제 {v.clusterIssues}</span>}</span>
+              {v.clusterIssues > 0 && <span className="cmp-flag"> · N+1 문제 {v.clusterIssues}</span>}
+              {v.clusterImbalanced > 0 && <span className="cmp-flag"> · 쏠림 {v.clusterImbalanced}</span>}</span>
           </button>
         ))}
       </div>
