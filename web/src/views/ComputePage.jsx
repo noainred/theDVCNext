@@ -142,6 +142,12 @@ function ClusterChips({ c, onBalance, balanceOn, onTrend, trendOn }) {
       {c.forecast && trend(c.forecast.daysToFull <= 30 ? 'warn' : '', `최근 30일 하루 최고값의 직선(꾸준히 늘 때만) — 지금 ${c.forecast.current}%, 하루 +${c.forecast.slopePerDay}%p. 계단식 변화(이관·정리)는 맞추지 못합니다`,
         <>1대 장애 시 {BAL_METRIC[c.forecast.resource]} 100%까지 약 {runway(c.forecast.daysToFull)}</>)}
       {oc}
+      {c.build?.mixed && (
+        <span className={`badge ${c.build.level === 'warn' ? 'warn' : ''}`}
+          title={`${c.build.groups.map((g) => `${g.version ? `${g.version} (${g.build})` : g.build} ${g.count}대`).join(' · ')}${c.build.unknown ? ` · 모름 ${c.build.unknown}대` : ''} — ${c.build.days === null ? '처음 수집 때부터 섞여 있음' : `마지막 빌드 변경 ${c.build.days}일 전`}`}>
+          ESXi 빌드 {c.build.groups.length}종{c.build.level === 'info' ? ' · 업그레이드 중' : ''}
+        </span>
+      )}
       {bal && (
         <button type="button" className={`badge warn cmp-bal-btn ${balanceOn ? 'on' : ''}`} aria-pressed={balanceOn} onClick={() => onBalance(balanceOn ? null : c.key)}
           title="같은 클러스터 호스트끼리 사용률 차이가 큽니다 — 누르면 어느 VM 을 어디로 옮기면 되는지(추정) 봅니다">
@@ -158,6 +164,7 @@ function HostCard({ h, focus, dsFocus, picked, onPick, mode, services, isOut, on
   const top = isUse(mode) ? h.vms.reduce((a, m) => (useOf(m, mode) !== null && useOf(m, mode) !== undefined && (!a || useOf(m, mode) > useOf(a, mode)) ? m : a), null) : null;
   const tag = h.maintenance ? <span className="badge warn">유지보수</span> : h.connection && h.connection !== 'connected' ? <span className="badge bad">{h.connection}</span>
     : h.cores ? <span className="muted small">{h.cores}코어 · {gb(h.memTotalMb)}</span> : null;
+  const behind = h.buildBehind ? <span className="badge" title={`ESXi ${h.esxi.version || ''} (${h.esxi.build}) — 클러스터 최신 빌드보다 뒤`}>빌드 뒤처짐</span> : null;
   // 장비 상태(보고 끊김·장애)·Redfish 하드웨어 — 물리 서버 화면과 같은 판정. 누르면 그 서버 화면으로.
   const down = h.state === 'down' || h.state === 'stale';
   const hwBad = h.hw && h.hw.tone !== 'ok';
@@ -167,9 +174,10 @@ function HostCard({ h, focus, dsFocus, picked, onPick, mode, services, isOut, on
         {h.deviceId ? <a href={`#/compute/server${q({ id: h.deviceId })}`} title="물리 서버 화면(하드웨어·이벤트·VM)"><b>{h.name}</b></a> : <b>{h.name}</b>}
         {tag}
       </div>
-      {(down || hwBad) && (
+      {(down || hwBad || behind) && (
         <div className="chips cmp-host-hw">
           {down && <span className="badge bad">{STATE_LABEL[h.state]}</span>}
+          {behind}
           {hwBad && <a className={`badge ${h.hw.tone}`} href={`#/compute/server${q({ id: h.deviceId })}`} title="Redfish 하드웨어 — 누르면 구성 요소">하드웨어 {h.hw.tone === 'bad' ? '위험' : '경고'}{h.hw.issues.length > 0 && ` · ${h.hw.issues.map((x) => x.label).join('·')}`}</a>}
         </div>
       )}

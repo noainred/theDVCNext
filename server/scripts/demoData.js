@@ -6,7 +6,8 @@ const STEP = 5 * 60000;
 const ESXI = [['8.0.3', '24022510'], ['8.0.2', '22380479']];
 function inventoryOf(name, seed, i) {
   if (name.includes('-esx-')) {
-    const [v, b] = ESXI[(i + seed) % 3 === 0 ? 1 : 0];
+    // 둘째 법인 첫 데이터센터 prod 의 esx-03·04 만 옛 빌드 — 클러스터 빌드 섞임(가상화 화면 'ESXi 빌드 2종') 데모
+    const [v, b] = ESXI[seed === 1 && (i === 3 || i === 4) ? 1 : 0];
     return { esxiVersion: v, esxiBuild: b, hwVendor: 'Dell Inc.', hwModel: 'PowerEdge R750' };
   }
   if (name.includes('-vc-')) return { vcVersion: '8.0.3', vcBuild: seed === 2 ? '23319993' : '24091160' };

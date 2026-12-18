@@ -814,6 +814,11 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
   볼 것 줄마다 kind(`n1`·`single`·`runway`·`ha`·`overcommit`·`balance`·`hostMaint`·`host`·`hw`·`ds`)와 `cluster`·`ds`·`host`·`deviceId` 가 붙어, 가상화 화면 위 카드의 줄을 누르면
   하드웨어·호스트 장애는 물리 서버 화면, 나머지는 그 vCenter 의 추이·이동안·데이터스토어 패널을 연 채로 갑니다(같은 vCenter 면 주소를 바꾸지 않고 바로). vCenter 가 1곳이면 카드를 숨깁니다.
   조회 때 계산(저장 없음, VM 수에 비례) — 데모 DB 의 VM 을 28배로 늘린 5,796대(vCenter 6곳)에서 한 번에 약 57ms(이 컨테이너 실측, vCenter 수가 많으면 더 걸림). 화면이 열 때 한 번만 부릅니다.
+- 클러스터 ESXi 빌드 섞임(#156, `cluster/builds.js` `buildMixOf` — 조회만): 호스트 장비의 구성(`device_config` esxiVersion·esxiBuild)을 클러스터마다 묶어 새것(빌드 번호 큰 것)부터,
+  빌드를 모르는 호스트는 따로 셉니다. 두 종류 이상이면 섞임 — 마지막 빌드 변경(`config_changes` esxiBuild 최신 시각)이 7일 안이면 '업그레이드 진행 중으로 보임'(info, 전체 볼 것에는 안 나옴),
+  7일 넘었거나 변경 기록이 없으면(처음 수집 때부터 섞임) 주의(kind `build`). 같은 클러스터 호스트는 보통 같은 빌드로 맞춥니다(vLCM 이미지로 관리하면 클러스터에 이미지 하나).
+  응답: 클러스터 `build`({ mixed, groups, unknown, newest, behind, behindCount, days, level }), 호스트 `esxi`({version, build})·`buildBehind`. 화면: 클러스터 칩 'ESXi 빌드 N종'(진행 중이면 '· 업그레이드 중'),
+  호스트 칸 '빌드 뒤처짐'. 법인 전체 버전 분포(#22 `versionSpread`)는 장비 종류 단위라 클러스터 섞임을 따로 짚지 않습니다.
 
 ## 서비스 (`server/src/service/`, 컴퓨팅 › 서비스 `#/compute/services`)
 
