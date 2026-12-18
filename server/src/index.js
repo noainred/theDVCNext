@@ -1,12 +1,14 @@
 // 서버 진입점.
-//   PORT(기본 8080) · DB_FILE(기본 ./data/dvc.db) · WEB_DIST(기본 ../web/dist) · SECURE_COOKIE=1(HTTPS 뒤에서)
+//   PORT(기본 8080) · HOST(비우면 모든 네트워크, 이 PC 만은 127.0.0.1) · DB_FILE(기본 ./data/dvc.db) · WEB_DIST(기본 ../web/dist) · SECURE_COOKIE=1(HTTPS 뒤에서)
 //   BACKUP_DIR(기본 DB 옆 backups/ — 매일 스냅샷, 복원은 scripts/restore.js)
 //   INIT_ADMIN_PASSWORD(첫 기동 때만) · DVC_SECRET_KEY(base64 32바이트 — 없으면 DB 옆 secret.key 를 만들어 쓴다)
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb } from './db.js';
 import { createApp } from './app.js';
 import { loadSecretKey } from './auth/secretBox.js';
+import { listenUrls, parseHost } from './util/listenUrls.js';
 import { ensureInitialAdmin } from './bootstrap.js';
 import { pruneSessions } from './auth/session.js';
 import { sweepStale, pruneEvents } from './edge/events.js';
@@ -35,9 +37,10 @@ const dbFile = process.env.DB_FILE || path.resolve(here, '../data/dvc.db');
 const db = openDb(dbFile);
 ensureInitialAdmin(db);
 
+const secureCookie = process.env.SECURE_COOKIE === '1';
 const app = createApp(db, {
   webDist: process.env.WEB_DIST || path.resolve(here, '../../web/dist'),
-  secureCookie: process.env.SECURE_COOKIE === '1',
+  secureCookie,
   secretKey: loadSecretKey(dbFile),
   backupDir: process.env.BACKUP_DIR || path.join(path.dirname(path.resolve(dbFile)), 'backups'),
 });
@@ -77,4 +80,10 @@ setInterval(() => {
 setInterval(() => { deliverDue(db).catch((e) => console.error('[notify] 발송 실패:', e.message)); }, 5000).unref();
 
 const port = Number(process.env.PORT) || 8080;
-app.listen(port, () => console.log(`[server] http://localhost:${port}  (db: ${dbFile})`));
+// HOST 를 비우면 모든 네트워크에서 받는다(같은 망의 다른 PC·휴대폰에서 접속). 이 PC 에서만 열려면 HOST=127.0.0.1.
+const host = parseHost(process.env.HOST);
+const onListen = () => {
+  console.log(`[server] 접속 주소: ${listenUrls(port, host, os.networkInterfaces()).join('  ·  ')}  (db: ${dbFile})`);
+  if (secureCookie) console.log('[server] SECURE_COOKIE=1 — 브라우저는 https 주소에서만 로그인 쿠키를 저장합니다(http 로 접속하면 로그인이 유지되지 않습니다).');
+};
+if (host) app.listen(port, host, onListen); else app.listen(port, onListen);
