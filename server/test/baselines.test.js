@@ -77,7 +77,8 @@ test('기준선 관리는 중앙 관리자만, 법인 준수 현황은 조회 �
   assert.equal(sum.status, 200);
   const byCorp = Object.fromEntries(sum.body.corps.map((c) => [c.corpCode, c.items[0]]));
   assert.deepEqual([byCorp.KR.below, byCorp.US.below], [1, 1]);
-  assert.equal((await t.call(s.tok.kradmin, 'GET', '/api/baselines/summary')).status, 403);
+  const mine = (await t.call(s.tok.kradmin, 'GET', '/api/baselines/summary')).body; // 법인 사용자는 소속 법인만
+  assert.deepEqual(mine.corps.map((c) => c.corpCode), ['KR']);
 
   // 태그 범위로 좁히기 · 끄면 준수 현황에서 빠진다 · 지우기
   const id = b.body.id;
