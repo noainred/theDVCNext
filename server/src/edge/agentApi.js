@@ -4,6 +4,7 @@
 // 엣지가 보낸 것은 정제한다: 아는 필드만 · 객체만 · 개수 상한 · 문자열 수치는 수로 · 못 읽은 값은 null(0 아님) ·
 // 엣지 시각은 수신 시각을 넘지 못하게 자른다 · 법인에 없는 장비 이름은 버리고 개수만 센다.
 import express from 'express';
+import { claimTests, finishTest } from '../conntest/conntest.js';
 import { hashToken, TOKEN_PREFIX } from './agents.js';
 import { policiesForCorp } from '../policy/store.js';
 import { effectiveMonitoring, monitoringFor } from '../policy/engine.js';
@@ -140,6 +141,15 @@ export function agentApiRouter(db) {
       checks: checksForEdge(db, c.id),
       serverTime: now(),
     });
+  });
+
+  /** 수집 연결 시험 — 이 법인의 열린 요청을 가져가고(최대 5건), 결과를 돌려준다. */
+  r.get('/conn-tests', (req, res) => res.json(claimTests(db, req.agentCorp.id, req.agent.id)));
+  r.post('/conn-tests/:id', (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'bad_request' });
+    const r2 = finishTest(db, req.agentCorp.id, req.agent.id, id, req.body);
+    return res.status(r2.status).json(r2.status === 200 ? { ok: true } : { error: r2.status === 404 ? 'not_found' : 'conflict' });
   });
 
   /** 상태 보고 — 장비별 최신 상태를 한 트랜잭션으로 갱신한다. */
