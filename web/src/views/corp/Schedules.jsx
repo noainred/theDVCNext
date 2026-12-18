@@ -6,7 +6,7 @@ import { ErrorBox, Card, Field } from '../../components/ui.jsx';
 const DAYS = [[1, '월'], [2, '화'], [3, '수'], [4, '목'], [5, '금'], [6, '토'], [7, '일']];
 const LENGTHS = [[30, '30분'], [60, '1시간'], [120, '2시간'], [180, '3시간'], [240, '4시간'], [480, '8시간'], [720, '12시간'], [1440, '24시간']];
 const TZ_HINT = ['Asia/Seoul', 'Asia/Shanghai', 'Asia/Tokyo', 'Asia/Singapore', 'Asia/Kolkata', 'Europe/Warsaw', 'Europe/Berlin', 'Europe/London', 'America/New_York', 'America/Chicago', 'America/Los_Angeles', 'America/Sao_Paulo'];
-const EMPTY = { scope: 'corp', tagFilter: '', deviceName: '', weekdays: [], startTime: '02:00', durationMinutes: 120, timezone: 'Asia/Seoul', reason: '' };
+const EMPTY = { scope: 'corp', tagFilter: '', deviceName: '', downstream: true, weekdays: [], startTime: '02:00', durationMinutes: 120, timezone: 'Asia/Seoul', reason: '' };
 
 /** 반복 점검 시간 — 매주 정해진 요일·시각(법인 현지 시간대)마다 범위 장비를 무음으로. 정하기·끄기·지우기는 법인 관리자·운영자. */
 export default function Schedules({ corp }) {
@@ -22,7 +22,7 @@ export default function Schedules({ corp }) {
     setError(null);
     const body = { weekdays: form.weekdays, startTime: form.startTime, durationMinutes: Number(form.durationMinutes), timezone: form.timezone.trim(), reason: form.reason };
     if (form.scope === 'tags') body.tagFilter = form.tagFilter;
-    if (form.scope === 'device') body.deviceName = form.deviceName;
+    if (form.scope === 'device') { body.deviceName = form.deviceName; if (form.downstream) body.includeDownstream = true; }
     try { await post(base, body); setForm(null); load(); } catch (e) { setError(e); }
   };
   const toggle = async (s) => { try { await patch(`${base}/${s.id}`, { enabled: !s.enabled }); load(); } catch (e) { setError(e); } };
@@ -51,6 +51,11 @@ export default function Schedules({ corp }) {
             </Field>
             {form.scope === 'tags' && <Field label="태그 (예: role:backup env:prod)"><input value={form.tagFilter} onChange={set('tagFilter')} /></Field>}
             {form.scope === 'device' && <Field label="장비 이름"><input value={form.deviceName} onChange={set('deviceName')} /></Field>}
+            {form.scope === 'device' && (
+              <Field group label="하위 장비">
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6, minHeight: 34 }} title="상위 장비로 이 장비를 둔 장비(사슬 전체)도 무음"><input type="checkbox" checked={form.downstream} onChange={(e) => setForm({ ...form, downstream: e.target.checked })} />하위 장비도 함께 무음</label>
+              </Field>
+            )}
             <Field label="시작 시각(현지)"><input type="time" value={form.startTime} onChange={set('startTime')} /></Field>
             <Field label="길이">
               <select value={form.durationMinutes} onChange={set('durationMinutes')}>
@@ -78,7 +83,7 @@ export default function Schedules({ corp }) {
         columns={[
           { key: 'state', title: '상태', sort: (s) => (s.active ? 0 : s.enabled ? 1 : 2), render: (s) => (s.active ? <span className="badge warn">진행 중</span> : s.enabled ? <span className="badge">대기</span> : <span className="badge">꺼짐</span>) },
           { key: 'text', title: '일정' },
-          { key: 'scope', title: '범위', sort: (s) => s.deviceName || s.tagFilter, render: (s) => (s.scope === 'device' ? <a href={`#/corps/${corp.id}/devices/${s.deviceId}`}>{s.deviceName}</a> : s.scope === 'tags' ? <code>{s.tagFilter}</code> : '법인 전체') },
+          { key: 'scope', title: '범위', sort: (s) => s.deviceName || s.tagFilter, render: (s) => (s.scope === 'device' ? <><a href={`#/corps/${corp.id}/devices/${s.deviceId}`}>{s.deviceName}</a>{s.includeDownstream && <span className="muted small"> + 하위 장비</span>}</> : s.scope === 'tags' ? <code>{s.tagFilter}</code> : '법인 전체') },
           { key: 'reason', title: '사유', render: (s) => s.reason || '—' },
           { key: 'createdBy', title: '정한 사람' },
           ...(data.canManage ? [{ key: 'x', title: '', nosort: true, render: (s) => (
