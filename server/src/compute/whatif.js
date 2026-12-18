@@ -20,6 +20,26 @@ function after(active, totalKey, usedKey) {
   return { before: r1((used / total) * 100), after: left > 0 ? r1((used / left) * 100) : null };
 }
 
+/**
+ * 클러스터 하나에서 out(호스트 이름 Set)이 빠지면 — 남는 일하는 호스트(연결됨 · 유지보수 아님)가 지금 사용량을 받는 사용률(추정).
+ * '호스트를 빼면?' 과 서버 교체 계획(refresh.js)이 같이 쓴다(판정 하나). hosts = clusters.hosts_json 항목.
+ * status: none(남는 호스트 없음) · unknown(두 자원 다 못 읽음) · over(100% 초과) · tight(TIGHT_PCT 초과) · ok.
+ */
+export function clusterAfter(hosts, out) {
+  const working = hosts.filter((h) => h.connection === 'connected' && !h.maintenance);
+  const active = { all: working, left: working.filter((h) => !out.has(h.name)) };
+  const mem = after(active, 'memTotalMb', 'memUsedMb');
+  const cpu = after(active, 'cpuTotal', 'cpuUsed');
+  let status;
+  if (!active.left.length) status = 'none';
+  else if (!mem && !cpu) status = 'unknown';
+  else {
+    const worst = Math.max(mem?.after ?? 0, cpu?.after ?? 0);
+    status = worst > 100 ? 'over' : worst > TIGHT_PCT ? 'tight' : 'ok';
+  }
+  return { working: working.length, left: active.left.length, mem, cpu, status };
+}
+
 /** vc = { id, corp_id }, hostNames = 고른 호스트 이름(대소문자 그대로). */
 export function whatIf(db, vc, hostNames) {
   const want = new Set(hostNames);
@@ -43,18 +63,8 @@ export function whatIf(db, vc, hostNames) {
   for (const c of clusters) {
     const mine = c.hosts.filter((h) => out.has(h.name));
     if (!mine.length) continue;
-    const working = c.hosts.filter((h) => h.connection === 'connected' && !h.maintenance);
-    const active = { all: working, left: working.filter((h) => !out.has(h.name)) };
-    const mem = after(active, 'memTotalMb', 'memUsedMb');
-    const cpu = after(active, 'cpuTotal', 'cpuUsed');
-    let status;
-    if (!active.left.length) status = 'none';
-    else if (!mem && !cpu) status = 'unknown';
-    else {
-      const worst = Math.max(mem?.after ?? 0, cpu?.after ?? 0);
-      status = worst > 100 ? 'over' : worst > TIGHT_PCT ? 'tight' : 'ok';
-    }
-    clusterRows.push({ name: c.name, ha: c.ha, out: mine.length, hosts: c.hosts.length, left: active.left.length, mem, cpu, status });
+    const { left, mem, cpu, status } = clusterAfter(c.hosts, out);
+    clusterRows.push({ name: c.name, ha: c.ha, out: mine.length, hosts: c.hosts.length, left, mem, cpu, status });
   }
 
   // 서비스 역할 — 켜진 VM 기준
