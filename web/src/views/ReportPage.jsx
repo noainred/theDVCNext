@@ -36,6 +36,9 @@ function ComputeFacts({ c }) {
   // 수명·보안(지금) — 게스트 OS 지원 종료(vms/guestOs.js)·ESXi 보안 구성·재부팅 필요
   const lcParts = lc ? dots([lc.osEol > 0 && <a key="e" className="warn-fact" href={`#/compute/vms?${corp}&flag=osEol`}>지원 끝난 OS VM {lc.osEol}</a>,
     lc.osEolSoon > 0 && <a key="s" href={`#/compute/vms?${corp}&flag=osEolSoon`}>{lc.osSoonDays}일 안 끝나는 OS VM {lc.osEolSoon}</a>,
+    lc.vmConnBad > 0 && <a key="c" className="warn-fact" href={`#/compute/vms?${corp}&flag=conn`}>관리 연결 이상 VM {lc.vmConnBad}</a>,
+    lc.vmMemReclaim > 0 && <a key="m" className="warn-fact" href={`#/compute/vms?${corp}&flag=memReclaim`}>메모리 회수 중 VM {lc.vmMemReclaim}</a>,
+    lc.vmConsolidate > 0 && <a key="o" href={`#/compute/vms?${corp}&flag=consolidate`}>디스크 통합 필요 VM {lc.vmConsolidate}</a>,
     lc.secureWarn > 0 && <span key="w" className="warn-fact">보안 구성 주의 호스트 {lc.secureWarn}</span>,
     lc.nicIssues > 0 && <span key="n" className="warn-fact">업링크 끊김·속도 다름 호스트 {lc.nicIssues}</span>,
     lc.netDrift > 0 && <span key="d" className="warn-fact">네트워크 구성 다른 클러스터 {lc.netDrift}</span>,

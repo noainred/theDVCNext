@@ -150,6 +150,25 @@ export function osEolCounts(db, corpIds, at = Date.now()) {
   return out;
 }
 
+/**
+ * 법인들의 VM 운영 신호 수(퇴역 vCenter 제외, 엣지 0.19.0+) — 컴퓨팅 요약·아침 요약·주간 리포트. 판정은 flagSql 그대로.
+ * known = 관리 연결 상태를 아는 VM(0.19.0 이상 엣지가 보낸 것) — 0 이면 세지 못한 것이다(0 대와 다름).
+ * → { known, memReclaim, conn, consolidate }
+ */
+export function vmSignalCounts(db, corpIds, at = Date.now()) {
+  const out = { known: 0, memReclaim: 0, conn: 0, consolidate: 0 };
+  if (!corpIds.length) return out;
+  const base = "FROM vms m JOIN devices v ON v.id = m.vcenter_id WHERE v.status != 'retired' AND m.corp_id IN (SELECT value FROM json_each(?))";
+  const ids = JSON.stringify(corpIds);
+  out.known = db.prepare(`SELECT COUNT(*) AS n ${base} AND m.conn IS NOT NULL`).get(ids).n;
+  if (!out.known) return out;
+  for (const f of ['memReclaim', 'conn', 'consolidate']) {
+    const [sql, a] = flagSql(f, at);
+    out[f] = db.prepare(`SELECT COUNT(*) AS n ${base} AND ${sql}`).get(ids, ...a).n;
+  }
+  return out;
+}
+
 /** 점검 항목 SQL 조건(별칭 m) — 행 판정 flagsOf 와 같은 기준. osNames = osNamesFor(범위 안 이름) — 수명 항목에만 필요. */
 export function flagSql(flag, at, osNames = null) {
   const snapBefore = at - SNAPSHOT_DAYS * DAY;

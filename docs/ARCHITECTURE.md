@@ -901,6 +901,9 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
   `compute.js` `memReclaimOf`) · kind `vmconn`(문제, VM 목록 `?flag=conn` 으로) · VM 점검 줄에 '디스크 통합 필요'. 전체 볼 것도 같은 판정.
   VM 화면 점검 줄(호스트 메모리 사용률로 원인 갈래)·구성 '회수 중'·'디스크 통합 필요'·'관리 연결', VM 목록 사용률 칸 '회수 N GB', 서비스 살펴볼 것(연결 이상 = 문제, 회수 = 주의).
   스왑된 양은 압박이 끝난 뒤에도 그 페이지를 다시 쓰거나 vMotion 할 때까지 남아 '지나간 압박' 도 잡힙니다(글에 적음). 값은 VM 목록을 받을 때(최대 1시간) 것입니다. 이벤트는 만들지 않습니다.
+- VM 운영 신호 수(#174): `vms.js` `vmSignalCounts`(known = 관리 연결 상태를 아는 VM — 0 이면 '못 셈', 메모리 회수·연결 이상·디스크 통합은 `flagSql` 그대로) →
+  컴퓨팅 요약 `vmMemReclaim`·`vmConnBad`·`vmConsolidate`(VM 카드 '연결 이상 N'·'메모리 회수 N' → VM 목록 점검 항목), 아침 요약 컴퓨팅 줄,
+  주간 리포트 lifecycle `vmSignalKnown`·`vmMemReclaim`·`vmConnBad`·`vmConsolidate`(모르면 null)·하이라이트(연결 이상 = 문제, 회수 = 주의)·합계 `vmMemReclaim`·`vmConnBad`.
 
 ## 서비스 (`server/src/service/`, 컴퓨팅 › 서비스 `#/compute/services`)
 

@@ -345,6 +345,7 @@ button.chip.on { background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; }
 .cmp-stats .v small { font-size: 12px; font-weight: 500; color: #6b7280; margin-left: 4px; display: inline-block; }
 .cmp-stats .stat.warn .v small { color: #b54708; }
 .cmp-stats .v small.warn-text-inline, .cmp-stats .v small a.warn-text-inline { color: #b54708; }
+.cmp-stats .v small a.bad-text { color: #b42318; }
 .cmp-split { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
 .cmp-main { flex: 999 1 640px; min-width: 0; }
 .cmp-side { flex: 1 1 300px; min-width: 0; }
