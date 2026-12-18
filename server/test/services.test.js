@@ -1,0 +1,143 @@
+// 서비스 — 글롭 판정(정규식 없이 선형) · 역할 · 미지정 VM 묶기 · 소속 순서(직접 지정 → 긴 패턴) · 살펴볼 것 · 권한(404/403) · 미리보기.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { startServer, seed } from './_helpers.js';
+import { cleanPattern, compileGlob, globMatch, roleStem, roleLabel, candidateOf, suggestGroups } from '../src/service/services.js';
+import { slugOf } from '../src/service/routes.js';
+
+const m = (p, name) => globMatch(compileGlob(p), name.toLowerCase());
+
+test('글롭 · 역할 · 후보 · 키', () => {
+  assert.equal(m('erp-*', 'ERP-web-01'), true);
+  assert.equal(m('erp-*', 'xerp-web'), false);
+  assert.equal(m('*-db-*', 'kr-erp-db-01'), true);
+  assert.equal(m('a*b*c', 'abc'), true);
+  assert.equal(m('a*b*c', 'acb'), false);
+  assert.equal(m('ab*ba', 'aba'), false); // 앞·뒤 조각이 겹치면 안 맞음
+  assert.equal(m('web01', 'web01'), true);
+  assert.equal(m('web01', 'web011'), false);
+  assert.equal(m('*web*', 'kr-web-1'), true);
+  // 긴 이름 · 별 많은 패턴도 선형
+  const long = 'a'.repeat(20000);
+  const t0 = performance.now();
+  for (let i = 0; i < 200; i += 1) m('a*a*a*a*a*a*a*a*b', long);
+  assert.ok(performance.now() - t0 < 500);
+
+  assert.equal(cleanPattern('*'), null);
+  assert.equal(cleanPattern('a*'), null);
+  assert.equal(cleanPattern('  erp-*  '), 'erp-*');
+  assert.equal(cleanPattern('erp\n*'), null);
+  assert.equal(cleanPattern('x'.repeat(101)), null);
+
+  assert.equal(roleStem('kr-erp-web-01'), 'kr-erp-web');
+  assert.equal(roleStem('web01'), 'web');
+  assert.equal(roleStem('db'), 'db');
+  assert.equal(roleStem('01'), '01');
+  assert.equal(roleStem('erp-web-01a'), 'erp-web-01a');
+  assert.equal(roleLabel('kr-erp-web'), 'web');
+  assert.deepEqual(candidateOf('kr-erp-web-01'), { pattern: 'kr-erp-*', suggestKey: 'erp' });
+  assert.equal(candidateOf('web01'), null);
+  // 미지정 묶음 — 역할이 하나뿐이고 앞 낱말이 위치 코드(숫자 포함)면 마지막 낱말을 서비스로
+  const corpCode = new Map([[1, 'KR']]);
+  const g = (names) => suggestGroups(names.map((name) => ({ name, corp_id: 1 })), corpCode).groups.map((x) => [x.pattern, x.suggestKey, x.count]);
+  assert.deepEqual(g(['us-iad1-dev-01', 'us-iad1-dev-02']), [['us-iad1-dev-*', 'dev', 2]]);
+  assert.deepEqual(g(['hr-web-01', 'hr-web-02']), [['hr-*', 'hr', 2]]);
+  assert.deepEqual(g(['kr-icn1-ops-mon-01', 'kr-icn1-ops-log-01', 'solo-01']), [['kr-icn1-ops-*', 'ops', 2]]); // 한 대뿐인 묶음은 후보 아님
+
+  assert.equal(slugOf('ERP 시스템'), 'erp');
+  assert.equal(slugOf('인사'), '');
+  assert.equal(slugOf('Shop Front!'), 'shop-front');
+});
+
+test('API — 소속 · 역할 쏠림 · 저장소 · 미지정 묶음 · 직접 지정 · 권한', async () => {
+  const t = await startServer(); const s = await seed(t);
+  try {
+    const { kr, us, tok, krDc1 } = s;
+    const mk = async (type, name, extra = {}) => (await t.call(tok.kradmin, 'POST', `/api/corps/${kr.id}/devices`, { datacenterId: krDc1.id, type, name, ...extra })).body.id;
+    await mk('vcenter', 'kr-vc-01');
+    await mk('esxi_host', 'esx-a');
+    await mk('esxi_host', 'esx-b');
+    const dbDev = await mk('server', 'erp-db-p1', { tags: ['service:erp', 'role:db'] });
+    const token = (await t.call(tok.admin, 'POST', `/api/corps/${kr.id}/agents`, { name: 'e1' })).body.token;
+    const post = (path, body) => fetch(`${t.base}/api/agent/v1/${path}`, { method: 'POST', headers: { authorization: `Agent ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.status);
+    const host = (name) => ({ name, connection: 'connected', maintenance: false, cores: 16, cpuTotal: 40000, cpuUsed: 10000, memTotalMb: 131072, memUsedMb: 65536 });
+    assert.equal(await post('report', { collectedAt: Date.now(), devices: [
+      { name: 'kr-vc-01', state: 'up', clusters: [{ key: 'domain-c1', name: 'prod', ha: true, hosts: [host('esx-a'), host('esx-b')] }],
+        datastores: [{ key: 'ds-1', name: 'vsan-01', type: 'vsan', capacityGb: 1000, freeGb: 80, accessible: true }, { key: 'ds-2', name: 'nfs-01', type: 'NFS', capacityGb: 1000, freeGb: 600, accessible: true }] },
+      { name: 'esx-a', state: 'up', cpu: 30, memory: 50 },
+      { name: 'esx-b', state: 'up', cpu: 20, memory: 40 },
+      { name: 'erp-db-p1', state: 'up', cpu: 10, hardware: { health: 'warning', components: [{ kind: 'drive', name: 'Disk 0', health: 'warning' }] } },
+    ] }), 200);
+    const vm = (name, h, o = {}) => ({ key: `k-${name}`, name, power: 'on', host: h, cpu: 2, memMb: 4096, ...o });
+    assert.equal(await post('vms', { vcenter: 'kr-vc-01', vms: [
+      vm('erp-web-01', 'esx-a', { datastores: ['ds-1'] }), vm('erp-web-02', 'esx-a', { datastores: ['ds-1', 'ds-2', 'bad key!'] }),
+      vm('erp-app-01', 'esx-a'), vm('erp-app-02', 'esx-b'), vm('erp-batch-01', 'esx-b', { power: 'off' }),
+      vm('hr-web-01', 'esx-b'), vm('hr-web-02', 'esx-b'), vm('lonely', 'esx-b'),
+    ] }), 200);
+
+    // 권한 — 법인 조회자·중앙 관리자(소속 없음)는 403, 다른 법인은 404
+    assert.equal((await t.call(tok.krview, 'POST', '/api/services', { corpId: kr.id, name: 'ERP', vmPatterns: ['erp-*'] })).status, 403);
+    assert.equal((await t.call(tok.admin, 'POST', '/api/services', { corpId: kr.id, name: 'ERP', vmPatterns: ['erp-*'] })).status, 403);
+    assert.equal((await t.call(tok.usadmin, 'POST', '/api/services', { corpId: kr.id, name: 'ERP', vmPatterns: ['erp-*'] })).status, 404);
+    assert.equal((await t.call(tok.krop, 'POST', '/api/services', { corpId: kr.id, name: '인사', vmPatterns: ['hr-*'] })).status, 400); // 키를 못 만듦
+    assert.equal((await t.call(tok.krop, 'POST', '/api/services', { corpId: kr.id, name: 'ERP', vmPatterns: ['*'] })).status, 400);
+
+    // 미리보기 — 저장 전, 조회자도
+    let p = (await t.call(tok.krview, 'POST', '/api/services/preview', { corpId: kr.id, key: 'erp', vmPatterns: ['erp-*'] })).body;
+    assert.deepEqual([p.vms, p.taken, p.devices], [5, 0, 1]);
+
+    const erp = (await t.call(tok.krop, 'POST', '/api/services', { corpId: kr.id, name: 'ERP', tier: 1, owner: '김운영', vmPatterns: ['erp-*'] }));
+    assert.equal(erp.status, 201);
+    let d = (await t.call(tok.cview, 'GET', `/api/services/${erp.body.id}`)).body;
+    assert.equal(d.canWrite, false);
+    const svc = d.service;
+    assert.equal(svc.key, 'erp');
+    assert.equal(svc.status, 'bad');
+    assert.deepEqual(svc.counts, { vms: 5, vmsOn: 4, devices: 1, hosts: 2, pinned: 0 });
+    assert.deepEqual(svc.roles.map((r) => [r.label, r.kind, r.vms.length + r.devices.length]), [['app', 'vm', 2], ['batch', 'vm', 1], ['web', 'vm', 2], ['db', 'device', 1]]);
+    assert.ok(svc.insights.some((x) => x.level === 'bad' && /erp-web 의 켜진 VM 2대가 모두 esx-a/.test(x.text)));
+    assert.ok(!svc.insights.some((x) => /erp-app 의 켜진/.test(x.text))); // 두 호스트에 나뉨
+    assert.ok(svc.insights.some((x) => x.level === 'info' && /역할 'batch' 의 VM 1대가 모두 꺼져/.test(x.text)));
+    assert.ok(svc.insights.some((x) => x.level === 'warn' && /데이터스토어 vsan-01 92% 사용 — 이 서비스 VM 2대/.test(x.text)));
+    assert.ok(svc.insights.some((x) => x.level === 'warn' && /erp-db-p1 하드웨어 경고/.test(x.text)));
+    assert.deepEqual(svc.hosts.map((h) => [h.name, h.count, h.on, h.cluster, h.cpu, h.concentrated]), [['esx-a', 3, 3, 'prod', 30, ['erp-web']], ['esx-b', 2, 1, 'prod', 20, []]]);
+    assert.deepEqual(svc.datastores.map((x) => [x.name, x.usedPct, x.count, x.tone]), [['vsan-01', 92, 2, 'warn'], ['nfs-01', 40, 1, 'ok']]);
+    assert.equal(svc.dsKnown, true);
+    assert.equal(svc.roles.find((r) => r.kind === 'device').devices[0].id, dbDev);
+
+    // 더 긴 패턴이 이긴다 · 미리보기의 '다른 서비스가 가져감'
+    assert.equal((await t.call(tok.kradmin, 'POST', '/api/services', { corpId: kr.id, name: 'Batch', key: 'erp-batch', vmPatterns: ['erp-batch-*'] })).status, 201);
+    p = (await t.call(tok.krop, 'POST', '/api/services/preview', { corpId: kr.id, id: erp.body.id, vmPatterns: ['erp-*'] })).body;
+    assert.deepEqual([p.vms, p.taken, p.takenSample], [4, 1, ['erp-batch-01']]);
+
+    // 직접 지정 — 없는 이름은 400, 지정은 패턴보다 먼저
+    assert.equal((await t.call(tok.krop, 'POST', '/api/services', { corpId: kr.id, name: 'HR', vmPatterns: ['hr-*'], pinNames: ['nope'] })).status, 400);
+    const hr = await t.call(tok.krop, 'POST', '/api/services', { corpId: kr.id, name: 'HR', vmPatterns: ['hr-*'], pinNames: ['lonely', 'erp-app-02'] });
+    assert.equal(hr.status, 201);
+    d = (await t.call(tok.krview, 'GET', `/api/services/${hr.body.id}`)).body;
+    assert.deepEqual([d.service.counts.vms, d.service.counts.pinned, d.pins.map((x) => x.name)], [4, 2, ['erp-app-02', 'lonely']]);
+
+    // 목록 — 나쁜 순, 미지정 묶음
+    let list = (await t.call(tok.krview, 'GET', `/api/services?corpId=${kr.id}`)).body;
+    assert.deepEqual(list.services.map((x) => [x.name, x.status]), [['ERP', 'bad'], ['HR', 'bad'], ['Batch', 'ok']]); // HR 은 hr-web 둘이 esx-b 에 몰림
+    assert.deepEqual([list.totals.vms, list.totals.vmsAssigned, list.unassigned.count], [8, 8, 0]);
+    assert.equal(list.writableCorps.length, 0);
+    assert.equal(list.services[0].roles, undefined); // 목록에는 무거운 칸 없음
+    // HR 을 지우면 hr-web 둘이 '서비스 미지정' 후보 hr-* 로, lonely 는 낱말 하나라 후보 없음
+    assert.equal((await t.call(tok.krview, 'DELETE', `/api/services/${hr.body.id}`)).status, 403);
+    assert.equal((await t.call(tok.krop, 'DELETE', `/api/services/${hr.body.id}`)).status, 200);
+    list = (await t.call(tok.krop, 'GET', `/api/services?corpId=${kr.id}`)).body;
+    assert.deepEqual(list.unassigned.groups.map((g) => [g.pattern, g.count, g.suggestKey]), [['hr-*', 2, 'hr']]);
+    assert.deepEqual([list.unassigned.count, list.unassigned.loose], [3, 1]);
+    assert.deepEqual(list.writableCorps.map((c) => c.id), [kr.id]);
+    assert.equal(t.db.prepare('SELECT COUNT(*) AS n FROM service_pins').get().n, 0);
+
+    // 키 중복 409 · 다른 법인 404 · 범위 목록
+    assert.equal((await t.call(tok.krop, 'PATCH', `/api/services/${erp.body.id}`, { key: 'erp-batch' })).status, 409);
+    assert.equal((await t.call(tok.usadmin, 'GET', `/api/services/${erp.body.id}`)).status, 404);
+    assert.equal((await t.call(tok.usadmin, 'GET', `/api/services?corpId=${kr.id}`)).status, 404);
+    assert.deepEqual((await t.call(tok.usadmin, 'GET', '/api/services')).body.services, []);
+    assert.equal((await t.call(tok.usadmin, 'POST', '/api/services/preview', { corpId: us.id, id: erp.body.id, vmPatterns: ['erp-*'] })).status, 404);
+    assert.ok(t.db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action LIKE 'service.%'").get().n >= 4);
+  } finally { await t.close(); }
+});

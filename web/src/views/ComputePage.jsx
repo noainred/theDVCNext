@@ -1,49 +1,26 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { get, fmtTime } from '../api.js';
+import React, { useEffect, useMemo, useState } from 'react';
+import { fmtTime } from '../api.js';
+import { TONE_LABEL, STATE_LABEL, n0, pctText, gb, useLoad, q, useReveal } from './computeShared.js';
+import ServicesTab from './ServicesTab.jsx';
 import { ErrorBox } from '../components/ui.jsx';
 import Table from '../components/Table.jsx';
 import VmList from '../components/VmList.jsx';
 
-// 컴퓨팅 — vCenter · 클러스터 · 호스트 · VM 과 물리 서버를 한 메뉴에서. 탭: 가상화 · 물리 서버 · VM.
+// 컴퓨팅 — 서비스 · vCenter · 클러스터 · 호스트 · VM 과 물리 서버를 한 메뉴에서. 탭: 서비스 · 가상화 · 물리 서버 · VM.
 // 가상화는 vCenter 를 고르면 클러스터 → 호스트 → VM 칸(한 칸 = VM 한 대)이 펼쳐진다. 물리 서버는 데이터센터별 칸에 하드웨어 다섯 부분.
 // 판정은 서버(compute.js)가 각 모듈 결과로 낸 것을 그대로 보인다.
 
-const TONE_LABEL = { ok: '정상', warn: '주의', bad: '경보(빨강)', off: '꺼짐' };
 const FLAG_LABEL = { snapshot: '오래된 스냅숏', tools: 'Tools 꺼짐·없음', toolsOld: 'Tools 업그레이드 필요', offLong: '오래 꺼짐', alarm: 'vCenter 경보' };
 const PART_LABEL = [['psu', '전원'], ['temp', '온도'], ['fan', '팬'], ['disk', '디스크'], ['memory', 'DIMM']];
-const STATE_LABEL = { up: '응답', down: '장애', stale: '보고 끊김', unknown: '알 수 없음', unreported: '미보고' };
 const DAY = 86400000;
-const n0 = (v) => (v === null || v === undefined ? '—' : v.toLocaleString('ko-KR'));
-const pctText = (v) => (v === null || v === undefined ? '—' : `${v}%`);
-const gb = (mb) => (mb === null || mb === undefined ? '—' : `${Math.round(mb / 1024)}GB`);
-
-/** 늦게 온 이전 응답은 버린다. */
-function useLoad(url) {
-  const [data, setData] = useState(null);
-  const [error, setError] = useState(null);
-  const seq = useRef(0);
-  useEffect(() => {
-    if (!url) { setData(null); return; }
-    const my = ++seq.current;
-    setError(null);
-    get(url).then((d) => { if (my === seq.current) setData(d); }, (e) => { if (my === seq.current) setError(e); });
-  }, [url]);
-  return [data, error];
-}
-
-const q = (o) => {
-  const p = new URLSearchParams();
-  for (const [k, v] of Object.entries(o)) if (v !== '' && v !== null && v !== undefined) p.set(k, v);
-  const s = p.toString();
-  return s ? `?${s}` : '';
-};
 
 export default function ComputePage({ tab, corps, query }) {
   const corpId = query.get('corpId') || '';
-  const [sum] = useLoad(`/api/compute/summary${q({ corpId })}`);
+  const [sum, , reloadSum] = useLoad(`/api/compute/summary${q({ corpId })}`);
   const go = (t, extra = {}) => { window.location.hash = `#/compute/${t}${q({ corpId, ...extra })}`; };
   const setCorp = (v) => { window.location.hash = `#/compute/${tab}${q({ corpId: v })}`; };
   const TABS = [
+    ['services', '서비스', sum ? n0(sum.services) : ''],
     ['virtual', '가상화', sum ? `vCenter ${n0(sum.vcenters)} · 호스트 ${n0(sum.hosts)}` : ''],
     ['servers', '물리 서버', sum ? n0(sum.servers) : ''],
     ['vms', 'VM', sum ? n0(sum.vms) : ''],
@@ -53,7 +30,7 @@ export default function ComputePage({ tab, corps, query }) {
       <div className="head">
         <div>
           <h2>컴퓨팅</h2>
-          <p className="sub">vCenter · 클러스터 · 호스트 · VM · 물리 서버를 한 곳에서 봅니다. 칸 하나가 VM 한 대 · 서버 한 대입니다.</p>
+          <p className="sub">서비스 · vCenter · 클러스터 · 호스트 · VM · 물리 서버를 한 곳에서 봅니다. 칸 하나가 VM 한 대 · 서버 한 대입니다.</p>
         </div>
         <div className="actions">
           {corps.length > 1 && corps.length <= 6 ? (
@@ -83,7 +60,8 @@ export default function ComputePage({ tab, corps, query }) {
       )}
       {tab === 'servers' ? <ServersTab key={corpId} corpId={corpId} filter={query.get('f') || 'all'} onFilter={(f) => go('servers', { f: f === 'all' ? '' : f })} />
         : tab === 'vms' ? <VmList key={`${corpId}-${query.get('q') || ''}`} corpId={corpId} showCorp={!corpId} initialQ={query.get('q') || ''} initialFlag={query.get('flag') || ''} />
-          : <VirtualTab key={corpId} corpId={corpId} vcId={query.get('vc') || ''} onPick={(id) => go('virtual', { vc: id })} />}
+          : tab === 'virtual' ? <VirtualTab key={corpId} corpId={corpId} vcId={query.get('vc') || ''} onPick={(id) => go('virtual', { vc: id })} />
+            : <ServicesTab corpId={corpId} svcId={/^\d+$/.test(query.get('svc') || '') ? query.get('svc') : null} onOpen={(id) => go('services', { svc: id })} onBack={() => go('services')} onChanged={reloadSum} />}
     </>
   );
 }
@@ -116,17 +94,6 @@ function ClusterChips({ c }) {
       {n1}{oc}
     </span>
   );
-}
-
-// 좁은 화면에서는 옆 패널이 맨 아래로 내려가므로, 칸을 누르면 패널이 보이게 내려 준다(넓은 화면은 패널이 따라 내려온다 — sticky).
-function useReveal(key) {
-  const ref = useRef(null);
-  useEffect(() => {
-    if (key === null || key === undefined || !ref.current) return;
-    const r = ref.current.getBoundingClientRect();
-    if (r.top > window.innerHeight - 80 || r.bottom < 0) ref.current.scrollIntoView({ block: 'start', behavior: 'smooth' });
-  }, [key]);
-  return ref;
 }
 
 function HostCard({ h, corpId, focus, picked, onPick }) {

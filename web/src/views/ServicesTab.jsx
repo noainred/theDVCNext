@@ -1,0 +1,300 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { post, patch, del, label } from '../api.js';
+import { ErrorBox, Field } from '../components/ui.jsx';
+import { n0, pctText, useLoad, q, STATE_LABEL } from './computeShared.js';
+
+// 컴퓨팅 › 서비스 — 여러 종류의 서버(VM · 물리 서버 · 스토리지 …)를 업무 단위로 한 화면에.
+// 목록: 서비스 카드(구성원 칸 — VM 은 원, 물리 장비는 네모) · 서비스 미지정 VM 묶음('서비스로 만들기').
+// 상세: 살펴볼 것 → 구성원(역할별) · 실행 위치(호스트) · 저장소(데이터스토어). 호스트·데이터스토어를 누르면 그 위 구성원만 밝게.
+// 판정(쏠림·장애·저장소)은 서버(service/services.js)가 낸 것을 그대로 보인다.
+
+const STATUS_LABEL = { bad: '문제', warn: '주의', ok: '정상' };
+const TIER_OPTIONS = [[1, '핵심'], [2, '중요'], [3, '일반']];
+const lines = (text) => text.split('\n').map((x) => x.trim()).filter(Boolean);
+
+export default function ServicesTab({ corpId, svcId, onOpen, onBack, onChanged }) {
+  // 만들기·지우기 뒤에는 위쪽 탭 숫자(요약)도 다시 읽는다.
+  return svcId ? <ServiceDetail key={svcId} id={svcId} onBack={() => { onChanged(); onBack(); }} />
+    : <ServiceGrid corpId={corpId} onOpen={(id, created) => { if (created) onChanged(); onOpen(id); }} />;
+}
+
+/* ───────────── 목록 ───────────── */
+
+function Squares({ list, more }) {
+  return (
+    <span className="svc-sq" aria-hidden="true">
+      {list.map((x, i) => <i key={i} className={`m-${x.s} t-${x.t}`} />)}
+      {more > 0 && <small>+{more}</small>}
+    </span>
+  );
+}
+
+function ServiceCard({ s, showCorp, onOpen }) {
+  const others = s.insightCount - (s.topInsight && s.topInsight.level !== 'info' ? 1 : 0);
+  return (
+    <button type="button" className={`svc-card s-${s.status}`} onClick={() => onOpen(s.id)} aria-label={`${s.name} — ${STATUS_LABEL[s.status]}`}>
+      <span className="svc-top">
+        <span className={`svc-dot s-${s.status}`} aria-hidden="true" />
+        <b>{s.name}</b>
+        {showCorp && <span className="badge">{s.corpCode}</span>}
+        <span className={`svc-tier t${s.tier}`}>{s.tierText}</span>
+      </span>
+      <Squares list={s.squares} more={s.moreSquares} />
+      <span className="small muted">VM {n0(s.counts.vms)}{s.counts.devices > 0 && ` · 장비 ${s.counts.devices}`} · 호스트 {n0(s.counts.hosts)}{s.where.length > 0 && ` · ${s.where.join(' · ')}`}</span>
+      <span className="small muted">켜진 VM vCPU {n0(s.resources.vcpuOn)} · 메모리 {n0(s.resources.memGbOn)}GB</span>
+      {s.topInsight
+        ? <span className={`svc-note l-${s.topInsight.level}`}>{s.topInsight.text}{others > 0 && <b> 외 {others}건</b>}</span>
+        : <span className="svc-note l-ok">살펴볼 것 없음</span>}
+    </button>
+  );
+}
+
+function ServiceGrid({ corpId, onOpen }) {
+  const [d, err] = useLoad(`/api/services${q({ corpId })}`);
+  const [draft, setDraft] = useState(null);
+  if (err) return <ErrorBox error={err} />;
+  if (!d) return <div className="muted">불러오는 중…</div>;
+  const writable = d.writableCorps;
+  const canWrite = (cid) => writable.some((c) => c.id === cid);
+  const u = d.unassigned;
+  return (
+    <>
+      {draft && <ServiceForm initial={draft} writable={writable} onCancel={() => setDraft(null)} onSaved={(id) => onOpen(id, true)} />}
+      <div className="cmp-split">
+        <section className="cmp-main">
+          <div className="svc-bar">
+            <h3>서비스 <span className="muted small">{n0(d.totals.services)}개{d.totals.bad > 0 && ` · 문제 ${d.totals.bad}`}{d.totals.warn > 0 && ` · 주의 ${d.totals.warn}`} — 문제 먼저</span></h3>
+            <span className="svc-legend small muted"><i className="m-vm t-ok" aria-hidden="true" /> VM <i className="m-dev t-ok" aria-hidden="true" /> 물리 장비</span>
+            <span className="grow" />
+            {writable.length > 0 && !draft && <button type="button" className="primary" onClick={() => setDraft({ corpId: writable.find((c) => String(c.id) === corpId)?.id ?? writable[0].id })}>서비스 만들기</button>}
+          </div>
+          {d.services.length ? (
+            <div className="svc-grid">{d.services.map((s) => <ServiceCard key={s.id} s={s} showCorp={!corpId} onOpen={onOpen} />)}</div>
+          ) : (
+            <div className="card muted">
+              아직 서비스가 없습니다. 서비스는 여러 VM·물리 서버를 한 업무 단위로 묶어, 어느 호스트·저장소에 몰려 있는지와 장애 영향을 한 화면에서 보게 합니다.
+              {writable.length > 0 ? ' 오른쪽 후보에서 \'서비스로 만들기\' 를 누르거나 위 버튼으로 만드세요.' : ' 만들기는 그 법인 관리자·운영자가 합니다.'}
+            </div>
+          )}
+        </section>
+        <aside className="cmp-side">
+          <div className="card">
+            <h3 style={{ marginTop: 0 }}>서비스 미지정 VM {n0(u.count)}대</h3>
+            {u.count === 0 ? <p className="good-text small" style={{ margin: 0 }}>모든 VM 이 서비스에 들어 있습니다.</p> : (
+              <>
+                <p className="muted small">이름 앞부분이 같은 것끼리 묶었습니다. 만들기 전에 패턴과 키를 고칠 수 있습니다.</p>
+                <div className="svc-sugg">
+                  {u.groups.map((g) => (
+                    <div key={`${g.corpId}|${g.pattern}`} className="svc-sugg-row">
+                      <code title={g.sample.join(', ')}>{g.pattern}</code>
+                      <span className="muted small svc-sugg-n">{g.count}대{!corpId && ` · ${g.corpCode}`}</span>
+                      {canWrite(g.corpId) && !draft && (
+                        <button type="button" className="small-btn" onClick={() => setDraft({ corpId: g.corpId, name: g.suggestKey ? g.suggestKey.toUpperCase() : '', key: g.suggestKey, patterns: [g.pattern] })}>서비스로 만들기</button>
+                      )}
+                    </div>
+                  ))}
+                  {u.other > 0 && <div className="muted small">그 밖에 {n0(u.other)}대 — 이름 앞부분이 겹치지 않음</div>}
+                </div>
+              </>
+            )}
+          </div>
+          <div className="card">
+            <h3 style={{ marginTop: 0 }}>서비스에 묶는 방법</h3>
+            <ol className="svc-how small">
+              <li>직접 지정 — 예외 몇 대를 VM 이름으로</li>
+              <li>VM 이름 패턴 — <code>kr-*-erp-*</code> (* 는 아무 글자)</li>
+              <li>물리 장비 태그 — <code>service:erp</code> (역할은 <code>role:db</code>)</li>
+            </ol>
+            <p className="muted small" style={{ marginBottom: 0 }}>VM 은 위 순서로 먼저 맞는 서비스 하나에 들어갑니다(패턴끼리는 더 긴 것이 이김). 끝 번호만 다른 VM 은 같은 역할로 봅니다. 고치기는 그 법인 관리자·운영자.</p>
+          </div>
+        </aside>
+      </div>
+    </>
+  );
+}
+
+/* ───────────── 만들기·고치기 ───────────── */
+
+function ServiceForm({ initial, writable, onCancel, onSaved }) {
+  const editing = !!initial.id;
+  const [f, setF] = useState({
+    corpId: initial.corpId, name: initial.name || '', key: initial.key || '', tier: initial.tier || 2, owner: initial.owner || '', note: initial.note || '',
+    patterns: (initial.patterns || []).join('\n'), pins: (initial.pinNames || []).join('\n'),
+  });
+  const [pv, setPv] = useState(null);
+  const [pvErr, setPvErr] = useState(null);
+  const [err, setErr] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const seq = useRef(0);
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  // 미리보기 — 입력이 멈추고 0.4초 뒤 한 번. 늦게 온 응답은 버린다.
+  useEffect(() => {
+    const my = ++seq.current;
+    const t = setTimeout(() => {
+      post('/api/services/preview', { corpId: f.corpId, id: initial.id, key: f.key.trim(), vmPatterns: lines(f.patterns) })
+        .then((r) => { if (my === seq.current) { setPv(r); setPvErr(null); } }, (e) => { if (my === seq.current) { setPv(null); setPvErr(e); } });
+    }, 400);
+    return () => clearTimeout(t);
+  }, [f.corpId, f.key, f.patterns, initial.id]);
+  const save = async (e) => {
+    e.preventDefault();
+    setBusy(true); setErr(null);
+    const body = { name: f.name, key: f.key.trim(), tier: Number(f.tier), owner: f.owner, note: f.note, vmPatterns: lines(f.patterns), pinNames: lines(f.pins) };
+    try {
+      if (editing) { await patch(`/api/services/${initial.id}`, body); onSaved(initial.id); } else { const r = await post('/api/services', { ...body, corpId: f.corpId }); onSaved(r.id); }
+    } catch (x) { setErr(x); setBusy(false); }
+  };
+  return (
+    <form className="card svc-form" onSubmit={save}>
+      <h3 style={{ marginTop: 0 }}>{editing ? `서비스 고치기 — ${initial.name}` : '서비스 만들기'}</h3>
+      <ErrorBox error={err} />
+      <div className="form">
+        {!editing && writable.length > 1 && (
+          <Field label="법인"><select value={f.corpId} onChange={(e) => setF({ ...f, corpId: Number(e.target.value) })}>{writable.map((c) => <option key={c.id} value={c.id}>{c.code}</option>)}</select></Field>
+        )}
+        <Field label="이름"><input value={f.name} onChange={set('name')} maxLength={60} required placeholder="예: ERP" /></Field>
+        <Field label="키 (장비 태그 service:키)"><input value={f.key} onChange={set('key')} maxLength={40} placeholder={editing ? '' : '비우면 이름(영문)에서 만듦'} /></Field>
+        <Field label="등급"><select value={f.tier} onChange={set('tier')}>{TIER_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
+        <Field label="담당"><input value={f.owner} onChange={set('owner')} maxLength={60} placeholder="예: ERP 운영팀" /></Field>
+      </div>
+      <div className="svc-form-2">
+        <Field label="VM 이름 패턴 (줄마다 하나, * 는 아무 글자)"><textarea rows={3} value={f.patterns} onChange={set('patterns')} placeholder="kr-*-erp-*" /></Field>
+        <Field label="직접 지정할 VM 이름 (줄마다 하나 — 패턴보다 먼저)"><textarea rows={3} value={f.pins} onChange={set('pins')} placeholder="kr-icn1-legacy-01" /></Field>
+      </div>
+      <Field label="메모"><input value={f.note} onChange={set('note')} maxLength={500} /></Field>
+      <div className="svc-preview small" aria-live="polite">
+        {pvErr ? <span className="warn-text-inline">{pvErr.body?.message || pvErr.message}</span> : !pv ? <span className="muted">미리보는 중…</span> : (
+          <>
+            <b>패턴으로 VM {n0(pv.vms)}대</b>{pv.devices > 0 && <> · 태그 service:{f.key.trim()} 장비 {pv.devices}대</>}
+            {pv.taken > 0 && <span className="warn-text-inline"> · 패턴은 맞지만 다른 서비스(직접 지정·더 긴 패턴)가 가져가는 VM {pv.taken}대 ({pv.takenSample.join(', ')}{pv.taken > pv.takenSample.length ? ' …' : ''})</span>}
+            {pv.sample.length > 0 && <div className="muted">{pv.sample.join(', ')}{pv.vms > pv.sample.length ? ` 외 ${n0(pv.vms - pv.sample.length)}대` : ''}</div>}
+            <div className="muted">직접 지정한 VM 은 저장하면 더해집니다.</div>
+          </>
+        )}
+      </div>
+      <div className="actions" style={{ marginTop: 10 }}>
+        <button type="submit" className="primary" disabled={busy}>{editing ? '저장' : '만들기'}</button>
+        <button type="button" onClick={onCancel} disabled={busy}>취소</button>
+      </div>
+    </form>
+  );
+}
+
+/* ───────────── 상세 ───────────── */
+
+const memberSub = (v) => `${v.host || '호스트 모름'}${v.power !== 'on' ? ' · 꺼짐' : ''}`;
+
+function ServiceDetail({ id, onBack }) {
+  const [d, err, reload] = useLoad(`/api/services/${id}`);
+  const [focus, setFocus] = useState(null); // { kind: 'host'|'ds', key }
+  const [editing, setEditing] = useState(false);
+  const [sure, setSure] = useState(false);
+  const [actErr, setActErr] = useState(null);
+  const s = d?.service;
+  const lit = useMemo(() => {
+    if (!focus || !s) return null;
+    const on = new Set();
+    for (const r of s.roles) for (const v of r.vms) {
+      if (focus.kind === 'host' ? `${v.vcenterId}|${v.host}` === focus.key : (v.dsKeys || []).some((k) => `${v.vcenterId}|${k}` === focus.key)) on.add(`${v.vcenterId}|${v.key}`);
+    }
+    return on;
+  }, [focus, s]);
+  if (err) return <><button type="button" className="link-btn" onClick={onBack}>← 서비스 목록</button><ErrorBox error={err} /></>;
+  if (!s) return <div className="muted">불러오는 중…</div>;
+  const remove = async () => {
+    try { await del(`/api/services/${id}`); onBack(); } catch (x) { setActErr(x); }
+  };
+  const pick = (kind, key) => setFocus(focus && focus.kind === kind && focus.key === key ? null : { kind, key });
+  const memberCount = s.counts.vms + s.counts.devices;
+  return (
+    <>
+      <button type="button" className="link-btn" onClick={onBack}>← 서비스 목록</button>
+      {editing && (
+        <ServiceForm initial={{ id: s.id, corpId: s.corpId, name: s.name, key: s.key, tier: s.tier, owner: s.owner, note: s.note, patterns: s.patterns, pinNames: d.pins.filter((p) => p.present).map((p) => p.name) }}
+          writable={[]} onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); reload(); }} />
+      )}
+      <section className="card svc-detail">
+        <div className="svc-dhead">
+          <span className={`svc-dot big s-${s.status}`} aria-hidden="true" />
+          <h3>{s.name}</h3>
+          <span className={`svc-tier t${s.tier}`}>{s.tierText}</span>
+          <span className="muted small">{s.corpCode}{s.owner && ` · 담당 ${s.owner}`}{s.where.length > 0 && ` · ${s.where.join(' · ')}`}</span>
+          <span className="grow" />
+          {d.canWrite && !editing && <button type="button" onClick={() => setEditing(true)}>고치기</button>}
+          {d.canWrite && (sure
+            ? <><button type="button" className="danger" onClick={remove}>정말 지우기</button><button type="button" onClick={() => setSure(false)}>취소</button></>
+            : <button type="button" onClick={() => setSure(true)}>지우기</button>)}
+        </div>
+        <ErrorBox error={actErr} />
+        {s.note && <p className="muted small" style={{ marginTop: 0 }}>{s.note}</p>}
+        <div className="svc-kpis small">
+          <span><b>{n0(s.counts.vms)}</b> VM (켜짐 {n0(s.counts.vmsOn)})</span>
+          <span><b>{n0(s.counts.devices)}</b> 물리 장비</span>
+          <span><b>{n0(s.counts.hosts)}</b> 호스트</span>
+          <span>켜진 VM vCPU <b>{n0(s.resources.vcpuOn)}</b> · 메모리 <b>{n0(s.resources.memGbOn)}</b>GB</span>
+        </div>
+        {s.insights.map((x, i) => <div key={i} className={`svc-insight l-${x.level}`}><span className="svc-ins-tag">{x.level === 'bad' ? '문제' : x.level === 'warn' ? '주의' : '참고'}</span><span>{x.text}</span></div>)}
+        {!s.insights.length && <div className="svc-insight l-ok"><span className="svc-ins-tag">정상</span><span>쏠림·장애·저장소 모두 이상 없습니다.</span></div>}
+        {focus && <div className="svc-focus small">밝게 보는 중: <b>{focus.kind === 'host' ? s.hosts.find((h) => h.key === focus.key)?.name : s.datastores.find((x) => x.focusKey === focus.key)?.name}</b> <button type="button" className="link-btn" onClick={() => setFocus(null)}>모두 보기</button></div>}
+        <div className="svc-lanes">
+          <div className="svc-lane">
+            <h4>구성원 {n0(memberCount)} <span className="muted">— 역할별</span></h4>
+            {s.roles.map((r) => (
+              <div key={`${r.kind}:${r.label}`} className="svc-role">
+                <div className="svc-role-h"><b>{r.label}</b> <span className="muted">{r.kind === 'vm' ? `VM ${r.vms.length}` : `${r.devices.length}대`}</span></div>
+                <div className="svc-members">
+                  {r.vms.map((v) => {
+                    const dim = lit && !lit.has(`${v.vcenterId}|${v.key}`);
+                    return (
+                      <div key={`${v.vcenterId}|${v.key}`} className={`svc-mem ${dim ? 'dim' : ''} ${lit && !dim ? 'lit' : ''}`} title={`${v.name} · ${v.vcenter}${v.flags.length ? ` · ${v.flags.join(', ')}` : ''}`}>
+                        <span className="svc-mem-n"><i className={`m-vm t-${v.tone}`} aria-hidden="true" /><span>{v.name}</span>{v.pinned && <span className="badge">지정</span>}</span>
+                        <span className="muted">{memberSub(v)}</span>
+                      </div>
+                    );
+                  })}
+                  {r.devices.map((x) => (
+                    <a key={x.id} href={`#/corps/${s.corpId}/devices/${x.id}`} className={`svc-mem ${lit ? 'dim' : ''}`}>
+                      <span className="svc-mem-n"><i className={`m-dev t-${x.tone}`} aria-hidden="true" /><span>{x.name}</span></span>
+                      <span className="muted">{label(x.type)} · {STATE_LABEL[x.state] || x.state}{x.hwHealth && x.hwHealth !== 'ok' ? ` · 하드웨어 ${x.hwHealth === 'critical' ? '위험' : '경고'}` : ''}</span>
+                    </a>
+                  ))}
+                </div>
+              </div>
+            ))}
+            {!s.roles.length && <p className="muted small">구성원이 없습니다.</p>}
+          </div>
+          <div className="svc-lane">
+            <h4>실행 위치 <span className="muted">— 누르면 그 위 구성원만 밝게</span></h4>
+            {s.hosts.length ? s.hosts.map((h) => (
+              <button key={h.key} type="button" className={`svc-host ${focus?.kind === 'host' && focus.key === h.key ? 'on' : ''}`} aria-pressed={focus?.kind === 'host' && focus.key === h.key} onClick={() => pick('host', h.key)}>
+                <i className={`m-dev t-${h.tone}`} aria-hidden="true" />
+                <span className="grow svc-host-n"><b>{h.name}</b><span className="muted small">{[h.cluster, h.state !== 'up' ? STATE_LABEL[h.state] : null, h.maint ? '유지보수' : null, h.cpu !== null ? `CPU ${Math.round(h.cpu)}%` : null].filter(Boolean).join(' · ')}</span>
+                  {h.concentrated.length > 0 && <span className="svc-hot small">몰림: {h.concentrated.map((x) => x.split(/[-_.]/).pop()).join(', ')}</span>}</span>
+                <span className="svc-host-c"><b>{h.count}</b><span className="muted small">대</span></span>
+              </button>
+            )) : <p className="muted small">VM 이 놓인 호스트가 없습니다(물리 장비만 있거나 VM 목록이 없음).</p>}
+          </div>
+          <div className="svc-lane">
+            <h4>저장소 <span className="muted">— 구성원 VM 이 쓰는 데이터스토어</span></h4>
+            {!s.dsKnown ? <p className="muted small">VM 이 쓰는 데이터스토어는 엣지 0.9.0 이상이 VM 목록에 실어 보냅니다.</p>
+              : s.datastores.map((x) => (
+                <button key={x.focusKey} type="button" className={`svc-ds ${focus?.kind === 'ds' && focus.key === x.focusKey ? 'on' : ''}`} aria-pressed={focus?.kind === 'ds' && focus.key === x.focusKey} onClick={() => pick('ds', x.focusKey)}>
+                  <span className="svc-ds-h"><b>{x.name}</b><span className={`small ${x.tone === 'warn' || x.tone === 'bad' ? 'warn-text-inline' : 'muted'}`}>{x.accessible === false ? '접근 불가' : pctText(x.usedPct)}</span></span>
+                  <span className="cmp-bar"><span style={{ width: `${Math.min(100, x.usedPct ?? 0)}%` }} className={x.tone === 'warn' || x.tone === 'bad' ? 'hot' : ''} /></span>
+                  <span className="muted small">VM {x.count}대{x.capacityGb !== null ? ` · ${n0(Math.round(x.capacityGb))}GB` : ''}</span>
+                </button>
+              ))}
+          </div>
+        </div>
+      </section>
+      <section className="card">
+        <h3 style={{ marginTop: 0 }}>소속 규칙</h3>
+        <dl className="cmp-dl">
+          <dt>VM 이름 패턴</dt><dd>{s.patterns.length ? s.patterns.map((p) => <code key={p} className="svc-code">{p}</code>) : <span className="muted">없음</span>}</dd>
+          <dt>장비 태그</dt><dd><code className="svc-code">service:{s.key}</code> <span className="muted small">(역할은 role:값)</span></dd>
+          <dt>직접 지정</dt><dd>{d.pins.length ? d.pins.map((p) => <span key={p.name} className={`badge ${p.present ? '' : 'warn'}`} title={p.present ? '' : '지금 VM 목록에 없음 — 고치기에서 저장하면 빠집니다'}>{p.name}{!p.present && ' (없음)'}</span>) : <span className="muted">없음</span>}</dd>
+        </dl>
+      </section>
+    </>
+  );
+}

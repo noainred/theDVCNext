@@ -765,6 +765,33 @@ CREATE TABLE IF NOT EXISTS version_baselines (
   updated_at INTEGER NOT NULL,
   updated_by INTEGER
 );
+
+-- 서비스 — 여러 VM·물리 장비를 한 업무 단위로 묶는다(법인 단위). 소속 판정 순서: 직접 지정(service_pins) → VM 이름 패턴(가장 긴 글자 수가 이김).
+-- 물리 장비는 태그 service:<key> 로 들어온다(태그가 여럿이면 여러 서비스).
+CREATE TABLE IF NOT EXISTS services (
+  id INTEGER PRIMARY KEY,
+  corp_id INTEGER NOT NULL REFERENCES corporations(id) ON DELETE CASCADE,
+  key TEXT NOT NULL,
+  name TEXT NOT NULL,
+  tier INTEGER NOT NULL DEFAULT 2,
+  owner TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  vm_patterns TEXT NOT NULL DEFAULT '[]',
+  created_by INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  UNIQUE (corp_id, key)
+);
+-- 직접 지정 VM — VM 하나는 서비스 하나에만. VM 이 없어져도 남겨 둔다(다시 나타나면 그대로 소속).
+CREATE TABLE IF NOT EXISTS service_pins (
+  vcenter_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  vm_key TEXT NOT NULL,
+  service_id INTEGER NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+  corp_id INTEGER NOT NULL,
+  name TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (vcenter_id, vm_key)
+);
+CREATE INDEX IF NOT EXISTS idx_service_pins_service ON service_pins(service_id);
 `;
 
 export function openDb(file = ':memory:') {
@@ -811,6 +838,7 @@ function migrate(db) {
       ALTER TABLE metrics_rollup ADD COLUMN temp_max REAL; ALTER TABLE metrics_rollup ADD COLUMN power_sum REAL NOT NULL DEFAULT 0;
       ALTER TABLE metrics_rollup ADD COLUMN power_n INTEGER NOT NULL DEFAULT 0; ALTER TABLE metrics_rollup ADD COLUMN power_max REAL;`);
   }
+  if (!has('vms', 'ds_keys')) db.exec('ALTER TABLE vms ADD COLUMN ds_keys TEXT'); // VM 이 쓰는 데이터스토어 참조(공백 구분, null = 모름)
   if (!has('events', 'muted')) db.exec('ALTER TABLE events ADD COLUMN muted INTEGER NOT NULL DEFAULT 0');
   if (!has('events', 'incident_id')) db.exec('ALTER TABLE events ADD COLUMN incident_id INTEGER');
   if (!has('events', 'flapping')) db.exec('ALTER TABLE events ADD COLUMN flapping INTEGER NOT NULL DEFAULT 0');

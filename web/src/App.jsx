@@ -109,7 +109,7 @@ export default function App() {
     view = <EventExplorer corps={corps} me={me} query={query} />;
   } else if (seg[0] === 'compute') {
     section = 'compute';
-    view = <ComputePage tab={['virtual', 'servers', 'vms'].includes(seg[1]) ? seg[1] : 'virtual'} corps={corps} query={query} />;
+    view = <ComputePage tab={['services', 'virtual', 'servers', 'vms'].includes(seg[1]) ? seg[1] : 'services'} corps={corps} query={query} />;
   } else if (seg[0] === 'vms') {
     section = 'compute';
     view = <VmsPage corps={corps} query={query} />;
