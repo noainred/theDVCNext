@@ -219,6 +219,21 @@ CREATE TABLE IF NOT EXISTS datastore_forecasts (
   PRIMARY KEY (vcenter_id, ds_key)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_datastore_forecasts_corp ON datastore_forecasts(corp_id);
+-- 클러스터 N+1 — vCenter 보고에 실린 클러스터(보고마다 vCenter 단위로 통째 바꿈). 판단 결과(status·N+1 %)는 받을 때 계산해 둔다.
+CREATE TABLE IF NOT EXISTS clusters (
+  vcenter_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  cl_key TEXT NOT NULL,
+  corp_id INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  ha INTEGER, admission INTEGER, drs INTEGER, drs_mode TEXT,
+  host_count INTEGER NOT NULL, active_count INTEGER NOT NULL,
+  cpu_pct REAL, cpu_n1 REAL, mem_pct REAL, mem_n1 REAL,
+  status TEXT NOT NULL,
+  hosts_json TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (vcenter_id, cl_key)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_clusters_corp ON clusters(corp_id);
 -- 가상 머신 목록 — 엣지가 vCenter 에서 읽어 보낸 VM(바뀌었을 때·1시간마다). vCenter 장비 단위로 통째 바꾼다(없어진 VM 은 지움).
 -- power_since 는 전원 상태가 바뀌는 것을 본 시각(처음 본 VM 은 NULL — '처음 본 때부터' 로 센다).
 CREATE TABLE IF NOT EXISTS vms (

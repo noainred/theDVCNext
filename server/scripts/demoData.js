@@ -23,6 +23,25 @@ function datastoresOf(name, seed, vi, at) {
   });
 }
 
+// 데모 클러스터(합성) — vCenter 마다 prod(ESXi 4대)·mgmt(나머지). 첫 법인 첫 vCenter 의 prod 는 호스트 1대 장애 시 메모리가 넘치고(승인 제어 꺼짐),
+// 둘째 법인 첫 vCenter 의 prod 는 빠듯하다. 셋째 법인 둘째 vCenter 의 mgmt 는 한 대가 유지보수라 '1대만 일함'.
+function clustersOf(name, seed, vi, names, at) {
+  const prefix = name.split('-vc-')[0];
+  const esx = names.filter((n) => n.startsWith(`${prefix}-esx-`));
+  const wobble = (k) => (rnd(seed * 31 + vi * 7 + k + Math.floor(at / STEP)) - 0.5) * 0.02;
+  const memF = seed === 0 && vi === 0 ? 0.8 : seed === 1 && vi === 0 ? 0.7 : 0.55;
+  const host = (h, j, cores, mhz, memMb, f, maint = false) => ({
+    name: h, connection: 'connected', maintenance: maint, cpuTotal: cores * mhz, cpuUsed: maint ? 0 : Math.round(cores * mhz * (0.42 + wobble(j + 50))),
+    memTotalMb: memMb, memUsedMb: maint ? 0 : Math.round(memMb * (f + wobble(j))),
+  });
+  return [
+    { key: `domain-c${seed}${vi}1`, name: `${prefix}-prod`, ha: true, admission: !(seed === 0 && vi === 0), drs: true, drsMode: 'fullyAutomated',
+      hosts: esx.slice(0, 4).map((h, j) => host(h, j, 64, 2600, 524288, memF)) },
+    { key: `domain-c${seed}${vi}2`, name: `${prefix}-mgmt`, ha: !(seed === 1 && vi === 1), admission: true, drs: true, drsMode: seed === 1 ? 'manual' : 'fullyAutomated',
+      hosts: esx.slice(4).map((h, j) => host(h, j + 4, 32, 2400, 262144, 0.35, seed === 2 && vi === 1 && j === 1)) },
+  ];
+}
+
 /** names 의 장비마다 보고 한 줄. end 는 '지금' 기준(장애 구간 계산용). */
 export function demoDevices(names, seed, at, end = at, { outage = true } = {}) {
   const hour = new Date(at).getUTCHours() + new Date(at).getUTCMinutes() / 60;
@@ -37,6 +56,7 @@ export function demoDevices(names, seed, at, end = at, { outage = true } = {}) {
       disk: down ? null : Math.round(40 + i * 1.5 + rnd(k + 2) * 2),
       ...(inventoryOf(name, seed, i) ? { inventory: inventoryOf(name, seed, i) } : {}),
       ...(name.includes('-vc-') && !down ? { datastores: datastoresOf(name, seed, names.filter((n) => n.includes('-vc-')).indexOf(name), at) } : {}),
+      ...(name.includes('-vc-') && !down ? { clusters: clustersOf(name, seed, names.filter((n) => n.includes('-vc-')).indexOf(name), names, at) } : {}),
     };
   });
 }

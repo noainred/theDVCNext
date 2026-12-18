@@ -70,6 +70,10 @@ CENTRAL_URL=https://dvc.example.com AGENT_TOKEN=dvce_xxx node edge/agent.js
   `POST /api/agent/v1/vms` 로 따로 보냅니다. 목록이 바뀌었을 때나 `VM_REFRESH_MIN`(기본 60)분이 지났을 때만 보냅니다(디스크 사용량만 바뀐 것은 다시 보내지 않음).
   끄려면 항목에 `"vms": false`(그러면 VM 수만 셉니다). 실제 vCenter 로는 아직 시험하지 않았습니다(가짜 SOAP 응답으로만 확인).
 
+- **클러스터 N+1 여유**(엣지 0.5.0): 클러스터마다 이름·HA·승인 제어·DRS 설정과 소속 호스트(연결·유지보수·CPU/메모리 용량과 사용량)를 vCenter 보고에 싣습니다.
+  설정은 30분마다(호스트 소속이 바뀌면 바로) 따로 읽어, 못 읽어도 기본 수집은 그대로 보냅니다. 끄려면 항목에 `"clusters": false`.
+  실제 vCenter 로는 아직 시험하지 않았습니다(가짜 SOAP 응답으로만 확인).
+
 vCenter 에 없는 장비는 관리 주소 TCP 도달 여부로 판단합니다. 그 밖의 지표는 `METRICS_FILE` 로 넘길 수 있습니다.
 
 ## 서버 하드웨어 수집(Redfish)

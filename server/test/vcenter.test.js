@@ -13,8 +13,8 @@ const obj = (type, ref, props) => `<objects><obj type="${type}">${ref}</obj>${Ob
   .map(([k, v]) => `<propSet><name>${k}</name><val xsi:type="xsd:string">${v}</val></propSet>`).join('')}</objects>`;
 const GB = 1024 ** 3;
 const PAGE1 = [
-  obj('HostSystem', 'host-1', { name: 'kr-esx-01', 'runtime.connectionState': 'connected', 'runtime.inMaintenanceMode': 'false', 'summary.hardware.cpuMhz': 2000, 'summary.hardware.numCpuCores': 10, 'summary.hardware.memorySize': 100 * GB, 'summary.quickStats.overallCpuUsage': 5000, 'summary.quickStats.overallMemoryUsage': 51200 }),
-  obj('HostSystem', 'host-2', { name: 'kr-esx-02', 'runtime.connectionState': 'notResponding', 'summary.hardware.cpuMhz': 2000, 'summary.hardware.numCpuCores': 10, 'summary.hardware.memorySize': 100 * GB, 'summary.quickStats.overallCpuUsage': 0, 'summary.quickStats.overallMemoryUsage': '' }),
+  obj('HostSystem', 'host-1', { name: 'kr-esx-01', parent: 'domain-c1', 'runtime.connectionState': 'connected', 'runtime.inMaintenanceMode': 'false', 'summary.hardware.cpuMhz': 2000, 'summary.hardware.numCpuCores': 10, 'summary.hardware.memorySize': 100 * GB, 'summary.quickStats.overallCpuUsage': 5000, 'summary.quickStats.overallMemoryUsage': 51200 }),
+  obj('HostSystem', 'host-2', { name: 'kr-esx-02', parent: 'domain-c1', 'runtime.connectionState': 'notResponding', 'summary.hardware.cpuMhz': 2000, 'summary.hardware.numCpuCores': 10, 'summary.hardware.memorySize': 100 * GB, 'summary.quickStats.overallCpuUsage': 0, 'summary.quickStats.overallMemoryUsage': '' }),
 ].join('');
 const PAGE2 = [
   obj('VirtualMachine', 'vm-1', { 'runtime.powerState': 'poweredOn', 'summary.config.template': 'false' }),
@@ -52,6 +52,10 @@ function fakeVcenter({ hang = false } = {}) {
           + '<value><id><counterId>100</counterId><instance></instance></id><value>4000</value></value>'
           + '<value><id><counterId>106</counterId><instance></instance></id><value>12</value></value></returnval></QueryPerfResponse>');
       }
+      if (body.includes('RetrievePropertiesEx') && body.includes('<type>ClusterComputeResource</type>')) {
+        stats.clusterReads = (stats.clusterReads || 0) + 1;
+        return ok(`<RetrievePropertiesExResponse><returnval>${obj('ClusterComputeResource', 'domain-c1', { name: 'kr-prod', 'configuration.dasConfig.enabled': 'true', 'configuration.drsConfig.enabled': 'true' })}</returnval></RetrievePropertiesExResponse>`);
+      }
       if (body.includes('CreateContainerView')) return ok('<CreateContainerViewResponse><returnval type="ContainerView">session[1]view</returnval></CreateContainerViewResponse>');
       if (body.includes('ContinueRetrievePropertiesEx')) return ok(`<ContinueRetrievePropertiesExResponse><returnval>${PAGE2}</returnval></ContinueRetrievePropertiesExResponse>`);
       if (body.includes('RetrievePropertiesEx')) return ok(`<RetrievePropertiesExResponse><returnval><token>t1</token>${PAGE1}</returnval></RetrievePropertiesExResponse>`);
@@ -83,13 +87,15 @@ test('수집 — 로그인·페이지 이어 받기·뷰 정리·로그아웃', 
   assert.equal(r.version, '8.0.2');
   assert.equal(r.hostCount, 2);
   assert.equal(r.vms, 2);
-  assert.equal(vc.stats.destroyed, 1);
+  assert.equal(vc.stats.destroyed, 2); // 기본 뷰 + 클러스터 뷰
+  assert.deepEqual([r.clusterList.length, r.clusterList[0].name, r.clusterList[0].ha, r.clusterList[0].hosts.length, r.clusterError], [1, 'kr-prod', true, 2, null]);
   assert.equal(vc.stats.logouts, 1);
   assert.deepEqual([r.perf.cpuReadyPct, r.perf.diskLatencyMs], [2, 12]); // 연결된 host-1 만 질의
   assert.equal(r.hosts.find((h) => h.name === 'kr-esx-02').perf, null);
   assert.equal(r.perfError, null);
   await collectVcenter({ url: vc.url, username: 'svc', password: 'Good&Pass' });
   assert.equal(vc.stats.counterReads, 1); // 카운터 목록은 vCenter 별로 한 번만 읽는다
+  assert.equal(vc.stats.clusterReads, 1); // 클러스터 설정도 30분 안에는 다시 읽지 않는다(호스트 소속이 그대로면)
 });
 
 test('시한을 넘기면 요청을 끊고 실패로 보고한다', async () => {

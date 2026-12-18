@@ -250,6 +250,7 @@ export function CorpPolicies({ corp }) {
             {' · '}인증서 경고 <b>{mon.thresholds.certDays === 0 ? '끔' : `${mon.thresholds.certDays ?? 30}일 전`}</b>
             {' · '}가득 참 예고 <b>{mon.thresholds.fullDays === 0 ? '끔' : `${mon.thresholds.fullDays ?? 7}일 전`}</b>
             {' · '}데이터스토어 경고 <b>{mon.thresholds.datastore === 0 ? '끔' : `${mon.thresholds.datastore ?? 85}%`}</b>
+            {' · '}클러스터 N+1 경고 <b>{mon.thresholds.clusterN1 === 0 ? '끔' : `${mon.thresholds.clusterN1 ?? 100}%`}</b>
             <div className="muted">근거: {mon.sources.map((s) => `${s.name} v${s.version}`).join(', ')}</div>
           </div>
         )}

@@ -317,3 +317,10 @@ button.chip.on { background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; }
 .ds-bar { display: inline-block; width: 72px; height: 8px; background: #eef2f6; border-radius: 4px; overflow: hidden; }
 .ds-fill { display: block; height: 100%; border-radius: 4px; }
 .ds-fill.good { background: #12b76a; } .ds-fill.warn { background: #f79009; } .ds-fill.bad { background: #f04438; }
+/* 클러스터 N+1 */
+.cl-n1 { white-space: nowrap; }
+.warn-text-inline { color: #b54708; }
+.cl-set { align-items: center; }
+.linkish.on { text-decoration: underline; }
+.cl-hosts { margin-top: 10px; }
+.cl-hosts h4 { margin: 0 0 6px; font-size: 13px; }

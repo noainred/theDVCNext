@@ -34,7 +34,7 @@ export function closeIncidentIfDone(db, incidentId, at) {
   return db.prepare('UPDATE incidents SET closed_at = ? WHERE id = ? AND closed_at IS NULL').run(at, incidentId).changes > 0;
 }
 
-const KIND_KO = { down: '장애', stale: '보고 끊김', 'breach:cpu': 'CPU 임계', 'breach:memory': '메모리 임계', 'breach:disk': '디스크 임계', 'breach:ready': 'CPU 준비율 임계', 'breach:latency': '디스크 지연 임계', hardware: '하드웨어', cert: '인증서 만료', forecast: '용량 예고', port: '포트 err-disabled', port_errors: '포트 오류', check: '서비스 점검', log: '심각 로그', datastore: '데이터스토어' };
+const KIND_KO = { down: '장애', stale: '보고 끊김', 'breach:cpu': 'CPU 임계', 'breach:memory': '메모리 임계', 'breach:disk': '디스크 임계', 'breach:ready': 'CPU 준비율 임계', 'breach:latency': '디스크 지연 임계', hardware: '하드웨어', cert: '인증서 만료', forecast: '용량 예고', port: '포트 err-disabled', port_errors: '포트 오류', check: '서비스 점검', log: '심각 로그', datastore: '데이터스토어', cluster: '클러스터 N+1' };
 const TYPE_KO = { vcenter: 'vCenter', esxi_host: 'ESXi', server: '서버', storage: '스토리지', network: '네트워크', san_switch: 'SAN 스위치', other: '기타' };
 const UPSTREAM = new Set(['network', 'san_switch', 'storage', 'vcenter']);
 const fmtDur = (ms) => (ms < 60000 ? '1분 미만' : ms < 3600000 ? `${Math.round(ms / 60000)}분` : `${Math.round(ms / 360000) / 10}시간`);
