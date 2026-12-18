@@ -179,6 +179,42 @@ export class VcClient {
     }
     return objects;
   }
+
+  /** 경보 개체(Alarm)들의 이름 — 컨테이너 뷰 없이 개체를 바로 지정한다. */
+  async alarmNames(refs) {
+    if (!refs.length) return {};
+    const pc = esc(this.sc.propertyCollector);
+    const xml = await this.call(`<RetrievePropertiesEx xmlns="urn:vim25"><_this type="PropertyCollector">${pc}</_this><specSet>`
+      + '<propSet><type>Alarm</type><pathSet>info.name</pathSet></propSet>'
+      + refs.map((r) => `<objectSet><obj type="Alarm">${esc(r)}</obj><skip>false</skip></objectSet>`).join('')
+      + `</specSet><options><maxObjects>${PAGE}</maxObjects></options></RetrievePropertiesEx>`);
+    return parseAlarmNames(xml);
+  }
+
+  /** 개체 경보 상태 원문(XML) — 컨테이너 뷰로 types 의 triggeredAlarmState 와 이름을 읽는다. 페이지를 이어 받는다. */
+  async alarmStatesXml(types) {
+    const view = tag(await this.call(`<CreateContainerView xmlns="urn:vim25"><_this type="ViewManager">${esc(this.sc.viewManager)}</_this>`
+      + `<container type="Folder">${esc(this.sc.rootFolder)}</container>${types.map((t) => `<type>${t}</type>`).join('')}`
+      + '<recursive>true</recursive></CreateContainerView>'), 'returnval');
+    if (!view) throw new VcError('컨테이너 뷰를 만들지 못했습니다.');
+    const pc = esc(this.sc.propertyCollector);
+    const specSet = '<specSet>' + types.map((t) => `<propSet><type>${t}</type><pathSet>name</pathSet><pathSet>triggeredAlarmState</pathSet></propSet>`).join('')
+      + `<objectSet><obj type="ContainerView">${esc(view)}</obj><skip>true</skip>`
+      + '<selectSet xsi:type="TraversalSpec"><name>view</name><type>ContainerView</type><path>view</path><skip>false</skip></selectSet></objectSet></specSet>';
+    const parts = [];
+    try {
+      let xml = await this.call(`<RetrievePropertiesEx xmlns="urn:vim25"><_this type="PropertyCollector">${pc}</_this>${specSet}<options><maxObjects>${PAGE}</maxObjects></options></RetrievePropertiesEx>`);
+      for (let page = 0; page < 1000; page += 1) {
+        parts.push(xml);
+        const token = tag(xml, 'token');
+        if (!token) break;
+        xml = await this.call(`<ContinueRetrievePropertiesEx xmlns="urn:vim25"><_this type="PropertyCollector">${pc}</_this><token>${esc(token)}</token></ContinueRetrievePropertiesEx>`);
+      }
+    } finally {
+      try { await this.call(`<DestroyView xmlns="urn:vim25"><_this type="ContainerView">${esc(view)}</_this></DestroyView>`); } catch { /* best effort */ }
+    }
+    return parts;
+  }
 }
 
 const HOST_PATHS = ['name', 'parent', 'runtime.connectionState', 'runtime.inMaintenanceMode', 'summary.hardware.cpuMhz', 'summary.hardware.numCpuCores', 'summary.hardware.memorySize', 'summary.quickStats.overallCpuUsage', 'summary.quickStats.overallMemoryUsage',
@@ -238,6 +274,46 @@ export function clustersOf(clusterObjs, hosts) {
       })),
     };
   }).sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+}
+
+// vCenter 경보(triggeredAlarmState) — vCenter 가 직접 띄운 경보. 데이터센터·클러스터·호스트·데이터스토어의 경보 상태를 읽고(하위 개체 경보가
+// 위로 올라와 겹칠 수 있어 AlarmState.key 로 한 번만 센다), 경보 이름은 Alarm.info.name 으로 바꾼다(1시간 캐시). 못 읽어도 기본 수집은 그대로(alarmError).
+export const ALARM_TYPES = ['Datacenter', 'ClusterComputeResource', 'HostSystem', 'Datastore'];
+export const MAX_ALARMS = 1000;
+const ALARM_STATUS = new Set(['red', 'yellow']);
+
+/** RetrievePropertiesEx 응답 → [{ key, entityType, entityRef, alarmRef, status, time, acknowledged }] — key 중복은 한 번만. 선형 정규식만. */
+export function parseAlarmStates(xml) {
+  const out = [];
+  const seen = new Set();
+  const re = /<AlarmState[^>]*>([\s\S]*?)<\/AlarmState>/g;
+  let m;
+  while ((m = re.exec(xml)) && out.length < MAX_ALARMS) {
+    const b = m[1];
+    const key = /<key>([^<]{1,128})<\/key>/.exec(b)?.[1];
+    const ent = /<entity type="([A-Za-z]{1,40})">([^<]{1,80})<\/entity>/.exec(b);
+    const alarm = /<alarm type="Alarm">([^<]{1,80})<\/alarm>/.exec(b)?.[1];
+    const status = /<overallStatus>([a-z]{1,10})<\/overallStatus>/.exec(b)?.[1];
+    if (!key || !ent || !alarm || !ALARM_STATUS.has(status) || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ key: unesc(key), entityType: ent[1], entityRef: ent[2], alarmRef: alarm, status, time: /<time>([^<]{1,40})<\/time>/.exec(b)?.[1] || null, acknowledged: /<acknowledged>true<\/acknowledged>/.test(b) });
+  }
+  return out;
+}
+
+/** Alarm 이름 응답 → { alarmRef: 이름 } */
+export function parseAlarmNames(xml) {
+  const out = {};
+  for (const o of parseObjects(xml)) if (o.type === 'Alarm' && o.props['info.name']) out[o.ref] = s128(o.props['info.name']);
+  return out;
+}
+
+/** 경보 상태 + 이름표 → 보고용 목록(순수 함수). 빨강 먼저, 오래된 것 먼저. */
+export function alarmsOf(states, alarmNames, refNames) {
+  return states.map((s) => ({
+    key: s.key, entityType: s.entityType, entity: refNames.get(s.entityRef) || s.entityRef, alarm: alarmNames[s.alarmRef] || s.alarmRef,
+    status: s.status, time: s.time, acknowledged: s.acknowledged,
+  })).sort((a, b) => (a.status === b.status ? String(a.time).localeCompare(String(b.time)) : a.status === 'red' ? -1 : 1));
 }
 
 /** VM 개체 → 보고용 한 줄(순수 함수). hostName 은 runtime.host 를 호스트 이름으로 바꾼 값. */
@@ -311,9 +387,10 @@ export function summarize(objects) {
   const disconnected = hosts.filter((h) => h.connection !== 'connected').length;
   // VM 목록은 VM 속성을 읽었을 때만(이름이 있는 VM). 호스트 참조는 이름으로 바꾸고, 키 순으로 정렬해 엣지가 바뀜을 해시로 가린다.
   const hostName = new Map(hosts.map((h) => [h.ref, h.name]));
+  const vmNames = new Map(vmObjs.map((o) => [o.ref, s128(o.props.name) || o.ref]));
   const vmList = vmObjs.length ? vmObjs.map((o) => vmOf(o, hostName.get(o.props['runtime.host']))).sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)).slice(0, MAX_VMS) : null;
   return {
-    hosts, vmList, datastoreList: dsObjs.length ? dsObjs.map(datastoreOf) : null,
+    hosts, vmList, vmNames, datastoreList: dsObjs.length ? dsObjs.map(datastoreOf) : null,
     hostCount: hosts.length, disconnected, vms, vmsOn, datastores: dsCount,
     cpu: cpuH.length ? ratio(sum(cpuH, 'cpuUsed'), sum(cpuH, 'cpuTotal')) : null,
     memory: memH.length ? ratio(sum(memH, 'memUsed'), sum(memH, 'memTotalMb')) : null,
@@ -339,6 +416,9 @@ const PERF_BATCH = 50;
 const counterCache = new Map(); // vCenter url → { 이름: id }
 const CLUSTER_REFRESH_MS = 30 * 60000;
 const clusterCache = new Map(); // vCenter url → { at, parents(호스트 parent 집합 문자열), objs }
+const ALARM_NAME_MS = 60 * 60000;
+const alarmNameCache = new Map(); // vCenter url → { at, names: { alarmRef: 이름 } }
+export const _resetAlarmCache = () => alarmNameCache.clear();
 export const _resetClusterCache = () => clusterCache.clear();
 
 /** RetrievePropertiesEx(perfCounter) 응답 → { 'group.name.rollup': key } */
@@ -452,7 +532,7 @@ export async function collectVcenter(conf, { deadlineMs = 120000 } = {}) {
     return await Promise.race([(async () => {
       await c.login();
       try {
-        const sum = { version: c.sc.version, build: c.sc.build, ...summarize(await c.retrieve(specsFor({ vms: conf.vms !== false }))), perf: null, perfError: null, clusterList: null, clusterError: null };
+        const sum = { version: c.sc.version, build: c.sc.build, ...summarize(await c.retrieve(specsFor({ vms: conf.vms !== false }))), perf: null, perfError: null, clusterList: null, clusterError: null, alarmList: null, alarmError: null };
         if (conf.clusters !== false) {
           try {
             const parents = [...new Set(sum.hosts.map((h) => h.parent).filter(Boolean))].sort().join(',');
@@ -468,6 +548,30 @@ export async function collectVcenter(conf, { deadlineMs = 120000 } = {}) {
             clusterCache.delete(conf.url);
             sum.clusterList = null;
             sum.clusterError = String(e.message).slice(0, 120);
+          }
+        }
+        if (conf.alarms !== false) {
+          try {
+            const parts = await c.alarmStatesXml(ALARM_TYPES);
+            const states = []; const seen = new Set();
+            const refNames = new Map(sum.vmNames);
+            for (const xml of parts) {
+              for (const o of parseObjects(xml)) if (o.props.name) refNames.set(o.ref, s128(o.props.name) || o.ref);
+              for (const st of parseAlarmStates(xml)) if (!seen.has(st.key) && states.length < MAX_ALARMS) { seen.add(st.key); states.push(st); }
+            }
+            let cached = alarmNameCache.get(conf.url);
+            const refs = [...new Set(states.map((s) => s.alarmRef))];
+            // 1시간이 지났거나 모르는 경보가 생기면 이름을 다시 읽는다.
+            if (!cached || Date.now() - cached.at > ALARM_NAME_MS || refs.some((r) => !(r in cached.names))) {
+              cached = { at: Date.now(), names: await c.alarmNames(refs.slice(0, 500)) };
+              alarmNameCache.set(conf.url, cached);
+            }
+            sum.alarmList = alarmsOf(states, cached.names, refNames);
+          } catch (e) {
+            if (c.aborted) throw e;
+            alarmNameCache.delete(conf.url);
+            sum.alarmList = null;
+            sum.alarmError = String(e.message).slice(0, 120);
           }
         }
         if (conf.perf !== false) {

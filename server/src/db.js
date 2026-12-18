@@ -234,6 +234,20 @@ CREATE TABLE IF NOT EXISTS clusters (
   PRIMARY KEY (vcenter_id, cl_key)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_clusters_corp ON clusters(corp_id);
+-- vCenter 경보 — vCenter 가 직접 띄운 경보(빨강·노랑). 보고마다 이번 목록에 없는 것은 지우고, 있던 것은 처음 본 시각을 지킨다.
+CREATE TABLE IF NOT EXISTS vc_alarms (
+  vcenter_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  a_key TEXT NOT NULL,
+  corp_id INTEGER NOT NULL,
+  entity_type TEXT, entity TEXT, alarm TEXT NOT NULL,
+  status TEXT NOT NULL,
+  since INTEGER,
+  acknowledged INTEGER NOT NULL DEFAULT 0,
+  first_seen INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (vcenter_id, a_key)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_vc_alarms_corp ON vc_alarms(corp_id, entity_type, entity);
 -- 가상 머신 목록 — 엣지가 vCenter 에서 읽어 보낸 VM(바뀌었을 때·1시간마다). vCenter 장비 단위로 통째 바꾼다(없어진 VM 은 지움).
 -- power_since 는 전원 상태가 바뀌는 것을 본 시각(처음 본 VM 은 NULL — '처음 본 때부터' 로 센다).
 CREATE TABLE IF NOT EXISTS vms (

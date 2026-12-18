@@ -52,6 +52,18 @@ function fakeVcenter({ hang = false } = {}) {
           + '<value><id><counterId>100</counterId><instance></instance></id><value>4000</value></value>'
           + '<value><id><counterId>106</counterId><instance></instance></id><value>12</value></value></returnval></QueryPerfResponse>');
       }
+      if (body.includes('<pathSet>triggeredAlarmState</pathSet>')) {
+        stats.alarmReads = (stats.alarmReads || 0) + 1;
+        const st = (key, type, ref, alarm, status, ack) => `<AlarmState xsi:type="AlarmState"><key>${key}</key><entity type="${type}">${ref}</entity><alarm type="Alarm">${alarm}</alarm><overallStatus>${status}</overallStatus><time>2026-12-18T01:00:00Z</time><acknowledged>${ack}</acknowledged></AlarmState>`;
+        // 호스트 경보가 클러스터에도 올라와 겹쳐 보이는 경우 — key 로 한 번만 센다
+        return ok(`<RetrievePropertiesExResponse><returnval><objects><obj type="ClusterComputeResource">domain-c1</obj><propSet><name>name</name><val xsi:type="xsd:string">kr-prod</val></propSet>`
+          + `<propSet><name>triggeredAlarmState</name><val xsi:type="ArrayOfAlarmState">${st('alarm-5.host-1', 'HostSystem', 'host-1', 'alarm-5', 'red', 'false')}${st('alarm-9.domain-c1', 'ClusterComputeResource', 'domain-c1', 'alarm-9', 'yellow', 'false')}</val></propSet></objects>`
+          + `<objects><obj type="HostSystem">host-1</obj><propSet><name>name</name><val xsi:type="xsd:string">kr-esx-01</val></propSet><propSet><name>triggeredAlarmState</name><val xsi:type="ArrayOfAlarmState">${st('alarm-5.host-1', 'HostSystem', 'host-1', 'alarm-5', 'red', 'false')}${st('alarm-1.host-1', 'HostSystem', 'host-1', 'alarm-1', 'gray', 'false')}</val></propSet></objects></returnval></RetrievePropertiesExResponse>`);
+      }
+      if (body.includes('<obj type="Alarm">')) {
+        stats.alarmNameReads = (stats.alarmNameReads || 0) + 1;
+        return ok(`<RetrievePropertiesExResponse><returnval>${obj('Alarm', 'alarm-5', { 'info.name': 'Host hardware sensor status' })}${obj('Alarm', 'alarm-9', { 'info.name': 'vSphere HA failover in progress' })}</returnval></RetrievePropertiesExResponse>`);
+      }
       if (body.includes('RetrievePropertiesEx') && body.includes('<type>ClusterComputeResource</type>')) {
         stats.clusterReads = (stats.clusterReads || 0) + 1;
         return ok(`<RetrievePropertiesExResponse><returnval>${obj('ClusterComputeResource', 'domain-c1', { name: 'kr-prod', 'configuration.dasConfig.enabled': 'true', 'configuration.drsConfig.enabled': 'true' })}</returnval></RetrievePropertiesExResponse>`);
@@ -87,7 +99,9 @@ test('수집 — 로그인·페이지 이어 받기·뷰 정리·로그아웃', 
   assert.equal(r.version, '8.0.2');
   assert.equal(r.hostCount, 2);
   assert.equal(r.vms, 2);
-  assert.equal(vc.stats.destroyed, 2); // 기본 뷰 + 클러스터 뷰
+  assert.equal(vc.stats.destroyed, 3); // 기본 뷰 + 클러스터 뷰 + 경보 뷰
+  assert.deepEqual(r.alarmList.map((a) => [a.key, a.entity, a.alarm, a.status]), [['alarm-5.host-1', 'kr-esx-01', 'Host hardware sensor status', 'red'], ['alarm-9.domain-c1', 'kr-prod', 'vSphere HA failover in progress', 'yellow']]);
+  assert.equal(r.alarmError, null);
   assert.deepEqual([r.clusterList.length, r.clusterList[0].name, r.clusterList[0].ha, r.clusterList[0].hosts.length, r.clusterError], [1, 'kr-prod', true, 2, null]);
   assert.equal(vc.stats.logouts, 1);
   assert.deepEqual([r.perf.cpuReadyPct, r.perf.diskLatencyMs], [2, 12]); // 연결된 host-1 만 질의
@@ -96,6 +110,7 @@ test('수집 — 로그인·페이지 이어 받기·뷰 정리·로그아웃', 
   await collectVcenter({ url: vc.url, username: 'svc', password: 'Good&Pass' });
   assert.equal(vc.stats.counterReads, 1); // 카운터 목록은 vCenter 별로 한 번만 읽는다
   assert.equal(vc.stats.clusterReads, 1); // 클러스터 설정도 30분 안에는 다시 읽지 않는다(호스트 소속이 그대로면)
+  assert.deepEqual([vc.stats.alarmReads, vc.stats.alarmNameReads], [2, 1]); // 경보 상태는 매번, 이름은 1시간 캐시
 });
 
 test('시한을 넘기면 요청을 끊고 실패로 보고한다', async () => {

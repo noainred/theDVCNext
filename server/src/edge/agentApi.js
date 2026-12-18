@@ -22,6 +22,7 @@ import { checksForEdge, sanitizeCheckResults, applyCheckResults } from '../check
 import { sanitizeVms, applyVms, MAX_VMS } from '../vms/vms.js';
 import { sanitizeDatastores, datastoreWriter } from '../datastore/datastores.js';
 import { sanitizeClusters, clusterWriter } from '../cluster/clusters.js';
+import { sanitizeAlarms, alarmWriter } from '../vcalarm/alarms.js';
 
 export const MAX_REPORT_DEVICES = 20000;
 const HW_HEALTH = new Set(['ok', 'warning', 'critical']);
@@ -121,6 +122,7 @@ export function sanitizeReport(body, knownNames, receivedAt) {
       logs: sanitizeLogs(d.logs),
       datastores: sanitizeDatastores(d.datastores),
       clusters: sanitizeClusters(d.clusters),
+      alarms: sanitizeAlarms(d.alarms, receivedAt),
     });
   }
   return { observedAt, items: out, unknownNames, invalid };
@@ -205,6 +207,7 @@ export function agentApiRouter(db) {
     const writeLogs = logWriter(db);
     const writeDatastores = datastoreWriter(db, c.id);
     const writeClusters = clusterWriter(db, c.id);
+    const writeAlarms = alarmWriter(db, c.id);
     let rolled = 0;
     // 서비스 점검 — 이 법인의 사용 중인 점검 id 만 받는다. 판정은 중앙(judge).
     const checkRows = db.prepare(`SELECT c.* FROM http_checks c JOIN devices d ON d.id = c.device_id WHERE d.corp_id = ? AND c.enabled = 1`).all(c.id);
@@ -235,6 +238,8 @@ export function agentApiRouter(db) {
         if (s.datastores) writeDatastores(id, s.datastores, rep.observedAt);
         if (s.clusters && !isVcenter.has(id)) s.clusters = null;
         if (s.clusters) writeClusters(id, s.clusters, rep.observedAt);
+        if (s.alarms && !isVcenter.has(id)) s.alarms = null;
+        if (s.alarms) writeAlarms(id, s.alarms, receivedAt);
         if (s.tls) tlsUp.run(id, c.id, s.tls.notAfter, JSON.stringify(s.tls), s.tls.checkedAt);
         counts[s.state] += 1;
       }
