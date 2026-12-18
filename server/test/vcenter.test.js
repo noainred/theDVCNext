@@ -82,6 +82,15 @@ function fakeVcenter({ hang = false } = {}) {
           + '<propSet><name>config.network.vswitch</name><val xsi:type="ArrayOfHostVirtualSwitch"><HostVirtualSwitch><name>vSwitch0</name><pnic>key-vim.host.PhysicalNic-vmnic0</pnic><pnic>key-vim.host.PhysicalNic-vmnic1</pnic></HostVirtualSwitch></val></propSet>'
           + '</objects></returnval></RetrievePropertiesExResponse>');
       }
+      if (body.includes('RetrievePropertiesEx') && body.includes('<pathSet>config.storageDevice.multipathInfo</pathSet>')) {
+        stats.hostStorReads = (stats.hostStorReads || 0) + 1;
+        // FC LUN 0 — vmhba2 경로 살아 있음, vmhba3 경로 끊김(이중화 끊김). 경로 안 <lun> 은 LogicalUnit 키.
+        const pa = (n, st) => `<path><key>key-vim.host.MultipathInfo.Path-${n}</key><name>${n}</name><pathState>${st}</pathState><state>${st}</state><lun>key-vim.host.MultipathInfo.LogicalUnit-0200</lun>`
+          + '<transport xsi:type="HostFibreChannelTargetTransport"><portWorldWideName>1</portWorldWideName><nodeWorldWideName>2</nodeWorldWideName></transport></path>';
+        return ok('<RetrievePropertiesExResponse><returnval><objects><obj type="HostSystem">host-1</obj>'
+          + `<propSet><name>config.storageDevice.multipathInfo</name><val xsi:type="HostMultipathInfo"><lun><key>key-vim.host.MultipathInfo.LogicalUnit-0200</key><id>0200</id><lun>key-vim.host.ScsiDisk-0200</lun>${pa('vmhba2:C0:T0:L0', 'active')}${pa('vmhba3:C0:T0:L0', 'dead')}</lun></val></propSet>`
+          + '</objects></returnval></RetrievePropertiesExResponse>');
+      }
       if (body.includes('RetrievePropertiesEx') && body.includes('<type>ClusterComputeResource</type>')) {
         stats.clusterReads = (stats.clusterReads || 0) + 1;
         return ok(`<RetrievePropertiesExResponse><returnval>${obj('ClusterComputeResource', 'domain-c1', { name: 'kr-prod', 'configuration.dasConfig.enabled': 'true', 'configuration.drsConfig.enabled': 'true' })}</returnval></RetrievePropertiesExResponse>`);
@@ -119,7 +128,10 @@ test('수집 — 로그인·페이지 이어 받기·뷰 정리·로그아웃', 
   assert.equal(r.version, '8.0.2');
   assert.equal(r.hostCount, 2);
   assert.equal(r.vms, 2);
-  assert.equal(vc.stats.destroyed, 5); // 기본 뷰 + 클러스터 뷰 + 호스트 구성 뷰 + 호스트 NIC 뷰 + 경보 뷰
+  assert.equal(vc.stats.destroyed, 6); // 기본 뷰 + 클러스터 뷰 + 호스트 구성 뷰 + 호스트 NIC 뷰 + 호스트 스토리지 경로 뷰 + 경보 뷰
+  // 스토리지 경로(0.20.0) — 연결된 host-1 만, LUN 하나가 경로 하나를 잃음
+  assert.deepEqual([r.hosts[0].paths.luns, r.hosts[0].paths.shared, r.hosts[0].paths.degradedLuns, r.hosts[0].paths.problems.map((x) => x.downPaths), typeof r.hosts[0].paths.readAt, r.hosts[1].paths, r.hostPathsError],
+    [1, 1, 1, [['vmhba3:C0:T0:L0']], 'number', undefined, null]);
   // 물리 NIC(0.16.0) — 연결된 host-1 만, 링크 속도는 linkSpeed 것만(spec·validLinkSpecification 무시)
   assert.deepEqual(r.hosts[0].nics.nics.map((n) => [n.device, n.up, n.speedMb]), [['vmnic0', true, 25000], ['vmnic1', false, null]]);
   assert.deepEqual(r.hosts[0].nics.switches, [{ name: 'vSwitch0', kind: 'vss', uplinks: ['vmnic0', 'vmnic1'] }]);

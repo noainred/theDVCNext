@@ -7,6 +7,7 @@
 import { numOrNull } from '../numOrNull.js';
 import { now } from '../db.js';
 import { nicLinksText } from '../hostnet/nics.js';
+import { storPathsText } from '../hoststor/paths.js';
 
 const DAY = 86400000;
 
@@ -16,7 +17,7 @@ export const CONFIG_FIELDS = Object.freeze({
   cpuCount: 'CPU 수', memoryGiB: '메모리(GiB)', certFingerprint: '인증서(지문)',
   rebootRequired: '재부팅 필요', bootTime: '부팅 시각',
   sshRunning: 'SSH', sshPolicy: 'SSH 시작 정책', shellRunning: 'ESXi Shell', shellPolicy: 'ESXi Shell 시작 정책', ntpServers: 'NTP 서버', ntpdRunning: 'NTP 서비스', lockdown: '잠금 모드',
-  nicLinks: '업링크 링크',
+  nicLinks: '업링크 링크', storPaths: '스토리지 경로',
 });
 
 // ESXi 보안 구성(엣지 0.13.0) — 저장값은 화면·변경 기록에 그대로 보이는 말로 바꿔 둔다(판정은 compute/hostSecurity.js 가 이 상수로 비교).
@@ -75,6 +76,8 @@ export function trackedFrom(rep) {
     rebootRequired: inv.rebootRequired ?? null, bootTime: inv.bootTime ?? null,
     // 업링크 NIC 링크(엣지 0.16.0, hostnet/nics.js) — 끊기거나 속도가 바뀌면 변경 기록에 남는다
     nicLinks: rep.nics ? nicLinksText(rep.nics) : null,
+    // 스토리지 경로(엣지 0.20.0, hoststor/paths.js) — 경로가 끊기거나 LUN 수가 바뀌면 변경 기록에 남는다
+    storPaths: rep.paths ? storPathsText(rep.paths) : null,
   };
 }
 

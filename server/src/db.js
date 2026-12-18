@@ -367,6 +367,13 @@ CREATE TABLE IF NOT EXISTS host_nics (
   data TEXT NOT NULL,
   observed_at INTEGER NOT NULL
 );
+-- ESXi 스토리지 경로(멀티패스, 엣지 0.20.0+, config.storageDevice.multipathInfo 요약) — 호스트 장비마다 마지막 보고 한 줄(hoststor/paths.js).
+CREATE TABLE IF NOT EXISTS host_paths (
+  device_id INTEGER PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+  corp_id INTEGER NOT NULL,
+  data TEXT NOT NULL,
+  observed_at INTEGER NOT NULL
+);
 -- BMC 하드웨어 기록에서 본 항목(엣지 0.12.0+ logs) — 장비·서명(BMC 시각|MessageId|글)마다 처음·마지막으로 본 때. 새 위험 기록 알림(hwlog/bmcNew.js)의 근거.
 -- alert = 처음 볼 때 알림 대상이었는지(기준선·시각 모름·7일 넘은 기록은 0). 마지막으로 본 지 7일 지나면 지운다.
 CREATE TABLE IF NOT EXISTS bmc_log_seen (

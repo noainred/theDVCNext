@@ -49,6 +49,25 @@ function nicsOf(name, seed, i, at) {
   };
 }
 
+// 데모 스토리지 경로(엣지 0.20.0 모양) — 부팅 장치 1 + FC 공유 LUN 18~22개, 문제 없는 LUN 은 수만.
+//   kr-icn1-esx-04 vmhba3 끊김(경로 두 개짜리 LUN 이 모두 하나만 남음 — 이중화 끊김), pl-krk1-esx-04 iSCSI LUN 9 모든 경로 끊김(문제),
+//   us-sjc1-esx-03 공유 LUN 하나가 경로 하나뿐(참고).
+function pathsOf(seed, i, at) {
+  const shared = 18 + (i % 3) * 2;
+  const out = { luns: shared + 1, shared, single: 0, downLuns: 0, degradedLuns: 0, problems: [], readAt: Math.floor(at / 600000) * 600000 };
+  const lunId = (k) => `020000${String(k).padStart(4, '0')}60060e8012a3b4005040a3b4000000${String(100 + k)}4f50454e2d56`;
+  if (seed === 0 && i === 4) {
+    out.degradedLuns = shared;
+    out.problems = Array.from({ length: Math.min(shared, 32) }, (_, k) => ({ id: lunId(k), lunNo: k, transport: 'fc', total: 2, active: 1, standby: 0, dead: 1, disabled: 0, unknown: 0, downPaths: [`vmhba3:C0:T0:L${k}`] }));
+  }
+  if (seed === 2 && i === 16) {
+    out.downLuns = 1;
+    out.problems = [{ id: lunId(9), lunNo: 9, transport: 'iscsi', total: 2, active: 0, standby: 0, dead: 2, disabled: 0, unknown: 0, downPaths: ['vmhba64:C0:T1:L9', 'vmhba64:C1:T1:L9'] }];
+  }
+  if (seed === 1 && i === 15) out.single = 1;
+  return out;
+}
+
 function inventoryOf(name, seed, i, at = Date.now()) {
   if (name.includes('-esx-')) {
     // 둘째 법인 첫 데이터센터 prod 의 esx-03·04 만 옛 빌드 — 클러스터 빌드 섞임(가상화 화면 'ESXi 빌드 2종') 데모
@@ -211,7 +230,7 @@ export function demoDevices(names, seed, at, end = at, { outage = true } = {}) {
     if (name === maintHost) {
       // 유지보수 모드 — VM 이 다 빠져 사용률이 거의 없다
       return { name, state: 'up', detail: 'vCenter · connected · 유지보수 모드', cpu: 1 + Math.round(rnd(k) * 2), memory: 3 + Math.round(rnd(k + 1) * 2), disk: null,
-        inventory: inventoryOf(name, seed, i, at), hardware: hardwareOf(name, seed, i, at), vcMaintenance: true, nics: nicsOf(name, seed, i, at) };
+        inventory: inventoryOf(name, seed, i, at), hardware: hardwareOf(name, seed, i, at), vcMaintenance: true, nics: nicsOf(name, seed, i, at), paths: pathsOf(seed, i, at) };
     }
     // ESXi 는 클러스터 보고와 같은 사용 비율에 하루 주기를 조금 얹는다(쏠린 호스트는 평평하게) — 두 출처가 어긋나지 않게
     const fr = name.includes('-esx-') ? esxFrac(name, seed, names, at) : null;
@@ -224,7 +243,7 @@ export function demoDevices(names, seed, at, end = at, { outage = true } = {}) {
       ...(inventoryOf(name, seed, i, at) ? { inventory: inventoryOf(name, seed, i, at) } : {}),
       ...(hardwareOf(name, seed, i, at) ? { hardware: hardwareOf(name, seed, i, at) } : {}),
       ...(name.includes('-esx-') ? { vcMaintenance: name === maintHost } : {}),
-      ...(name.includes('-esx-') && !down ? { nics: nicsOf(name, seed, i, at) } : {}),
+      ...(name.includes('-esx-') && !down ? { nics: nicsOf(name, seed, i, at), paths: pathsOf(seed, i, at) } : {}),
       ...(name.includes('-vc-') && !down ? { datastores: datastoresOf(name, seed, names.filter((n) => n.includes('-vc-')).indexOf(name), at) } : {}),
       ...(name.includes('-vc-') && !down ? { clusters: clustersOf(name, seed, names.filter((n) => n.includes('-vc-')).indexOf(name), names, at) } : {}),
       ...(name.includes('-vc-') && !down ? { alarms: alarmsOf(name, seed, names.filter((n) => n.includes('-vc-')).indexOf(name), at) } : {}),

@@ -220,6 +220,46 @@ function NicCard({ n, staleMin, drift }) {
   );
 }
 
+// 스토리지 경로(멀티패스, 엣지 0.20.0) — LUN 수·끊긴 경로가 지나는 HBA·문제 LUN 표. 판정·글은 서버 hoststor/paths.js 하나.
+const TRANSPORT = { fc: 'FC', fcoe: 'FCoE', iscsi: 'iSCSI', sas: 'SAS', block: '블록', pscsi: '병렬 SCSI', other: '기타' };
+const LUN_LEVEL = { bad: ['모두 끊김', 'bad'], warn: ['일부 끊김', 'warn'], info: ['꺼 둠', ''] };
+/** LUN 한 줄 상태 글 — 일부 끊김 중 남은 경로가 하나면 '이중화 끊김' */
+const lunLevelText = (x) => (x.level === 'warn' && x.active + x.standby === 1 ? '이중화 끊김' : LUN_LEVEL[x.level][0]);
+function pathCountText(x) {
+  return [['active', '사용'], ['standby', '대기'], ['dead', '끊김'], ['unknown', '모름'], ['disabled', '꺼 둠']].filter(([k]) => x[k] > 0).map(([k, t]) => `${t} ${x[k]}`).join(' · ');
+}
+function StoragePathCard({ p, staleMin }) {
+  return (
+    <section className="card">
+      <h3 style={{ marginTop: 0 }}>스토리지 경로 <span className="muted small">— LUN {p.luns}개 · 공유 스토리지(FC·iSCSI) {p.shared}개 · 읽은 시각 {fmtTime(p.readAt ?? p.observedAt)}{p.stale ? ` · ${staleMin}분 넘게 새 값 없음(판정 안 함)` : ''}</span></h3>
+      {!p.stale && p.issues.length > 0 && (
+        <ul className="path-issues small">
+          {p.issues.map((i) => <li key={i.label} className={i.level === 'bad' ? 'bad-text' : i.level === 'warn' ? 'warn-text-inline' : 'muted'}>{i.text}</li>)}
+        </ul>
+      )}
+      {!p.stale && !p.issues.length && <p className="small good-text" style={{ margin: 0 }}>{p.luns ? `끊긴 경로가 없습니다${p.shared ? ' — 공유 스토리지 LUN 은 모두 경로가 둘 이상입니다' : ''}.` : '읽은 LUN 이 없습니다.'}</p>}
+      {p.hbas.length > 0 && (
+        <div className="chips" style={{ marginTop: 6 }} title="끊긴 경로가 지나는 HBA — 한 HBA 에 몰려 있으면 그 HBA·케이블·스위치 포트를 먼저 보세요">
+          {p.hbas.map((h) => <span key={h.hba} className="badge warn">{h.hba} 경로 끊김 · LUN {h.luns}개</span>)}
+        </div>
+      )}
+      {p.problems.length > 0 && (
+        <div style={{ marginTop: 8 }}>
+          <Table rows={p.problems} rowKey={(x) => `${x.id}|${x.lunNo}|${x.downPaths.join(',')}`} limit={8} columns={[
+            { key: 'level', title: '상태', sort: (x) => ({ bad: 0, warn: 1, info: 2 })[x.level], render: (x) => <span className={`badge ${LUN_LEVEL[x.level][1]}`}>{lunLevelText(x)}</span> },
+            { key: 'lunNo', title: 'LUN', render: (x) => (x.lunNo !== null ? x.lunNo : '—') },
+            { key: 'transport', title: '연결', sort: (x) => TRANSPORT[x.transport] || '', render: (x) => TRANSPORT[x.transport] || '—' },
+            { key: 'total', title: '경로', render: (x) => <span className="small">{x.total}개 — {pathCountText(x)}</span> },
+            { key: 'downPaths', title: '끊긴·꺼 둔 경로', nosort: true, render: (x) => (x.downPaths.length ? <span className="small mono">{x.downPaths.join(', ')}</span> : '—') },
+            { key: 'id', title: 'LUN 식별자', render: (x) => (x.id ? <span className="small mono path-id" title={x.id}>{x.id}</span> : '—') },
+          ]} />
+          {(p.downLuns + p.degradedLuns) > p.problems.filter((x) => x.level !== 'info').length && <p className="muted small" style={{ margin: '4px 0 0' }}>엣지가 보내는 문제 LUN 은 32개까지입니다 — 수는 전체 기준입니다.</p>}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function HostCard({ h, focus, dsFocus, netFocus, picked, onPick, mode, services, isOut, onOut }) {
   const dimOf = (m) => (dsFocus && !(m.ds || []).includes(dsFocus)) || (netFocus && !netHit(m, netFocus)) || (focus === null ? false : mode === 'svc' ? (focus === 'none' ? m.svc !== null : m.svc !== focus) : isUse(mode) ? bucketOf(useOf(m, mode)) !== focus : focus !== m.tone);
   // 사용률 모드 — 이 호스트에서 가장 바쁜 VM(마지막 표본)
@@ -236,6 +276,9 @@ function HostCard({ h, focus, dsFocus, netFocus, picked, onPick, mode, services,
   // 물리 NIC 업링크(엣지 0.16.0, hostnet/nics.js) — 모두 끊김(문제)·이중화 끊김·속도 다름(주의)·하나뿐(참고). 오래된 값은 칸에 내지 않는다.
   const nicI = h.nic && !h.nic.stale ? h.nic.issues : [];
   const nic = nicI.length ? <a className={`badge ${h.nic.tone === 'info' ? '' : h.nic.tone}`} href={`#/compute/server${q({ id: h.deviceId })}`} title={nicI.map((i) => i.text).join('\n')}>{nicI[0].label}{nicI.length > 1 && ` +${nicI.length - 1}`}</a> : null;
+  // 스토리지 경로(엣지 0.20.0, hoststor/paths.js) — 모든 경로 끊김(문제)·이중화/일부 끊김(주의)·꺼 둠·하나뿐(참고)
+  const pathI = h.path && !h.path.stale ? h.path.issues : [];
+  const path = pathI.length ? <a className={`badge ${h.path.tone === 'info' ? '' : h.path.tone}`} href={`#/compute/server${q({ id: h.deviceId })}`} title={pathI.map((i) => i.text).join('\n')}>{pathI[0].label}{pathI.length > 1 && ` +${pathI.length - 1}`}</a> : null;
   // 장비 상태(보고 끊김·장애)·Redfish 하드웨어 — 물리 서버 화면과 같은 판정. 누르면 그 서버 화면으로.
   const down = h.state === 'down' || h.state === 'stale';
   const hwBad = h.hw && h.hw.tone !== 'ok';
@@ -245,9 +288,10 @@ function HostCard({ h, focus, dsFocus, netFocus, picked, onPick, mode, services,
         {h.deviceId ? <a href={`#/compute/server${q({ id: h.deviceId })}`} title="물리 서버 화면(하드웨어·이벤트·VM)"><b>{h.name}</b></a> : <b>{h.name}</b>}
         {tag}
       </div>
-      {(down || hwBad || behind || sec || reboot || nic || h.netOdd) && (
+      {(down || hwBad || behind || sec || reboot || nic || path || h.netOdd) && (
         <div className="chips cmp-host-hw">
           {down && <span className="badge bad">{STATE_LABEL[h.state]}</span>}
+          {path}
           {nic}
           {h.netOdd && <a className="badge warn" href={`#/compute/server${q({ id: h.deviceId })}`} title="같은 클러스터 다른 호스트와 네트워크 구성이 다릅니다 — VM 을 이 호스트로 옮기거나 HA 로 다시 켤 때 실패하거나 다른 VLAN 에 붙을 수 있습니다">{h.netOdd[0]}{h.netOdd.length > 1 && ` +${h.netOdd.length - 1}`}</a>}
           {reboot}
@@ -642,8 +686,8 @@ function VmDetail({ vm, host, cluster, services, vcId }) {
 
 const FLEET_SHOW = 4;
 const CONN_TEXT = { connected: '연결됨', disconnected: '연결 끊김(호스트)', orphaned: '고아(호스트에 없음)', inaccessible: '접근 불가(구성 파일)', invalid: '잘못됨(구성 오류)' };
-const SERVER_KINDS = new Set(['hw', 'host', 'secure', 'reboot', 'nic', 'pgdrift', 'memreclaim']); // 한 서버로 데려가는 볼 것
-const FLEET_ACT = { balance: '이동안', runway: '추이', n1: '추이', ds: '데이터스토어', hw: '물리 서버', host: '물리 서버', secure: '물리 서버', reboot: '물리 서버', nic: '물리 서버', pgdrift: '물리 서버', memreclaim: '물리 서버', vmconn: 'VM 목록' };
+const SERVER_KINDS = new Set(['hw', 'host', 'secure', 'reboot', 'nic', 'storpath', 'pgdrift', 'memreclaim']); // 한 서버로 데려가는 볼 것
+const FLEET_ACT = { balance: '이동안', runway: '추이', n1: '추이', ds: '데이터스토어', hw: '물리 서버', host: '물리 서버', secure: '물리 서버', reboot: '물리 서버', nic: '물리 서버', storpath: '물리 서버', pgdrift: '물리 서버', memreclaim: '물리 서버', vmconn: 'VM 목록' };
 const VM_LIST_KINDS = { vmconn: 'conn' }; // VM 목록(점검 항목)으로 데려가는 볼 것
 /** vCenter 전체에서 볼 것 — 문제·주의만(서버 compute.js fleetChecks, '이 vCenter 에서 볼 것' 과 같은 판정). 줄을 누르면 그 vCenter 의 그 자리(패널)로. */
 function FleetChecks({ corpId, cur, vcCount, onOpen }) {
@@ -1094,6 +1138,7 @@ function ServerPage({ id }) {
         </section>
       )}
       {host?.nics && <NicCard n={host.nics} staleMin={host.nicStaleMin} drift={host.netDrift} />}
+      {host?.paths && <StoragePathCard p={host.paths} staleMin={host.pathStaleMin} />}
       <section className="card">
         <h3 style={{ marginTop: 0 }}>추이 <span className="muted small">— CPU·메모리·디스크{hw ? '·온도·전력' : ''}·가용률, 이벤트·변경 표시</span></h3>
         <DeviceMetrics corpId={s.corpId} deviceId={s.id} />
