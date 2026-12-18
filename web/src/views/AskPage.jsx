@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { post, label } from '../api.js';
+import React, { useEffect, useRef, useState } from 'react';
+import { get, post, label } from '../api.js';
 import Table from '../components/Table.jsx';
 import { ErrorBox, Card } from '../components/ui.jsx';
 import { HealthBadge, ago } from '../components/health.jsx';
@@ -61,12 +61,59 @@ function ChangeRows({ rows }) {
 }
 
 /** 헤더의 질문 칸 — 어디서나 질문하면 질문 화면으로 간다. */
+/** 질문 칸 + 빠른 찾기 — 두 글자 이상 치면 이름이 맞는 법인·데이터센터·장비를 바로 보인다.
+ *  항목을 고르지 않고 Enter 를 누르면 질문으로 해석한다. 늦게 온 이전 응답은 버린다. */
 export function AskBox({ initial = '' }) {
   const [q, setQ] = useState(initial);
+  const [hits, setHits] = useState(null);
+  const [sel, setSel] = useState(-1);
+  const [open, setOpen] = useState(false);
+  const seq = useRef(0);
   useEffect(() => setQ(initial), [initial]);
+  useEffect(() => {
+    const t = q.trim();
+    const my = ++seq.current;
+    if (t.length < 2) { setHits(null); return undefined; }
+    const timer = setTimeout(() => {
+      get(`/api/search?q=${encodeURIComponent(t)}`).then((d) => { if (my === seq.current) { setHits(d); setSel(-1); } }, () => { if (my === seq.current) setHits(null); });
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [q]);
+  const items = hits ? [
+    ...hits.corps.map((c) => ({ key: `c${c.id}`, href: `#/corps/${c.id}`, kind: '법인', main: c.code, sub: c.name })),
+    ...hits.datacenters.map((d) => ({ key: `d${d.id}`, href: `#/corps/${d.corpId}/dc/${d.id}`, kind: '데이터센터', main: d.code, sub: `${d.corpCode} · ${d.name}` })),
+    ...hits.devices.map((v) => ({ key: `v${v.id}`, href: `#/corps/${v.corpId}/devices/${v.id}`, kind: label(v.type), main: v.name, sub: `${v.corpCode} › ${v.dcCode}${v.matched === 'other' && v.mgmtAddress ? ` · ${v.mgmtAddress}` : ''}` })),
+  ] : [];
+  const show = open && hits && q.trim().length >= 2;
+  const pick = (it) => { setOpen(false); setQ(''); window.location.hash = it.href; };
+  const onKey = (e) => {
+    if (e.key === 'Escape') { setOpen(false); return; }
+    if (!show || !items.length) return;
+    if (e.key === 'ArrowDown') { e.preventDefault(); setSel((i) => (i + 1) % items.length); }
+    if (e.key === 'ArrowUp') { e.preventDefault(); setSel((i) => (i <= 0 ? items.length - 1 : i - 1)); }
+  };
   return (
-    <form className="askbox" role="search" onSubmit={(e) => { e.preventDefault(); if (q.trim()) go(q.trim()); }}>
-      <input value={q} onChange={(e) => setQ(e.target.value)} maxLength={300} placeholder="질문하기 — 예: CPU 80% 넘는 ESXi 몇 대?" aria-label="질문" />
+    <form className="askbox" role="search" onSubmit={(e) => {
+      e.preventDefault();
+      if (show && sel >= 0 && items[sel]) { pick(items[sel]); return; }
+      if (q.trim()) { setOpen(false); go(q.trim()); }
+    }}>
+      <input value={q} onChange={(e) => { setQ(e.target.value); setOpen(true); }} onKeyDown={onKey}
+        onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)}
+        maxLength={300} placeholder="찾기·질문 — 장비 이름 또는 ‘CPU 80% 넘는 ESXi 몇 대?’" aria-label="찾기 또는 질문"
+        role="combobox" aria-expanded={!!show} aria-autocomplete="list" />
+      {show && (
+        <div className="qs" role="listbox">
+          {items.map((it, i) => (
+            <a key={it.key} href={it.href} role="option" aria-selected={i === sel} className={i === sel ? 'on' : ''}
+              onMouseEnter={() => setSel(i)} onMouseDown={(e) => { e.preventDefault(); pick(it); }}>
+              <span className="qs-k">{it.kind}</span><span className="qs-m">{it.main}</span><span className="qs-s muted">{it.sub}</span>
+            </a>
+          ))}
+          {!items.length && <div className="qs-empty muted">이름이 맞는 항목이 없습니다.</div>}
+          <div className="qs-foot muted">Enter — ‘{q.trim().slice(0, 40)}’ 질문으로 해석</div>
+        </div>
+      )}
     </form>
   );
 }
