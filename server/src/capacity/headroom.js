@@ -47,24 +47,11 @@ export function headroomOf(hosts, load, size, planPct = PLAN_PCT) {
   return out;
 }
 
-/**
- * corps = [{ id, code }] · size = { vcpu, memGb } · count = 놓을 대수 · datacenterId = 이 데이터센터만(선택).
- * → { size, count, planPct, rows(자리 많은 순, 판단 못 한 것은 뒤), totals, datacenters, truncated }
- */
-export function headroomView(db, corps, size, { count = 1, datacenterId = null } = {}, at = Date.now()) {
-  const ids = corps.map((c) => c.id);
-  const code = new Map(corps.map((c) => [c.id, c.code]));
-  const out = { size, count, planPct: PLAN_PCT, rows: [], totals: { clusters: 0, known: 0, fits: 0, slots: 0 }, datacenters: [], truncated: false };
-  if (!ids.length) return out;
-  const rows = db.prepare(`SELECT c.corp_id, c.vcenter_id, c.cl_key, c.name, c.ha, c.drs, c.hosts_json, v.name AS vcenter, v.datacenter_id, dc.code AS dc_code
-    FROM clusters c JOIN devices v ON v.id = c.vcenter_id LEFT JOIN datacenters dc ON dc.id = v.datacenter_id
-    WHERE v.status != 'retired' AND c.corp_id IN (SELECT value FROM json_each(?))${datacenterId ? ' AND v.datacenter_id = ?' : ''} ORDER BY c.corp_id, v.name, c.name`)
-    .all(JSON.stringify(ids), ...(datacenterId ? [datacenterId] : []));
-  if (!rows.length) return out;
-  const peaks = hostPeaks(db, ids, at);
+/** 클러스터 행들 → [{ c, working(일하는 호스트 — 7일 최대 반영), load(켜진 VM vCPU | null) }] — 크기와 무관한 준비(크기마다 headroomOf 만 다시 부른다). */
+function prepare(db, rows, corpIds, at) {
+  const peaks = hostPeaks(db, corpIds, at);
   const { by: loads, synced } = vmLoad(db, rows.map((r) => r.vcenter_id));
-  const dcs = new Map();
-  for (const c of rows) {
+  return rows.map((c) => {
     let hosts = [];
     try { hosts = JSON.parse(c.hosts_json) || []; } catch { hosts = []; }
     const working = hosts.filter((h) => h && h.connection === 'connected' && !h.maintenance).map((h) => peakHost(h, peaks.get(`${c.corp_id}|${h.name}`)));
@@ -75,11 +62,31 @@ export function headroomView(db, corps, size, { count = 1, datacenterId = null }
       load = { vcpu: 0, unknownCpu: 0 };
       for (const h of hosts) { const l = byHost.get(h?.name); if (l) { load.vcpu += l.vcpu; load.unknownCpu += l.unknownCpu; } }
     }
+    return { c, hosts, working, load };
+  });
+}
+const basisOf = (working) => (working.length && working.every((h) => h.peak) ? 'peak7d' : working.some((h) => h.peak) ? 'mixed' : 'now');
+const CLUSTER_SQL = `SELECT c.corp_id, c.vcenter_id, c.cl_key, c.name, c.ha, c.drs, c.hosts_json, v.name AS vcenter, v.datacenter_id, dc.code AS dc_code
+    FROM clusters c JOIN devices v ON v.id = c.vcenter_id LEFT JOIN datacenters dc ON dc.id = v.datacenter_id WHERE v.status != 'retired'`;
+
+/**
+ * corps = [{ id, code }] · size = { vcpu, memGb } · count = 놓을 대수 · datacenterId = 이 데이터센터만(선택).
+ * → { size, count, planPct, rows(자리 많은 순, 판단 못 한 것은 뒤), totals, datacenters, truncated }
+ */
+export function headroomView(db, corps, size, { count = 1, datacenterId = null } = {}, at = Date.now()) {
+  const ids = corps.map((c) => c.id);
+  const code = new Map(corps.map((c) => [c.id, c.code]));
+  const out = { size, count, planPct: PLAN_PCT, rows: [], totals: { clusters: 0, known: 0, fits: 0, slots: 0 }, datacenters: [], truncated: false };
+  if (!ids.length) return out;
+  const rows = db.prepare(`${CLUSTER_SQL} AND c.corp_id IN (SELECT value FROM json_each(?))${datacenterId ? ' AND v.datacenter_id = ?' : ''} ORDER BY c.corp_id, v.name, c.name`)
+    .all(JSON.stringify(ids), ...(datacenterId ? [datacenterId] : []));
+  if (!rows.length) return out;
+  const dcs = new Map();
+  for (const { c, working, load } of prepare(db, rows, ids, at)) {
     const hr = headroomOf(working, load, size);
     const row = {
       corpId: c.corp_id, corpCode: code.get(c.corp_id) || '', vcenterId: c.vcenter_id, vcenter: c.vcenter, datacenterId: c.datacenter_id, datacenterCode: c.dc_code || '',
-      key: c.cl_key, cluster: c.name, ha: c.ha === null ? null : c.ha === 1, drs: c.drs === null ? null : c.drs === 1, working: working.length,
-      basis: working.length && working.every((h) => h.peak) ? 'peak7d' : working.some((h) => h.peak) ? 'mixed' : 'now',
+      key: c.cl_key, cluster: c.name, ha: c.ha === null ? null : c.ha === 1, drs: c.drs === null ? null : c.drs === 1, working: working.length, basis: basisOf(working),
       ...hr, fits: hr.slots !== null && hr.slots >= count,
     };
     out.rows.push(row);
@@ -96,5 +103,57 @@ export function headroomView(db, corps, size, { count = 1, datacenterId = null }
   out.truncated = out.rows.length > MAX_ROWS;
   out.rows = out.rows.slice(0, MAX_ROWS);
   out.datacenters = [...dcs.values()].sort((a, b) => b.slots - a.slots || a.label.localeCompare(b.label));
+  return out;
+}
+
+/** 역할 VM 들의 흔한 크기 — 켜진 VM(없으면 전부) 중 가장 많은 (vCPU, 메모리 GB 올림) 쌍, 같으면 큰 것. 크기를 아는 VM 이 없으면 null. */
+export function typicalSize(vms) {
+  const on = vms.filter((v) => v.power === 'on');
+  const pool = (on.length ? on : vms).filter((v) => v.cpu > 0 && v.memMb > 0);
+  if (!pool.length) return null;
+  const count = new Map();
+  for (const v of pool) {
+    const k = `${v.cpu}|${Math.max(1, Math.ceil(v.memMb / 1024))}`;
+    count.set(k, (count.get(k) || 0) + 1);
+  }
+  const [best] = [...count].sort((a, b) => b[1] - a[1] || Number(b[0].split('|')[0]) - Number(a[0].split('|')[0]) || Number(b[0].split('|')[1]) - Number(a[0].split('|')[1]));
+  const [vcpu, memGb] = best[0].split('|').map(Number);
+  return { vcpu, memGb, same: best[1], of: pool.length };
+}
+
+/**
+ * 서비스 역할별로 '같은 크기 VM 을 지금 놓인 클러스터에 몇 대 더' — svc = buildServices 의 서비스 하나(roles·vms).
+ * → { planPct, roles: [{ label, vms, on, size|null, clusters: [{ vcenterId, vcenter, key, cluster, vms(그 클러스터의 역할 VM 수), slots, by, … }], slots(판단한 클러스터 합) }] }
+ *   역할마다 따로 센 값이다(같은 클러스터의 자리를 역할끼리 나눠 쓴다 — 더하지 말 것).
+ */
+export function serviceHeadroom(db, svc, at = Date.now()) {
+  const out = { planPct: PLAN_PCT, roles: [] };
+  const vmRoles = svc.roles.filter((r) => r.kind === 'vm' && r.vms.length);
+  if (!vmRoles.length) return out;
+  const vcIds = [...new Set(vmRoles.flatMap((r) => r.vms.map((v) => v.vcenterId)))];
+  const rows = db.prepare(`${CLUSTER_SQL} AND c.corp_id = ? AND c.vcenter_id IN (SELECT value FROM json_each(?)) ORDER BY v.name, c.name`).all(svc.corpId, JSON.stringify(vcIds));
+  const prepared = prepare(db, rows, [svc.corpId], at);
+  const clusterOfHost = new Map();
+  for (const p of prepared) for (const h of p.hosts) if (h && typeof h.name === 'string') clusterOfHost.set(`${p.c.vcenter_id}|${h.name}`, p);
+  for (const r of vmRoles) {
+    const size = typicalSize(r.vms);
+    const where = new Map();
+    for (const v of r.vms) {
+      const p = v.host ? clusterOfHost.get(`${v.vcenterId}|${v.host}`) : null;
+      if (!p) continue;
+      const k = `${p.c.vcenter_id}|${p.c.cl_key}`;
+      if (!where.has(k)) where.set(k, { p, vms: 0 });
+      where.get(k).vms += 1;
+    }
+    const clusters = [...where.values()].map(({ p, vms }) => {
+      const hr = size ? headroomOf(p.working, p.load, size) : { slots: null, reason: 'size' };
+      return { vcenterId: p.c.vcenter_id, vcenter: p.c.vcenter, key: p.c.cl_key, cluster: p.c.name, vms, working: p.working.length, basis: basisOf(p.working), ...hr };
+    }).sort((a, b) => (b.slots ?? -1) - (a.slots ?? -1) || a.cluster.localeCompare(b.cluster));
+    const known = clusters.filter((c) => c.slots !== null);
+    out.roles.push({
+      label: r.label, vms: r.vms.length, on: r.vms.filter((v) => v.power === 'on').length, size, clusters,
+      slots: known.length ? known.reduce((a, c) => a + c.slots, 0) : null, unplaced: r.vms.length - clusters.reduce((a, c) => a + c.vms, 0),
+    });
+  }
   return out;
 }
