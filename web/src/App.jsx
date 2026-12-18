@@ -1,72 +1,88 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { get, post, label } from './api.js';
 import Login from './views/Login.jsx';
-import Overview from './views/Overview.jsx';
-import CorpWorkspace from './views/CorpWorkspace.jsx';
-import CorpsAdmin from './views/CorpsAdmin.jsx';
-import UsersAdmin from './views/UsersAdmin.jsx';
+import Home from './views/Home.jsx';
+import CorpList from './views/CorpList.jsx';
+import CorpPage from './views/corp/CorpPage.jsx';
+import DatacenterPage from './views/corp/DatacenterPage.jsx';
+import DevicePage from './views/corp/DevicePage.jsx';
 import PoliciesAdmin from './views/PoliciesAdmin.jsx';
-import AuditLog from './views/AuditLog.jsx';
+import AdminPage from './views/AdminPage.jsx';
+import { Crumbs } from './components/nav.jsx';
 
 const useHash = () => {
-  const [hash, setHash] = useState(window.location.hash || '#/overview');
+  const read = () => window.location.hash.replace(/^#/, '') || '/';
+  const [hash, setHash] = useState(read);
   useEffect(() => {
-    const on = () => setHash(window.location.hash || '#/overview');
+    const on = () => { setHash(read()); window.scrollTo(0, 0); };
     window.addEventListener('hashchange', on);
     return () => window.removeEventListener('hashchange', on);
   }, []);
   return hash;
 };
 
+/**
+ * 메뉴는 넷뿐이다 — 현황 · 법인 · 정책(중앙) · 관리(중앙 관리자).
+ * 깊이는 눌러 들어가며 준다: 현황 → 법인 → 데이터센터 → 장비. 어디에 있는지는 위쪽 경로가 보여 준다.
+ */
 export default function App() {
   const [me, setMe] = useState(undefined);
   const [corps, setCorps] = useState([]);
-  const hash = useHash();
+  const path = useHash();
 
   const loadMe = useCallback(async () => {
     try {
-      const u = await get('/api/auth/me');
-      setMe(u);
+      setMe(await get('/api/auth/me'));
       setCorps(await get('/api/corps'));
     } catch { setMe(null); }
   }, []);
   useEffect(() => { loadMe(); }, [loadMe]);
 
-  if (me === undefined) return <div className="main muted">불러오는 중…</div>;
+  if (me === undefined) return <div className="page muted">불러오는 중…</div>;
   if (!me) return <Login onLogin={loadMe} />;
 
   const central = me.globalRole === 'central_admin' || me.globalRole === 'central_viewer';
   const centralAdmin = me.globalRole === 'central_admin';
   const logout = async () => { await post('/api/auth/logout'); setMe(null); };
-  const link = (to, text) => <a key={to} href={to} className={hash === to ? 'on' : ''}>{text}</a>;
+  const seg = path.split('/').filter(Boolean);
 
   let view;
-  const m = hash.match(/^#\/corp\/(\d+)/);
-  if (m) view = <CorpWorkspace key={m[1]} corpId={Number(m[1])} me={me} />;
-  else if (hash === '#/admin/corps' && centralAdmin) view = <CorpsAdmin onChange={loadMe} />;
-  else if (hash === '#/admin/users' && centralAdmin) view = <UsersAdmin corps={corps} me={me} />;
-  else if (hash === '#/admin/policies' && central) view = <PoliciesAdmin corps={corps} canEdit={centralAdmin} />;
-  else if (hash === '#/admin/audit' && centralAdmin) view = <AuditLog corps={corps} />;
-  else view = <Overview me={me} />;
+  let section = 'home';
+  if (seg[0] === 'corps' && seg[1]) {
+    section = 'corps';
+    const corpId = Number(seg[1]);
+    if (seg[2] === 'dc' && seg[3]) view = <DatacenterPage key={path} corpId={corpId} dcId={Number(seg[3])} me={me} />;
+    else if (seg[2] === 'devices' && seg[3]) view = <DevicePage key={path} corpId={corpId} deviceId={Number(seg[3])} me={me} />;
+    else view = <CorpPage key={corpId} corpId={corpId} tab={seg[2] || 'overview'} me={me} />;
+  } else if (seg[0] === 'corps') {
+    section = 'corps';
+    view = <CorpList corps={corps} />;
+  } else if (seg[0] === 'policies' && central) {
+    section = 'policies';
+    view = <><Crumbs items={[{ text: '정책' }]} /><PoliciesAdmin corps={corps} canEdit={centralAdmin} /></>;
+  } else if (seg[0] === 'admin' && centralAdmin) {
+    section = 'admin';
+    view = <AdminPage tab={seg[1] || 'users'} corps={corps} me={me} onCorpsChange={loadMe} />;
+  } else {
+    view = <Home me={me} corps={corps} />;
+  }
 
+  const menu = (key, href, text) => <a key={key} className={`menu ${section === key ? 'on' : ''}`} href={href}>{text}</a>;
   return (
-    <div className="layout">
-      <nav className="side">
-        <div className="brand">The DVC Next</div>
-        <div className="who">{me.displayName || me.username} · {label(me.globalRole)}</div>
-        {link('#/overview', central ? '글로벌 현황' : '내 법인 현황')}
-        <div className="group">법인</div>
-        {corps.length === 0 && <span className="muted">소속 법인이 없습니다</span>}
-        {corps.map((c) => link(`#/corp/${c.id}`, `${c.code} · ${c.name}${c.myRole ? '' : ' (조회)'}`))}
-        {central && <div className="group">중앙 관리</div>}
-        {centralAdmin && link('#/admin/corps', '법인 등록')}
-        {centralAdmin && link('#/admin/users', '사용자 관리')}
-        {central && link('#/admin/policies', '정책 관리')}
-        {centralAdmin && link('#/admin/audit', '감사 로그')}
-        <div className="spacer" />
-        <a href="#/overview" onClick={(e) => { e.preventDefault(); logout(); }}>로그아웃</a>
-      </nav>
-      <main className="main">{view}</main>
+    <div className="shell">
+      <header className="top">
+        <span className="brand">The DVC Next</span>
+        {menu('home', '#/', '현황')}
+        {menu('corps', corps.length === 1 && !central ? `#/corps/${corps[0].id}` : '#/corps', '법인')}
+        {central && menu('policies', '#/policies', '정책')}
+        {centralAdmin && menu('admin', '#/admin/users', '관리')}
+        <span className="grow" />
+        <span className="me">
+          <span>{me.username} · {label(me.globalRole)}</span>
+          <a href="#/" onClick={(e) => { e.preventDefault(); logout(); }}>로그아웃</a>
+        </span>
+      </header>
+      <main className="page">{view}</main>
     </div>
   );
 }

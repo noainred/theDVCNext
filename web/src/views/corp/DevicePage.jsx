@@ -1,0 +1,111 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { get, patch, del, label, fmtTime } from '../../api.js';
+import { ErrorBox, Card } from '../../components/ui.jsx';
+import { Crumbs } from '../../components/nav.jsx';
+import { HealthBadge, pct, ago } from '../../components/health.jsx';
+import Table from '../../components/Table.jsx';
+import { DeviceForm } from './parts.jsx';
+
+const METRICS = [['cpu', 'CPU'], ['memory', '메모리'], ['disk', '디스크']];
+
+/** 장비 상세 — 등록 정보 · 최신 상태(엣지 보고) · 정책 위반 · 변경 기록. */
+export default function DevicePage({ corpId, deviceId }) {
+  const [corp, setCorp] = useState(null);
+  const [d, setD] = useState(null);
+  const [dcs, setDcs] = useState([]);
+  const [form, setForm] = useState(null);
+  const [error, setError] = useState(null);
+  const load = useCallback(() => Promise.all([get(`/api/corps/${corpId}`), get(`/api/corps/${corpId}/devices/${deviceId}`), get(`/api/corps/${corpId}/datacenters`)])
+    .then(([c, dev, dc]) => { setCorp(c); setD(dev); setDcs(dc); }, setError), [corpId, deviceId]);
+  useEffect(() => { load(); }, [load]);
+  if (error && !d) return <ErrorBox error={error} />;
+  if (!corp || !d) return <div className="muted">불러오는 중…</div>;
+
+  const save = async () => {
+    setError(null);
+    try {
+      const body = { ...form, datacenterId: Number(form.datacenterId) };
+      await patch(`/api/corps/${corp.id}/devices/${d.id}`, body);
+      setForm(null);
+      load();
+    } catch (e) { setError(e); }
+  };
+  const remove = async () => {
+    if (!window.confirm(`${d.name} 을(를) 삭제할까요?`)) return;
+    try { await del(`/api/corps/${corp.id}/devices/${d.id}`); window.location.hash = `#/corps/${corp.id}/devices`; } catch (e) { setError(e); }
+  };
+  const th = d.monitoring?.thresholds || {};
+  const live = d.live;
+
+  return (
+    <>
+      <Crumbs items={[
+        { text: '법인', href: '#/corps' },
+        { text: `${corp.code} · ${corp.name}`, href: `#/corps/${corp.id}` },
+        { text: d.datacenter.code, href: `#/corps/${corp.id}/dc/${d.datacenter.id}` },
+        { text: d.name },
+      ]}
+      />
+      <div className="head">
+        <div>
+          <h2>{d.name}</h2>
+          <p className="sub">{label(d.type)} · {d.datacenter.code} {d.datacenter.name} · 운영 상태 {label(d.status)}</p>
+        </div>
+        {d.canManage && !form && (
+          <div className="actions">
+            <button onClick={() => setForm({ ...d, datacenterId: d.datacenterId })}>수정</button>
+            <button className="danger" onClick={remove}>삭제</button>
+          </div>
+        )}
+      </div>
+      <ErrorBox error={error} />
+      {form && <DeviceForm form={form} setForm={setForm} dcs={dcs} onSave={save} onCancel={() => setForm(null)} />}
+      <div className="grid2">
+        <Card title="최신 상태">
+          <dl className="kv">
+            <dt>상태</dt><dd><HealthBadge health={d.health} /></dd>
+            <dt>관측 시각</dt><dd>{live ? <span title={fmtTime(live.observedAt)}>{ago(live.observedAt)}</span> : '엣지 보고 없음'}</dd>
+            <dt>내용</dt><dd>{live?.detail || '—'}</dd>
+            {METRICS.map(([k, t]) => (
+              <React.Fragment key={k}>
+                <dt>{t}</dt>
+                <dd>
+                  {pct(live?.[k])}
+                  {th[k] != null && <span className="muted"> (임계 {th[k]}%)</span>}
+                  {d.health.breaches.some((b) => b.metric === k) && <span className="badge warn" style={{ marginLeft: 6 }}>초과</span>}
+                </dd>
+              </React.Fragment>
+            ))}
+          </dl>
+          {d.health.state === 'stale' && <p className="muted">마지막 보고가 수집 주기의 3배보다 오래돼 정상·장애 어느 쪽으로도 세지 않습니다.</p>}
+        </Card>
+        <Card title="등록 정보">
+          <dl className="kv">
+            <dt>관리 주소</dt><dd>{d.mgmtAddress || '—'}</dd>
+            <dt>제조사 · 모델</dt><dd>{[d.vendor, d.model].filter(Boolean).join(' · ') || '—'}</dd>
+            <dt>시리얼</dt><dd>{d.serial || '—'}</dd>
+            <dt>담당자</dt><dd>{d.owner || '—'}</dd>
+            <dt>메모</dt><dd>{d.notes || '—'}</dd>
+            <dt>등록 · 수정</dt><dd>{fmtTime(d.createdAt)} · {fmtTime(d.updatedAt)}</dd>
+          </dl>
+        </Card>
+      </div>
+      <Card title={`정책 위반 ${d.violations.length}건`}>
+        {d.violations.length === 0 ? <span className="muted">적용 정책을 모두 지키고 있습니다.</span> : (
+          <ul>{d.violations.map((v) => <li key={v.policyId}><b>{v.policyName}</b> ({label(v.enforcement)}) — {v.message}</li>)}</ul>
+        )}
+      </Card>
+      <Card title="변경 기록">
+        <Table
+          rowKey={(r) => `${r.ts}-${r.action}`}
+          rows={d.history}
+          columns={[
+            { key: 'ts', title: '시각', render: (r) => fmtTime(r.ts) },
+            { key: 'username', title: '사용자' },
+            { key: 'action', title: '동작', render: (r) => ({ 'device.create': '등록', 'device.update': '수정', 'device.import': 'CSV 가져오기' }[r.action] || r.action) },
+          ]}
+        />
+      </Card>
+    </>
+  );
+}
