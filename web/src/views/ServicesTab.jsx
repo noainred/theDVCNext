@@ -563,6 +563,43 @@ function UsageBox({ u }) {
   );
 }
 
+// 늘릴 수 있는 수(추정) — 계산은 서버 capacity/headroom.js serviceHeadroom(용량 › VM 놓을 곳 찾기와 같은 식).
+const SCALE_REASON = { single: '일하는 호스트 1대', none: '일하는 호스트 없음', unknown: '메모리 값 모름', size: '크기 모름' };
+const SCALE_BY = { mem: '메모리', cpu: 'CPU' };
+function ScaleBox({ id }) {
+  const [d, err] = useLoad(`/api/services/${id}/headroom`);
+  if (err) return <ErrorBox error={err} />;
+  if (!d || !d.roles.length) return null;
+  return (
+    <div className="svc-hist">
+      <div className="svc-hist-h">
+        <b>늘릴 수 있는 수</b><span className="muted small">역할마다 흔한 크기의 VM 을 지금 놓인 클러스터에 더 놓으면 — 호스트 1대가 빠져도 {d.planPct}% 아래로 남는 범위(추정)</span>
+      </div>
+      <div className="svc-scale">
+        {d.roles.map((r) => (
+          <div key={r.label} className="svc-scale-row">
+            <span className="svc-scale-role"><b>{r.label}</b><span className="muted small">{r.size ? `${r.size.vcpu} vCPU · ${r.size.memGb}GB` : '크기 모름'} × {r.vms}대{r.size && r.size.same < r.size.of ? ` (흔한 크기 ${r.size.same}/${r.size.of}대)` : ''}</span></span>
+            <span className="svc-scale-n">{r.slots === null ? <span className="muted">—</span> : r.slots === 0 ? <b className="bad-text">자리 없음</b> : <b>+{r.slots}대</b>}</span>
+            <span className="chips">
+              {r.clusters.map((c) => (
+                <a key={`${c.vcenterId}|${c.key}`} className={`badge ${c.slots === 0 ? 'warn' : ''}`} href={`#/compute/virtual${q({ vc: c.vcenterId, trend: c.key })}`}
+                  title={`${c.vcenter} › ${c.cluster} — 이 역할 VM ${c.vms}대가 있음${c.slots !== null ? ` · 먼저 막히는 것 ${SCALE_BY[c.by]}` : ''}. 누르면 1대 장애 시 추이`}>
+                  {c.cluster} {c.slots === null ? SCALE_REASON[c.reason] || '판단 안 함' : c.slots ? `+${c.slots} · ${SCALE_BY[c.by]}` : `0 · ${SCALE_BY[c.by]}`}
+                </a>
+              ))}
+              {r.unplaced > 0 && <span className="muted small">클러스터를 모르는 VM {r.unplaced}대</span>}
+            </span>
+          </div>
+        ))}
+      </div>
+      <p className="muted small" style={{ margin: '4px 0 0' }}>
+        역할마다 따로 센 값이라 더하면 안 됩니다(같은 클러스터의 자리를 역할끼리 나눠 씀). 새 VM 은 설정 메모리를 다 쓰고 CPU 는 그 클러스터 vCPU 하나당 평균만큼 쓴다고 보며,
+        사용량은 호스트마다 지난 7일 최대입니다 — <a href="#/capacity">용량 › VM 놓을 곳 찾기</a>와 같은 식. HA 예약·DRS 규칙·데이터스토어·라이선스는 보지 않습니다.
+      </p>
+    </div>
+  );
+}
+
 function ChangesBox({ c }) {
   const [all, setAll] = useState(false);
   const rows = all ? c.rows : c.rows.slice(0, 6);
@@ -806,6 +843,7 @@ function ServiceDetail({ id, view, onView, onBack }) {
           <>
             <SizeTrend id={s.id} />
             {d.usage ? <UsageBox u={d.usage} /> : <p className="muted small">켜진 구성원 VM 의 사용률 표본이 아직 없습니다(엣지 0.10.0 이상이 보냄).</p>}
+            <ScaleBox id={s.id} />
           </>
         )}
         {sub === 'chg' && (d.changes ? <ChangesBox c={d.changes} /> : <p className="muted small">VM 변경 기록이 없습니다(VM 목록을 두 번 이상 받아야 비교합니다).</p>)}

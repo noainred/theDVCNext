@@ -679,3 +679,10 @@ a.badge { text-decoration: none; } a.badge:hover { filter: brightness(.95); }
 .hr-dcs { margin-bottom: 8px; }
 .hr-slots { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .hr-cl { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+/* 서비스 '늘릴 수 있는 수'(#150) */
+.svc-scale { display: flex; flex-direction: column; gap: 6px; }
+.svc-scale-row { display: grid; grid-template-columns: minmax(160px, 220px) 80px minmax(0, 1fr); align-items: center; gap: 4px 12px; padding: 6px 0; border-top: 1px solid #f2f4f7; }
+.svc-scale-row:first-child { border-top: none; }
+.svc-scale-role { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.svc-scale-n { white-space: nowrap; }
+@media (max-width: 640px) { .svc-scale-row { grid-template-columns: minmax(0, 1fr) auto; } .svc-scale-row > .chips { grid-column: 1 / -1; } }

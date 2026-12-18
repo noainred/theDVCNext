@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, seed } from './_helpers.js';
-import { headroomOf } from '../src/capacity/headroom.js';
+import { headroomOf, typicalSize } from '../src/capacity/headroom.js';
 
 const GB = 1024;
 const h = (memGb, memUsedGb, cpu = 100000, cpuUsed = 10000) => ({ mem: memGb * GB, memUsed: memUsedGb === null ? null : memUsedGb * GB, cpu, cpuUsed });
@@ -81,5 +81,43 @@ test('VM 놓을 곳 API — 7일 최대 · 데이터센터 합 · 범위 · 입�
     assert.equal((await get(`?corpId=${kr.id}`, tok.usadmin)).status, 404);
     assert.equal((await get('', tok.usadmin)).body.rows.length, 0);
     assert.equal((await t.call(null, 'GET', '/api/capacity/headroom')).status, 401);
+  } finally { await t.close(); }
+});
+
+test('typicalSize — 켜진 VM 의 흔한 크기, 같으면 큰 것', () => {
+  const v = (cpu, memMb, power = 'on') => ({ cpu, memMb, power });
+  assert.deepEqual(typicalSize([v(4, 8192), v(4, 8192), v(8, 16384)]), { vcpu: 4, memGb: 8, same: 2, of: 3 });
+  assert.deepEqual(typicalSize([v(2, 4096), v(4, 8192)]), { vcpu: 4, memGb: 8, same: 1, of: 2 }); // 같으면 큰 것
+  assert.deepEqual(typicalSize([v(16, 65536, 'off'), v(2, 3000)]), { vcpu: 2, memGb: 3, same: 1, of: 1 }); // 켜진 VM 만 · 메모리 GB 올림
+  assert.deepEqual(typicalSize([v(16, 65536, 'off')]), { vcpu: 16, memGb: 64, same: 1, of: 1 }); // 켜진 게 없으면 전부
+  assert.equal(typicalSize([v(null, 4096), v(2, null)]), null);
+});
+
+test('서비스 역할별 늘릴 수 있는 수 API', async () => {
+  const t = await startServer(); const s = await seed(t);
+  try {
+    const { kr, tok, krDc1 } = s;
+    await t.call(tok.kradmin, 'POST', `/api/corps/${kr.id}/devices`, { datacenterId: krDc1.id, type: 'vcenter', name: 'kr-vc-01' });
+    const token = (await t.call(tok.admin, 'POST', `/api/corps/${kr.id}/agents`, { name: 'e1' })).body.token;
+    const post = (path, body) => fetch(`${t.base}/api/agent/v1/${path}`, { method: 'POST', headers: { authorization: `Agent ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.status);
+    const host = (name) => ({ name, connection: 'connected', maintenance: false, cores: 32, cpuTotal: 100000, cpuUsed: 10000, memTotalMb: 512 * GB, memUsedMb: 100 * GB });
+    assert.equal(await post('report', { collectedAt: Date.now(), devices: [
+      { name: 'kr-vc-01', state: 'up', clusters: [{ key: 'c1', name: 'prod', ha: true, hosts: ['esx-a', 'esx-b', 'esx-c'].map(host) }] },
+    ] }), 200);
+    const vm = (name, cpu, memMb, hostName = 'esx-a') => ({ key: `k-${name}`, name, power: 'on', host: hostName, cpu, memMb });
+    assert.equal(await post('vms', { vcenter: 'kr-vc-01', vms: [vm('erp-web-01', 4, 16384), vm('erp-web-02', 4, 16384, 'esx-b'), vm('erp-db-01', 16, 131072), vm('erp-batch-01', 2, 4096, 'esx-x')] }), 200);
+    const svc = (await t.call(tok.kradmin, 'POST', '/api/services', { corpId: kr.id, name: 'ERP', vmPatterns: ['erp-*'] })).body;
+    const r = (await t.call(tok.krview, 'GET', `/api/services/${svc.id}/headroom`)).body;
+    assert.equal(r.planPct, 90);
+    const role = (l) => r.roles.find((x) => x.label === l);
+    // 메모리: 사용 300GB(7일 최대 없음 — 장비로 등록 안 된 호스트) → N+1 1024 × 90% − 300 = 621.6GB
+    // CPU: 남는 180,000 − 30,000 = 150,000MHz, 켜진 vCPU 24(web 8 + db 16 — 클러스터 밖 batch 제외) → 하나당 1,250MHz
+    //   web 4 vCPU·16GB: 메모리 38 · CPU 30 → 30(CPU) · db 16 vCPU·128GB: 메모리 4 · CPU 7 → 4(메모리)
+    const web = role('web').clusters[0];
+    assert.deepEqual([role('web').size.vcpu, role('web').size.memGb, role('web').clusters.length, web.vms, web.memSlots, web.cpuSlots, web.by, role('web').slots], [4, 16, 1, 2, 38, 30, 'cpu', 30]);
+    assert.deepEqual([role('db').slots, role('db').clusters[0].by], [4, 'mem']);
+    // 클러스터에 없는 호스트의 VM 은 자리를 셀 곳이 없다
+    assert.deepEqual([role('batch').clusters.length, role('batch').slots, role('batch').unplaced], [0, null, 1]);
+    assert.equal((await t.call(tok.usadmin, 'GET', `/api/services/${svc.id}/headroom`)).status, 404);
   } finally { await t.close(); }
 });

@@ -27,6 +27,7 @@ import { serviceMaintMap, serviceDowntimes, renameServiceDowntimes } from './mai
 import { serviceSlos, sloTargetOf, sloDaysInput } from './slo.js';
 import { spreadPlans } from './spread.js';
 import { serviceTrend, TREND_DAYS } from './trend.js';
+import { serviceHeadroom } from '../capacity/headroom.js';
 
 /** 이름 → 키 후보(영문 소문자·숫자·_ . -). 한글뿐이면 빈 문자열. 정규식 반복 없이 한 글자씩. */
 export function slugOf(name) {
@@ -213,6 +214,15 @@ export function serviceRouter(db) {
     const maint = serviceMaintMap(db, [row], at).get(row.id) || null;
     const changes = serviceChanges(db, row, vmServiceMatcher(db, [row.corp_id]), at);
     res.json({ service: { ...svc, slo, maint }, maintenance: serviceDowntimes(db, row, at), changes, spread: spreadPlans(db, svc), usage: serviceUsage(db, svc, at), pins: pinsOf(db, row.id), canWrite: canManageDevices(req.user, row.corp_id), tiers: TIERS });
+  }));
+
+  /** 역할별로 같은 크기 VM 을 지금 놓인 클러스터에 몇 대 더(추정, capacity/headroom.js) — 서비스 상세 '자원' 보기. */
+  r.get('/services/:id(\\d+)/headroom', wrap((req, res) => {
+    const row = serviceOr404(db, req.user, req.params.id);
+    const corp = db.prepare('SELECT id, code, name FROM corporations WHERE id = ?').get(row.corp_id);
+    const at = Date.now();
+    const svc = buildServices(db, [corp], at, { onlyId: row.id }).services[0];
+    res.json(serviceHeadroom(db, svc, at));
   }));
 
   r.get('/services/:id(\\d+)/history', wrap((req, res) => {
