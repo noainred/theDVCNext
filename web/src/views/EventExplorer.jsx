@@ -7,7 +7,7 @@ import EventsTable from '../components/EventsTable.jsx';
 // 이벤트 찾기 — 전 법인(조회 범위 안) 이벤트를 기간·법인·종류·상태·장비 이름으로 좁히고, 시간대별 발생 수를 막대로 본다.
 const PERIODS = [['1d', '24시간', 86400000], ['7d', '7일', 7 * 86400000], ['30d', '30일', 30 * 86400000], ['90d', '90일', 90 * 86400000]];
 const KINDS = [['', '모든 종류'], ['down', '장애'], ['stale', '보고 끊김'], ['breach:', '임계 초과(전부)'], ['breach:cpu', 'CPU 임계'], ['breach:memory', '메모리 임계'], ['breach:disk', '디스크 임계'],
-  ['breach:ready', 'CPU 준비율 임계'], ['breach:latency', '디스크 지연 임계'], ['hardware', '하드웨어 이상'], ['cert', '인증서 만료 임박'], ['forecast', '용량 예고'], ['port', '포트 err-disabled'], ['port_errors', '포트 오류 증가'], ['check', '서비스 점검 실패'], ['log', '심각 로그'], ['datastore', '데이터스토어 용량'], ['cluster', '클러스터 N+1 부족'], ['vcalarm', 'vCenter 경보']];
+  ['breach:ready', 'CPU 준비율 임계'], ['breach:latency', '디스크 지연 임계'], ['hardware', '하드웨어 이상'], ['cert', '인증서 만료 임박'], ['forecast', '용량 예고'], ['port', '포트 err-disabled'], ['port_errors', '포트 오류 증가'], ['check', '서비스 점검 실패'], ['log', '심각 로그'], ['datastore', '데이터스토어 용량'], ['cluster', '클러스터 N+1 부족'], ['vcalarm', 'vCenter 경보'], ['appliance', 'vCenter 어플라이언스']];
 const BAR = '#257de0';
 const pad2 = (n) => String(n).padStart(2, '0');
 const fmtBucket = (ms, hourly) => { const d = new Date(ms); return hourly ? `${d.getMonth() + 1}/${d.getDate()} ${pad2(d.getHours())}시` : `${d.getMonth() + 1}/${d.getDate()}`; };

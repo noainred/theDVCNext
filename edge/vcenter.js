@@ -7,6 +7,7 @@
 import http from 'node:http';
 import https from 'node:https';
 import fs from 'node:fs';
+import { ApplianceClient, readAppliance } from './appliance.js';
 
 const SOAP_ACTION = '"urn:vim25/8.0.0.1"';
 const MAX_RESPONSE = 64 * 1024 * 1024;
@@ -617,13 +618,15 @@ export async function collectVcenter(conf, { deadlineMs = 120000 } = {}) {
     url: conf.url, username: conf.username, password,
     ca: conf.caFile ? fs.readFileSync(conf.caFile) : undefined, timeoutMs: conf.timeoutMs,
   });
+  // 어플라이언스 상태(REST /api, 7.0U2+) — 같은 계정·같은 TLS 설정. 끄려면 "appliance": false.
+  const ap = conf.appliance === false ? null : new ApplianceClient({ url: conf.url, username: conf.username, password, ca: c.ca, timeoutMs: conf.timeoutMs });
   let timer;
-  const deadline = new Promise((_, reject) => { timer = setTimeout(() => { c.abort(); reject(new VcError(`수집 시한 ${deadlineMs}ms 초과`)); }, deadlineMs); });
+  const deadline = new Promise((_, reject) => { timer = setTimeout(() => { c.abort(); ap?.abort(); reject(new VcError(`수집 시한 ${deadlineMs}ms 초과`)); }, deadlineMs); });
   try {
     return await Promise.race([(async () => {
       await c.login();
       try {
-        const sum = { version: c.sc.version, build: c.sc.build, ...summarize(await c.retrieve(specsFor({ vms: conf.vms !== false }))), perf: null, perfError: null, clusterList: null, clusterError: null, alarmList: null, alarmError: null, hostConfigError: null };
+        const sum = { version: c.sc.version, build: c.sc.build, ...summarize(await c.retrieve(specsFor({ vms: conf.vms !== false }))), perf: null, perfError: null, clusterList: null, clusterError: null, alarmList: null, alarmError: null, hostConfigError: null, appliance: null };
         if (conf.clusters !== false) {
           try {
             const parents = [...new Set(sum.hosts.map((h) => h.parent).filter(Boolean))].sort().join(',');
@@ -682,6 +685,10 @@ export async function collectVcenter(conf, { deadlineMs = 120000 } = {}) {
             sum.alarmList = null;
             sum.alarmError = String(e.message).slice(0, 120);
           }
+        }
+        // vCenter 에만(ESXi 에 직접 붙은 설정이면 apiType 이 HostAgent). 실패는 appliance.error 로 — 다른 수집을 막지 않는다.
+        if (ap && c.sc.apiType === 'VirtualCenter') {
+          try { sum.appliance = await readAppliance(ap, conf.url); } catch (e) { if (c.aborted || ap.aborted) throw e; sum.appliance = null; }
         }
         if (conf.perf !== false) {
           try {

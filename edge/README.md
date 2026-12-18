@@ -85,6 +85,12 @@ CENTRAL_URL=https://dvc.example.com AGENT_TOKEN=dvce_xxx node edge/agent.js
 - **재부팅 필요·부팅 시각**(엣지 0.14.0): 연결된 호스트의 `summary.rebootRequired`(패치·구성이 재부팅 뒤 적용)와 `runtime.bootTime` 을 매 수집 호스트 장비 보고의 `inventory` 에 싣습니다.
   중앙은 부팅 시각이 바뀌면 재부팅으로 기록합니다. 따로 켤 설정은 없습니다. 실제 vCenter 로는 아직 시험하지 않았습니다(가짜 응답으로만 확인).
 
+- **vCenter 어플라이언스 상태**(엣지 0.15.0): vSphere Automation REST(`/api`, vCenter 7.0U2 이상)로 어플라이언스 상태 색(시스템 전체·저장소·메모리·부하·스왑·DB 저장소·관리 서비스·업데이트 패키지 —
+  `GET /api/appliance/health/*`)과 파일 백업(켜진 일정 수 `recovery/backup/schedules`, 마지막 작업·마지막 성공 `recovery/backup/job/details`)을 읽어 vCenter 장비 보고의 `appliance` 에 싣습니다.
+  같은 계정·같은 TLS 설정으로 세션을 만들고(`POST /api/session`) 읽은 뒤 지웁니다 — GET 만 하고 vCenter 를 바꾸지 않습니다. 10분마다 읽습니다.
+  읽기 전용 계정으로 어느 항목이 읽히는지는 vCenter 판·SSO 그룹에 따라 다를 수 있습니다(실제 vCenter 로 미검증) — 401·403 인 항목은 '권한 없음' 으로 보냅니다.
+  세션 로그인이 401 이면 24시간, `/api` 가 없으면(404, 7.0U2 이전) 6시간, 그 밖의 오류는 30분 동안 다시 시도하지 않습니다(계정 잠금 방지). 끄려면 항목에 `"appliance": false`.
+
 - **유지보수 모드**(엣지 0.7.0): ESXi 호스트 장비 보고에 `vcMaintenance`(vCenter `runtime.inMaintenanceMode`, 참/거짓)를 싣습니다. 못 읽은 호스트는 싣지 않습니다.
   중앙은 유지보수 모드인 동안 그 호스트의 알림을 보내지 않고(설정으로 끔), 오래 유지보수 모드인 호스트를 용량 화면에 보입니다. 따로 켤 설정은 없습니다.
 

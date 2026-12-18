@@ -85,6 +85,20 @@ function clustersOf(name, seed, vi, names, at) {
   ];
 }
 
+// 데모 vCenter 어플라이언스 상태(합성, 엣지 0.15.0 모양) — 셋째 법인 첫 vCenter 저장소 주황(이벤트), 둘째 법인 둘째 vCenter 지난밤 파일 백업 실패,
+// 첫 법인 둘째 vCenter 백업 일정 없음, 첫 법인 첫 vCenter 업데이트 패키지 있음(시스템 주황 — 이벤트 아님). 나머지는 정상·매일 02시(KST) 백업 성공.
+function applianceOf(seed, vi, at) {
+  const day = Math.floor((at + 9 * 3600000) / 86400000) * 86400000 - 9 * 3600000; // KST 자정
+  const ok = day + 2 * 3600000 + 600000 <= at ? day + 2 * 3600000 + 600000 : day - 86400000 + 2 * 3600000 + 600000;
+  const h = { system: 'green', storage: 'green', mem: 'green', load: 'green', swap: 'green', databaseStorage: 'green', applmgmt: 'green', softwarePackages: 'green' };
+  let backup = { schedules: 1, last: { status: 'SUCCEEDED', type: 'SCHEDULED', startAt: ok - 600000, endAt: ok }, lastSuccessAt: ok };
+  if (seed === 2 && vi === 0) Object.assign(h, { system: 'orange', storage: 'orange' });
+  if (seed === 0 && vi === 0) Object.assign(h, { system: 'orange', softwarePackages: 'orange' });
+  if (seed === 1 && vi === 1) backup = { schedules: 1, last: { status: 'FAILED', type: 'SCHEDULED', startAt: ok - 600000, endAt: ok - 540000 }, lastSuccessAt: ok - 3 * 86400000 };
+  if (seed === 0 && vi === 1) backup = { schedules: 0, last: null, lastSuccessAt: null };
+  return { readAt: at - 120000, health: h, backup, denied: [], error: null };
+}
+
 // 데모 vCenter 경보(합성) — 첫 법인 첫 vCenter 에 데이터스토어 사용량 빨강(확인 안 됨)·호스트 센서 노랑, 둘째 법인 첫 vCenter 에 확인된 HA 빨강.
 function alarmsOf(name, seed, vi, at) {
   const prefix = name.split('-vc-')[0];
@@ -182,6 +196,7 @@ export function demoDevices(names, seed, at, end = at, { outage = true } = {}) {
       ...(name.includes('-vc-') && !down ? { datastores: datastoresOf(name, seed, names.filter((n) => n.includes('-vc-')).indexOf(name), at) } : {}),
       ...(name.includes('-vc-') && !down ? { clusters: clustersOf(name, seed, names.filter((n) => n.includes('-vc-')).indexOf(name), names, at) } : {}),
       ...(name.includes('-vc-') && !down ? { alarms: alarmsOf(name, seed, names.filter((n) => n.includes('-vc-')).indexOf(name), at) } : {}),
+      ...(name.includes('-vc-') && !down ? { appliance: applianceOf(seed, names.filter((n) => n.includes('-vc-')).indexOf(name), at) } : {}),
     };
   });
 }

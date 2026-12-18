@@ -267,6 +267,42 @@ function WhatIfPanel({ vcId, hosts, onClear }) {
   );
 }
 
+// vCenter 어플라이언스 상태 색(서버 appliance/appliance.js) — 노랑은 칸 색만 '주의' 와 같고 글자로 가른다.
+const AP_COLOR = { green: ['t-ok', '정상'], yellow: ['t-warn', '경고'], orange: ['t-warn', '성능 저하'], red: ['t-bad', '심각'], gray: ['t-off', '모름'] };
+const JOB_TEXT = { SUCCEEDED: '성공', FAILED: '실패', RUNNING: '진행 중', PENDING: '대기', BLOCKED: '막힘' };
+/** vCenter 어플라이언스 — 항목별 색(관리 화면 5480 과 같은 판정) · 파일 백업. 엣지 0.15.0+ 가 10분마다 읽는다. */
+function ApplianceStrip({ a }) {
+  if (!a) return null;
+  const b = a.backup;
+  const days = (t) => (t ? Math.max(0, Math.floor((Date.now() - t) / DAY)) : null);
+  return (
+    <div className="card cmp-ds cmp-ap">
+      <div className="cmp-ds-h"><b>vCenter 어플라이언스</b>
+        <span className="muted small">{a.error ? `못 읽음 — ${a.error}` : `읽은 때 ${fmtTime(a.readAt)}`}{a.denied.length ? ` · 권한 없음: ${a.denied.map((k) => (k === 'backupJobs' ? '백업 작업' : k === 'backupSchedules' ? '백업 일정' : k)).join(', ')}` : ''}</span></div>
+      {a.health && (
+        <div className="cmp-ap-row">
+          {a.health.map((h) => {
+            // 업데이트 패키지는 색이 '업데이트가 있는지' 를 뜻한다 — 성능 저하로 읽지 않게 글자를 바꾼다.
+            const [cls, text0] = AP_COLOR[h.color] || ['t-off', '—'];
+            const text = h.key === 'softwarePackages' && h.color && h.color !== 'gray' ? (h.color === 'green' ? '최신' : '업데이트 있음') : text0;
+            return <span key={h.key} className={`cmp-ap-item ${h.key === 'softwarePackages' ? '' : h.color === 'red' ? 'bad' : h.color === 'orange' ? 'warn' : ''}`}><span className={`cmp-sq ${cls}`} aria-hidden="true" />{h.label} <b>{text}</b></span>;
+          })}
+        </div>
+      )}
+      {a.health && ['yellow', 'orange'].includes(a.health.find((h) => h.key === 'system')?.color)
+        && a.health.every((h) => h.key === 'system' || h.key === 'softwarePackages' || h.color === 'green' || h.color === null)
+        && <p className="muted small" style={{ margin: '4px 0 0' }}>시스템 전체 색은 업데이트 패키지가 있는 것만으로도 바뀝니다 — 다른 항목은 정상입니다.</p>}
+      {b && (
+        <p className="small" style={{ margin: '6px 0 0' }}>
+          파일 백업: {b.schedules === null ? '일정 모름' : b.schedules ? `켜진 일정 ${b.schedules}` : <span className="warn-text-inline">켜진 일정 없음</span>}
+          {b.last && <> · 마지막 작업 <span className={b.last.status === 'FAILED' ? 'bad-text' : ''}>{JOB_TEXT[b.last.status] || '—'}</span>{(b.last.endAt || b.last.startAt) && ` ${fmtTime(b.last.endAt || b.last.startAt)}`}</>}
+          {' · '}마지막 성공 {b.lastSuccessAt ? <span className={days(b.lastSuccessAt) > b.staleDays ? 'warn-text-inline' : ''}>{days(b.lastSuccessAt)}일 전</span> : '기록 없음'}
+        </p>
+      )}
+    </div>
+  );
+}
+
 const DS_SHOW = 8;
 /** vCenter 데이터스토어 — 사용률 높은 순 칸. 누르면 그 데이터스토어를 쓰는 VM 만 밝게(VM 목록의 ds_keys, 엣지 0.9.0+). */
 function DatastoreStrip({ list, pct, focus, onFocus }) {
@@ -590,7 +626,8 @@ function VirtualTab({ corpId, vcId, initialOut, initialBal, initialTrend, initia
             <span className="small">{v.corpCode} › {v.datacenterCode} · 호스트 {v.hostsActive === v.hosts ? v.hosts : `${v.hostsActive}/${v.hosts}`} · VM {v.vmListed ? n0(v.vms) : '—'}
               {(v.state === 'down' || v.state === 'stale') && <span className="cmp-flag"> · {STATE_LABEL[v.state]}</span>}
               {v.clusterIssues > 0 && <span className="cmp-flag"> · N+1 문제 {v.clusterIssues}</span>}
-              {v.clusterImbalanced > 0 && <span className="cmp-flag"> · 쏠림 {v.clusterImbalanced}</span>}</span>
+              {v.clusterImbalanced > 0 && <span className="cmp-flag"> · 쏠림 {v.clusterImbalanced}</span>}
+              {(v.appliance === 'bad' || v.appliance === 'warn') && <span className="cmp-flag"> · 어플라이언스 {v.appliance === 'bad' ? '심각' : '성능 저하'}</span>}</span>
           </button>
         ))}
       </div>
@@ -637,6 +674,7 @@ function VirtualTab({ corpId, vcId, initialOut, initialBal, initialTrend, initia
               <span className="grow" />
               <span className="muted small">{d.vmSync ? `VM 목록 ${fmtTime(d.vmSync.reportedAt)}` : 'VM 목록 없음'}</span>
             </div>
+            <ApplianceStrip a={d.appliance} />
             <DatastoreStrip list={d.datastores} pct={d.dsPct} focus={dsFocus} onFocus={setDsFocus} />
             {!d.clusters.length && <div className="card muted">이 vCenter 에서 클러스터·VM 정보를 아직 받지 못했습니다(엣지 0.5.0 이상이 클러스터를, 0.4.0 이상이 VM 목록을 보냅니다).</div>}
             {d.clusters.map((c) => (

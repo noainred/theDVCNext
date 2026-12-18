@@ -371,6 +371,9 @@ button.chip.on { background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; }
 .cmp-host.hw-bad { border-color: #fda29b; box-shadow: inset 3px 0 0 #d92d20; }
 .cmp-host-hw { gap: 4px; }
 .cmp-ds { padding: 10px 12px; }
+.cmp-ap-row { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.cmp-ap-item { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; min-width: 0; }
+.cmp-ap-item.bad b { color: #b42318; } .cmp-ap-item.warn b { color: #b54708; }
 .cmp-ds-h { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
 .cmp-ds-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
 .cmp-ds-tile { display: grid; gap: 3px; text-align: left; border: 1px solid #e3e8ef; border-radius: 8px; padding: 8px 10px; background: #fff; font: inherit; cursor: pointer; min-width: 0; }
