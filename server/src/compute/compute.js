@@ -18,6 +18,7 @@ export const SOON_DAYS = 90; // 보증·EOL '곧' 기준
 export const SERVER_TYPES = Object.freeze(['esxi_host', 'server']);
 // 하드웨어 다섯 부분(Redfish 구성 요소 kind → 화면 칸). cpu 는 칸을 따로 두지 않는다.
 export const PARTS = Object.freeze({ psu: ['psu'], temp: ['temp'], fan: ['fan'], disk: ['drive', 'controller'], memory: ['memory'] });
+export const PART_TEXT = Object.freeze({ psu: '전원', temp: '온도', fan: '팬', disk: '디스크', memory: 'DIMM' });
 const HEALTH_RANK = { ok: 0, warning: 1, critical: 2 };
 const TONE = ['ok', 'warn', 'bad'];
 
@@ -93,6 +94,25 @@ export function vcenterView(db, vc, at = Date.now()) {
     if (!byHost.has(k)) byHost.set(k, []);
     byHost.get(k).push(vmCell(r, at));
   }
+  // ESXi 장비 상태(보고 끊김·장애)와 Redfish 하드웨어 — 물리 서버 화면과 같은 판정(healthOf · partsOf)
+  const devIds = [...new Set(clusters.flatMap((c) => c.hosts.map((h) => h.deviceId)).filter((x) => x != null))];
+  const devRows = new Map(devIds.length ? db.prepare(`SELECT d.id, d.tags, h.health AS hw_health, h.data AS hw_data FROM devices d LEFT JOIN device_hardware h ON h.device_id = d.id
+    WHERE d.id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(devIds)).map((r) => [r.id, r]) : []);
+  const health = devIds.length ? healthOf(db, [{ id: vc.corp_id }], at) : null;
+  const deviceOf = (id) => {
+    const r = id == null ? null : devRows.get(id);
+    if (!r) return { state: null, hw: null };
+    let hw = null;
+    if (r.hw_data) {
+      let data = null;
+      try { data = JSON.parse(r.hw_data); } catch { data = null; }
+      const parts = data ? partsOf(data) : {};
+      const issues = Object.entries(parts).filter(([, t]) => t === 'warn' || t === 'bad').map(([p, t]) => ({ part: p, label: PART_TEXT[p], tone: t }));
+      const tone = r.hw_health === 'critical' || issues.some((x) => x.tone === 'bad') ? 'bad' : r.hw_health === 'warning' || issues.length ? 'warn' : 'ok';
+      hw = { tone, issues };
+    }
+    return { state: health(vc.corp_id, r.id, r.tags).state, hw };
+  };
   const placed = new Set();
   const hostOut = (h) => {
     placed.add(h.name);
@@ -101,7 +121,7 @@ export function vcenterView(db, vc, at = Date.now()) {
     return {
       name: h.name, deviceId: h.deviceId ?? null, connection: h.connection ?? null, maintenance: h.maintenance === true, cores: h.cores ?? null,
       cpuPct: pct(h.cpuUsed, h.cpuTotal), memPct: pct(h.memUsedMb, h.memTotalMb), memTotalMb: h.memTotalMb ?? null,
-      vmsOn: on.length, vcpuOn: on.reduce((a, m) => a + (m.cpu || 0), 0), vms,
+      ...deviceOf(h.deviceId), vmsOn: on.length, vcpuOn: on.reduce((a, m) => a + (m.cpu || 0), 0), vms,
     };
   };
   const out = clusters.map((c) => {
@@ -137,7 +157,13 @@ function vcenterChecks(clusters, rows, sync, at) {
       const drs = c.drs === false ? ' · DRS 꺼짐' : c.drs && c.drsMode && c.drsMode !== 'fullyAutomated' ? ` · DRS ${c.drsMode === 'manual' ? '수동' : c.drsMode === 'partiallyAutomated' ? '부분 자동' : c.drsMode}` : '';
       out.push({ level: 'warn', kind: 'balance', cluster: c.key, metric: c.balance.metric, text: `${c.name}: ${balanceText(c.balance)}${drs}.` });
     }
-    for (const h of c.hosts) if (h.maintenance && h.vmsOn) out.push({ level: 'warn', text: `${h.name}: 유지보수 모드인데 켜진 VM ${h.vmsOn}대가 남아 있습니다.` });
+    for (const h of c.hosts) {
+      if (h.maintenance && h.vmsOn) out.push({ level: 'warn', text: `${h.name}: 유지보수 모드인데 켜진 VM ${h.vmsOn}대가 남아 있습니다.` });
+      if (h.state === 'down' || h.state === 'stale') out.push({ level: 'bad', text: `${h.name}: 장비 ${h.state === 'down' ? '장애' : '보고 끊김'}${h.vmsOn ? ` — 켜진 VM ${h.vmsOn}대` : ''}.` });
+      if (h.hw && h.hw.tone !== 'ok') {
+        out.push({ level: h.hw.tone === 'bad' ? 'bad' : 'warn', text: `${h.name}: 하드웨어 ${h.hw.tone === 'bad' ? '위험' : '경고'}${h.hw.issues.length ? `(${h.hw.issues.map((x) => x.label).join('·')})` : ''}${h.vmsOn && !h.maintenance ? ` — 켜진 VM ${h.vmsOn}대, 미리 옮겨 둘지 확인하세요` : ''}.` });
+      }
+    }
   }
   if (!sync) out.push({ level: 'info', text: 'VM 목록을 아직 받지 못했습니다 — 엣지 0.4.0 이상이 VM 목록을 보내면 호스트마다 VM 칸이 채워집니다.' });
   else {

@@ -750,6 +750,8 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
 - 쏠린 클러스터 한눈에(#131): 클러스터 목록 응답마다 `balance`(호스트 목록에서 그때 계산 — `balanceFromHosts`, 저장 없음) · `GET /api/clusters?imbalance=1`(쏠린 것만 차이 큰 순, 최대 5,000곳 계산) ·
   `imbalancedClusters` 로 용량 요약 `clusters.imbalanced`·컴퓨팅 요약 `clusterImbalanced`·vCenter 칩 '쏠림 N'. 화면: 용량 '쏠린 클러스터' 카드·칩·법인별 열, 클러스터 표 '호스트 간 차이' 열,
   클러스터 이름 → `#/compute/virtual?vc=&bal=<key>`(이동안 패널을 연 채로). 질문 주제 clusters 의 infraMode `imbalance`('쏠린·쏠림·불균형' — 과할당 낱말이 있으면 과할당이 먼저).
+- 호스트 칸의 장비 상태·하드웨어(#132): `vcenterView` 호스트마다 `state`(감시 정책의 보고 끊김 기준 — `healthOf`) · `hw`({ tone ok|warn|bad, issues: 다섯 부분 중 경고·위험 } — `partsOf`, 물리 서버 화면과 같은 판정, 보고 없으면 null).
+  '이 vCenter 에서 볼 것' 에 장애·보고 끊김(문제)과 하드웨어 경고·위험(켜진 VM 수와 함께). 호스트 이름·VM 화면의 호스트 링크는 물리 서버 화면(`#/compute/server?id=`)으로 — 거기서 장비 상세로 갈 수 있습니다.
 
 ## 서비스 (`server/src/service/`, 컴퓨팅 › 서비스 `#/compute/services`)
 
