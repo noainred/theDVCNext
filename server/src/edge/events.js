@@ -5,6 +5,8 @@
 //   hardware     : 엣지가 보낸 Redfish 전체 상태가 warning·critical → 열림(내용 = 이상 부속), ok → 닫힘. 하드웨어 값이 없으면 그대로.
 //   cert         : 엣지가 읽은 TLS 인증서의 남은 날수가 certDays(기본 30, 0 = 끔) 이하 → 열림, 갱신되어 넘으면 닫힘.
 //                  점검 결과가 없거나 오류(TLS 아님·응답 없음)면 그대로 둔다. 인증서는 깜빡이지 않으므로 지속 시간을 적용하지 않는다.
+//   port         : 스위치 err-disabled 포트가 1개 이상 → 열림(값 = 포트 수, 최신값), 0 이면 닫힘. 포트 정보가 없으면 그대로.
+//   port_errors  : 스위치 포트 오류 증가분(직전 수집 이후)이 portErrors 이상 → 열림, 미만 → 닫힘. 임계치가 없으면 끔. 증가분을 모르면 그대로.
 //   stale        : 보고가 '수집 주기 × 3' 넘게 없으면 주기 점검(sweepStale)이 연다. 다음 보고가 오면 닫힌다.
 // '판단할 수 없음' 은 열지도 닫지도 않는다 — 못 읽은 값을 정상으로도 장애로도 세지 않는다.
 //
@@ -42,6 +44,22 @@ export function diffConditions(report, thresholds, openKinds) {
       } else update.push({ kind: 'cert', value: t.daysLeft }); // 남은 날수는 최신값으로(최댓값 아님)
     } else if (has('cert')) close.push('cert');
   }
+  const net = report.network;
+  const ed = net?.ports?.errDisabled ?? null;
+  if (ed !== null) {
+    if (ed > 0) {
+      if (!has('port')) open.push({ kind: 'port', value: ed, threshold: null, detail: `err-disabled: ${(net.errDisabled || []).slice(0, 8).join(', ') || `${ed}개`}` });
+      else update.push({ kind: 'port', value: ed });
+    } else if (has('port')) close.push('port');
+  }
+  const pe = thresholds?.portErrors;
+  if (pe == null) { if (has('port_errors')) close.push('port_errors'); }
+  else if (net?.errorsDelta != null) {
+    if (net.errorsDelta >= pe) {
+      if (!has('port_errors')) open.push({ kind: 'port_errors', value: net.errorsDelta, threshold: pe, detail: (net.topErrors || []).slice(0, 5).map((e) => `${e.name} +${e.delta}`).join(', ') });
+      else update.push({ kind: 'port_errors', value: net.errorsDelta });
+    } else if (has('port_errors')) close.push('port_errors');
+  }
   if (report.state === 'down') { if (!has('down')) open.push({ kind: 'down', value: null, threshold: null, detail: report.detail || '' }); }
   else if (report.state === 'up' && has('down')) close.push('down');
   if (has('stale')) close.push('stale');
@@ -73,6 +91,8 @@ export function falseKinds(report, thresholds) {
   const out = [];
   if (report.tls?.daysLeft != null && (certDays(thresholds) === 0 || report.tls.daysLeft > certDays(thresholds))) out.push('cert');
   if (report.state === 'up') out.push('down');
+  if (report.network?.ports?.errDisabled === 0) out.push('port');
+  if (thresholds?.portErrors == null || (report.network?.errorsDelta != null && report.network.errorsDelta < thresholds.portErrors)) out.push('port_errors');
   if (report.hardware?.health === 'ok') out.push('hardware');
   for (const m of COND_METRICS) {
     const th = thresholds?.[m];
@@ -143,7 +163,7 @@ export function applyEvents(db, corpId, items, devices, resolve, at) {
       closed += 1;
     }
     for (const u of d.update) {
-      if (u.kind === 'cert') updSet.run(u.value, cur.get(u.kind).id);
+      if (u.kind === 'cert' || u.kind === 'port') updSet.run(u.value, cur.get(u.kind).id);
       else upd.run(u.value, u.value, cur.get(u.kind).id);
     }
   }
@@ -188,4 +208,4 @@ export function pruneEvents(db, at = Date.now()) {
     .run(at - EVENT_RETENTION_MS).changes;
 }
 
-export const KIND_LABEL = { down: '장애', stale: '보고 끊김', 'breach:cpu': 'CPU 임계 초과', 'breach:memory': '메모리 임계 초과', 'breach:disk': '디스크 임계 초과', 'breach:ready': 'CPU 준비율 임계 초과', 'breach:latency': '디스크 지연 임계 초과', hardware: '하드웨어 이상', cert: '인증서 만료 임박' };
+export const KIND_LABEL = { down: '장애', stale: '보고 끊김', 'breach:cpu': 'CPU 임계 초과', 'breach:memory': '메모리 임계 초과', 'breach:disk': '디스크 임계 초과', 'breach:ready': 'CPU 준비율 임계 초과', 'breach:latency': '디스크 지연 임계 초과', hardware: '하드웨어 이상', cert: '인증서 만료 임박', port: '스위치 포트 err-disabled', port_errors: '스위치 포트 오류 증가' };
