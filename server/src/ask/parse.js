@@ -47,6 +47,14 @@ const TOPICS = [
 ];
 // 가상 머신 — 주제를 먼저 정하고 점검 항목·전원 낱말을 VM 뜻으로 읽는다('꺼진' 은 장애가 아니라 전원 꺼짐).
 const VM_TOPIC = /가상\s*머신|(?<![a-z])vms?(?![a-z])|스냅(?:숏|샷)|(?<![a-z])snapshots?(?![a-z])|vmware\s*tools|좀비\s*vm/;
+// 데이터스토어·클러스터 — 주제를 먼저 정하고 '가득 찰'·'HA 꺼진' 을 그 뜻으로 읽는다('꺼진' 이 장애로, '가득 찰' 이 장비 용량 예측으로 가지 않게).
+const DS_TOPIC = /데이터\s*스토어|(?<![a-z])datastores?(?![a-z])/;
+const DS_FULL = /가득\s*(?:찰|차는|참)|언제\s*(?:차|가득)|(?:용량\s*)?예측|(?<![a-z])(?:forecast|full)(?![a-z])/;
+const DS_WORDS = /용량\s*(?:부족|높은|많이\s*찬)|가득\s*찬|꽉\s*찬|접근\s*(?:불가|안\s*되는)|문제\s*(?:있는)?/g;
+const CL_TOPIC = /클러스터|n\s*\+\s*1|(?<![a-z])clusters?(?![a-z])/;
+const CL_HA_OFF = /(?<![a-z])ha\s*(?:가\s*)?(?:꺼진|꺼져\s*있는|끈|꺼짐|안\s*켜진|미사용|off|disabled)/;
+const CL_WORDS = /여유\s*(?:없는|부족한?)|부족한?|모자란|빠듯한?|위험한?|버티지\s*못하는|장애\s*(?:시|나면)|호스트\s*1\s*대/g;
+const INFRA_ALL = /전체|모든|모두|(?<![a-z])all(?![a-z])/;
 const VM_FLAGS = [
   [/스냅(?:숏|샷)(?:\s*(?:오래된|남은|있는))?|(?<![a-z])snapshots?(?![a-z])/, 'snapshot', '스냅숏 오래 남음'],
   [/tools\s*(?:가\s*)?(?:업그레이드|업데이트|구버전|오래된|낮은)(?:\s*(?:필요|안\s*된))?/, 'toolsOld', 'Tools 업그레이드 필요'],
@@ -81,7 +89,7 @@ function kstMidnight(t) { return Math.floor((t + KST) / DAY) * DAY - KST; }
  */
 export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now()) {
   let q = ` ${String(qRaw || '').slice(0, MAX_LEN).toLowerCase().replace(/[?？!.,，、]/g, ' ').replace(/\s+/g, ' ').trim()} `;
-  const out = { topic: null, vmFlag: null, vmPower: null, count: false, corpIds: [], dcIds: [], types: [], states: [], conds: [], top: null, tags: [], since: null, until: null, open: false, interpretation: [], unknown: [] };
+  const out = { topic: null, vmFlag: null, vmPower: null, infraMode: null, haOff: false, count: false, corpIds: [], dcIds: [], types: [], states: [], conds: [], top: null, tags: [], since: null, until: null, open: false, interpretation: [], unknown: [] };
   const say = (k, v) => out.interpretation.push({ k, v });
   const cut = (re) => { q = q.replace(re, ' '); };
 
@@ -120,6 +128,15 @@ export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now(
     for (const [re, flag, label] of VM_FLAGS) if (!out.vmFlag && re.test(q)) { out.vmFlag = flag; say('점검', VM_FLAG_TEXT[flag] || label); cut(new RegExp(re.source, 'g')); }
     for (const [re, power, label] of VM_POWER) if (!out.vmPower && re.test(q)) { out.vmPower = power; say('전원', label); cut(new RegExp(re.source, 'g')); }
     cut(/가상\s*머신|(?<![a-z])vms?(?![a-z])/g);
+  }
+  if (!out.topic && (DS_TOPIC.test(q) || CL_TOPIC.test(q))) {
+    const ds = DS_TOPIC.test(q);
+    out.topic = ds ? 'datastores' : 'clusters'; say('대상', ds ? '데이터스토어' : '클러스터');
+    if (ds && DS_FULL.test(q)) { out.infraMode = 'forecast'; say('보기', '90일 안에 가득 찰 예상, 가까운 순'); cut(new RegExp(DS_FULL.source, 'g')); }
+    if (!ds && CL_HA_OFF.test(q)) { out.haOff = true; say('조건', 'HA 꺼짐'); cut(new RegExp(CL_HA_OFF.source, 'g')); }
+    if (!out.infraMode && (INFRA_ALL.test(q) || /정상/.test(q))) { out.infraMode = 'all'; say('보기', '전체'); cut(/정상/g); }
+    if (!out.infraMode && !out.haOff) say('보기', ds ? '사용률 85% 이상·접근 불가' : 'N+1 부족·빠듯함·1대만 일함');
+    cut(ds ? DS_WORDS : CL_WORDS); cut(new RegExp((ds ? DS_TOPIC : CL_TOPIC).source, 'g'));
   }
   for (const [re, topic, label] of TOPICS) {
     if (re.test(q)) { if (!out.topic) out.topic = topic; cut(new RegExp(re.source, 'g')); if (out.topic === topic) say('대상', label); }

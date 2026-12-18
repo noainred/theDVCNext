@@ -106,6 +106,27 @@ export function hotDatastores(db, corpIds, pct, limit = 20) {
   return { total, all, rows, pct };
 }
 
+/**
+ * 질문용 찾기 — mode: hot(기준 이상·접근 불가) · forecast(FORECAST_ASK_DAYS 안에 찰 것으로 예측된 것, 가까운 순) · all(전부, 사용률 높은 순).
+ * datacenterIds 는 vCenter 의 데이터센터, name 은 데이터스토어·vCenter 이름 일부. { total, rows }.
+ */
+export const FORECAST_ASK_DAYS = 90;
+export function findDatastores(db, corpIds, { mode = 'hot', pct = DEFAULT_DATASTORE_PCT, datacenterIds = [], name = null, limit = 50 } = {}) {
+  const where = ["v.status != 'retired'", 's.corp_id IN (SELECT value FROM json_each(?))'];
+  const args = [JSON.stringify(corpIds)];
+  if (mode === 'hot') { where.push("((s.accessible = 0 AND COALESCE(s.maintenance, '') != 'inMaintenance') OR (s.accessible IS NOT 0 AND s.used_pct >= ?))"); args.push(pct); }
+  if (mode === 'forecast') { where.push('f.days_to_full IS NOT NULL AND f.days_to_full <= ?'); args.push(FORECAST_ASK_DAYS); }
+  if (datacenterIds.length) { where.push('v.datacenter_id IN (SELECT value FROM json_each(?))'); args.push(JSON.stringify(datacenterIds)); }
+  if (name) { where.push('(instr(lower(s.name), ?) > 0 OR instr(lower(v.name), ?) > 0)'); args.push(name.toLowerCase(), name.toLowerCase()); }
+  const FROM = `FROM datastores s JOIN devices v ON v.id = s.vcenter_id JOIN corporations c ON c.id = s.corp_id LEFT JOIN datacenters d ON d.id = v.datacenter_id
+    LEFT JOIN datastore_forecasts f ON f.vcenter_id = s.vcenter_id AND f.ds_key = s.ds_key`;
+  const total = db.prepare(`SELECT COUNT(*) AS n ${FROM} WHERE ${where.join(' AND ')}`).get(...args).n;
+  const order = mode === 'forecast' ? 'f.days_to_full, s.name' : 's.accessible = 0 DESC, s.used_pct IS NULL, s.used_pct DESC, s.name';
+  const rows = db.prepare(`SELECT s.*, v.name AS vcenter_name, c.code AS corp_code, d.code AS dc_code, f.days_to_full, f.slope_per_day, f.r2 ${FROM}
+    WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ?`).all(...args, limit).map(dsOut);
+  return { total, rows };
+}
+
 // ── 가득 참 예측 ─────────────────────────────────────────────
 // 장비 용량 예측과 같은 기준: 최근 30일 하루 값(그날 최고 사용률) 7개 이상 · 하루 +0.05%p 넘게 증가 · R² 0.5 이상일 때만. 직선 추정이라 실제와 다를 수 있다.
 export const FORECAST_DAYS = 30;

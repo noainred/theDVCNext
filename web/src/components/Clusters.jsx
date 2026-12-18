@@ -83,6 +83,17 @@ export function VcenterClusters({ rows, warn }) {
   );
 }
 
+/** ESXi 장비 상세 — 이 호스트가 속한 클러스터. 없으면 숨긴다. */
+export function HostCluster({ rows }) {
+  if (!rows?.length) return null;
+  return (
+    <Card title={`소속 클러스터 ${rows.map((c) => c.name).join(', ')}`}>
+      <ClusterTable rows={rows} showVcenter />
+      <p className="muted small" style={{ marginBottom: 0 }}>가장 큰 호스트 1대가 빠졌을 때 남은 호스트 사용률입니다(이 호스트가 아니라 가장 나쁜 경우 기준). vCenter 를 누르면 호스트별 용량이 보입니다.</p>
+    </Card>
+  );
+}
+
 /** 현황 — 호스트 1대 장애를 버티지 못하거나 빠듯한 클러스터. 없으면 숨긴다. */
 export function HotClusters({ corpId = '' }) {
   const [d, setD] = useState(null);

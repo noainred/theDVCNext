@@ -123,8 +123,19 @@ export function vcenterClusters(db, vcenterId) {
   return rows;
 }
 
-/** 조회 범위의 클러스터 — corpIds null = 전체. status 를 주면 그 상태만. 요약 수는 범위 전체 기준. */
-export function listClusters(db, corpIds, { status = null, limit = 50 } = {}) {
+/** ESXi 장비가 속한 클러스터(같은 법인, 호스트 이름으로 찾음 — 은퇴한 vCenter 제외). 없으면 []. */
+export function hostClusters(db, corpId, hostName) {
+  return db.prepare(`SELECT c.*, v.name AS vcenter_name, k.code AS corp_code, d.code AS dc_code FROM clusters c JOIN devices v ON v.id = c.vcenter_id
+    JOIN corporations k ON k.id = c.corp_id LEFT JOIN datacenters d ON d.id = v.datacenter_id
+    WHERE c.corp_id = ? AND v.status != 'retired' AND EXISTS (SELECT 1 FROM json_each(c.hosts_json) j WHERE json_extract(j.value, '$.name') = ?) ORDER BY ${ORDER}`)
+    .all(corpId, hostName).map((r) => clOut(r, false));
+}
+
+/**
+ * 조회 범위의 클러스터 — corpIds null = 전체. 요약 수는 범위 전체 기준, matched 는 거른 뒤 수.
+ * 거르기: status(상태 목록) · haOff(HA 꺼짐만) · datacenterIds(vCenter 의 데이터센터) · name(클러스터·vCenter 이름 일부).
+ */
+export function listClusters(db, corpIds, { status = null, haOff = false, datacenterIds = [], name = null, limit = 50 } = {}) {
   const where = ["v.status != 'retired'"];
   const args = [];
   if (corpIds !== null) { where.push('c.corp_id IN (SELECT value FROM json_each(?))'); args.push(JSON.stringify(corpIds)); }
@@ -134,7 +145,11 @@ export function listClusters(db, corpIds, { status = null, limit = 50 } = {}) {
   for (const r of counts) { summary.total += r.n; summary[r.s] = (summary[r.s] || 0) + r.n; summary.haOff += r.ha_off || 0; }
   const w = [...where]; const a = [...args];
   if (status) { w.push('c.status IN (SELECT value FROM json_each(?))'); a.push(JSON.stringify(status)); }
+  if (haOff) w.push('c.ha = 0');
+  if (datacenterIds.length) { w.push('v.datacenter_id IN (SELECT value FROM json_each(?))'); a.push(JSON.stringify(datacenterIds)); }
+  if (name) { w.push("(instr(lower(c.name), ?) > 0 OR instr(lower(v.name), ?) > 0)"); a.push(name.toLowerCase(), name.toLowerCase()); }
+  const matched = db.prepare(`SELECT COUNT(*) AS n ${FROM} WHERE ${w.join(' AND ')}`).get(...a).n;
   const rows = db.prepare(`SELECT c.*, v.name AS vcenter_name, k.code AS corp_code, d.code AS dc_code ${FROM} WHERE ${w.join(' AND ')} ORDER BY ${ORDER} LIMIT ?`)
     .all(...a, limit).map((r) => clOut(r, false));
-  return { summary, rows };
+  return { summary, matched, rows };
 }

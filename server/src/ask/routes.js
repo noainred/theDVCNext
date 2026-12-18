@@ -22,6 +22,8 @@ import { evaluateSlo } from '../slo/slo.js';
 import { corpStorage } from '../storage/storage.js';
 import { corpNetwork } from '../network/network.js';
 import { parseQuestion, MAX_LEN } from './parse.js';
+import { findDatastores } from '../datastore/datastores.js';
+import { listClusters } from '../cluster/clusters.js';
 import { effectiveWarrantySql } from '../warranty/warranty.js';
 import { belowRows } from '../baseline/baselines.js';
 import { listVms, FLAGS as VM_FLAGS } from '../vms/vms.js';
@@ -277,8 +279,8 @@ export function josa(word, a, b) {
   return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? a : b;
 }
 
-const NOUN = { devices: '장비', violations: '정책 위반 장비', events: '이벤트', incidents: '사건', anomalies: '평소와 다른 지표', forecasts: '용량 예측', certs: '인증서', lifecycle: '보증·EOL 장비', changes: '구성 변경', baselines: '버전 기준 미달', slos: 'SLO 결과', storage: '스토리지', ports: '스위치', checks: '서비스 점검', vms: '가상 머신' };
-const UNIT = { devices: '대', violations: '대', events: '건', incidents: '건', anomalies: '건', forecasts: '건', certs: '건', lifecycle: '대', changes: '건', baselines: '건', slos: '건', storage: '대', ports: '대', checks: '개', vms: '대' };
+const NOUN = { devices: '장비', violations: '정책 위반 장비', events: '이벤트', incidents: '사건', anomalies: '평소와 다른 지표', forecasts: '용량 예측', certs: '인증서', lifecycle: '보증·EOL 장비', changes: '구성 변경', baselines: '버전 기준 미달', slos: 'SLO 결과', storage: '스토리지', ports: '스위치', checks: '서비스 점검', vms: '가상 머신', datastores: '데이터스토어', clusters: '클러스터' };
+const UNIT = { devices: '대', violations: '대', events: '건', incidents: '건', anomalies: '건', forecasts: '건', certs: '건', lifecycle: '대', changes: '건', baselines: '건', slos: '건', storage: '대', ports: '대', checks: '개', vms: '대', datastores: '곳', clusters: '곳' };
 
 export function answer(db, user, q, at = Date.now()) {
   const scope = scopeOf(db, user);
@@ -294,6 +296,14 @@ export function answer(db, user, q, at = Date.now()) {
   else if (p.topic === 'vms') {
     const r = listVms(db, { corpIds: corps.map((c) => c.id), datacenterIds: p.dcIds }, { q: p.names?.[0], power: p.vmPower, flag: p.vmFlag }, SHOW, at);
     rows = r.rows; total = r.total;
+  }
+  else if (p.topic === 'datastores') {
+    const r = findDatastores(db, corps.map((c) => c.id), { mode: p.infraMode || 'hot', datacenterIds: p.dcIds, name: p.names?.[0], limit: SHOW });
+    rows = r.rows; total = r.total;
+  } else if (p.topic === 'clusters') {
+    const status = p.infraMode === 'all' || p.haOff ? null : ['over', 'tight', 'single'];
+    const r = listClusters(db, corps.map((c) => c.id), { status, haOff: p.haOff, datacenterIds: p.dcIds, name: p.names?.[0], limit: SHOW });
+    rows = r.rows; total = r.matched;
   }
   else if (p.topic === 'devices' || p.topic === 'violations') rows = askDevices(db, p, corps, dcCode);
   else if (p.topic === 'events') rows = askEvents(db, p, corpIds);
