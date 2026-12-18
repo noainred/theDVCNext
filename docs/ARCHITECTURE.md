@@ -851,6 +851,9 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
   이벤트 kind `appliance`: 저장소·메모리·부하·스왑·DB 저장소·관리 서비스 중 주황·빨강, 또는 시스템 전체 빨강 → 열림(값 = 걸린 항목 수). 시스템 전체 주황은 업데이트 패키지만으로도 되므로 넣지 않습니다.
   상태를 못 읽은 보고는 판단하지 않습니다. 파일 백업은 '볼 것' 줄(kind `backup`): 마지막 작업 실패·마지막 성공 7일 넘음 = 주의, 켜진 일정 없음 = 참고.
   화면: 가상화 vCenter 칩 '어플라이언스 성능 저하/심각', vCenter 화면 '어플라이언스' 칸(항목별 색·파일 백업 한 줄). 대응 가이드 템플릿·알림 종류·이벤트 탐색에 추가.
+- 어플라이언스·백업 수와 질문(#164): `appliance.js` `applianceList`(퇴역 제외, 나쁜 것 먼저, kind backup|health, 문제·주의만)·`applianceCounts` — 컴퓨팅 요약 `vcApplianceIssues`·`vcBackupIssues`
+  (vCenter 카드 '어플라이언스 N'·'백업 N'), 아침 요약 컴퓨팅 줄, 주간 리포트 lifecycle·하이라이트·합계. 질문 주제 `appliance`('vCenter 백업'·'백업 실패한 vCenter'·'어플라이언스'·'VCSA 디스크' —
+  ESXi 보안 구성 다음, 'vCenter 상태' 는 장비 주제 그대로).
 
 ## 서비스 (`server/src/service/`, 컴퓨팅 › 서비스 `#/compute/services`)
 
