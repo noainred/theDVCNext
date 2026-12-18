@@ -14,6 +14,7 @@ import { colToTags } from '../tags.js';
 import { tx } from '../db.js';
 import { applyForecastEvents } from './forecastEvents.js';
 import { computeDatastoreForecasts, storeDatastoreForecasts, asDeviceForecasts } from '../datastore/datastores.js';
+import { computeClusterForecasts, storeClusterForecasts, asClusterDeviceForecasts } from '../cluster/forecast.js';
 
 export const BASELINE_DAYS = 14;
 export const MIN_SAMPLES = 5;
@@ -159,7 +160,10 @@ export async function refreshInsights(db, at = Date.now()) {
       // 데이터스토어 가득 참 예측 — vCenter 장비의 예고 이벤트에 함께 싣는다.
       let dsf = [];
       try { dsf = computeDatastoreForecasts(db, c.id, at); tx(db, () => storeDatastoreForecasts(db, c.id, dsf, at)); } catch (e) { console.error('[insight] 데이터스토어 예측 실패:', e.message); dsf = []; }
-      try { tx(db, () => applyForecastEvents(db, c.id, [...res.forecasts, ...asDeviceForecasts(db, dsf)], at, all)); } catch (e) { console.error('[insight] 예고 이벤트 반영 실패:', e.message); }
+      // 클러스터 여유(N+1 100%) 예측 — 같은 vCenter 장비의 예고 이벤트에 'cl:<이름>' 으로 함께 싣는다.
+      let clf = [];
+      try { clf = computeClusterForecasts(db, c.id, at); tx(db, () => storeClusterForecasts(db, c.id, clf, at)); } catch (e) { console.error('[insight] 클러스터 예측 실패:', e.message); clf = []; }
+      try { tx(db, () => applyForecastEvents(db, c.id, [...res.forecasts, ...asDeviceForecasts(db, dsf), ...asClusterDeviceForecasts(clf)], at, all)); } catch (e) { console.error('[insight] 예고 이벤트 반영 실패:', e.message); }
       await new Promise((r) => setImmediate(r));
     }
     return { corps: corps.length };

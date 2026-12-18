@@ -316,6 +316,25 @@ CREATE TABLE IF NOT EXISTS clusters (
   PRIMARY KEY (vcenter_id, cl_key)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_clusters_corp ON clusters(corp_id);
+-- 클러스터 N+1 하루 최고값(KST 날짜) — 보고마다 그날 값과 큰 쪽을 남긴다(못 읽은 값은 덮지 않음). 120일 보관. 여유가 바닥나는 날 예측용.
+CREATE TABLE IF NOT EXISTS cluster_daily (
+  vcenter_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  cl_key TEXT NOT NULL,
+  day TEXT NOT NULL,
+  cpu_n1 REAL, mem_n1 REAL,
+  PRIMARY KEY (vcenter_id, cl_key, day)
+) WITHOUT ROWID;
+-- 클러스터 N+1 100% 예측 — 인사이트 주기(10분)가 cluster_daily(최근 30일)로 다시 맞춘 직선(CPU·메모리 중 먼저 닿는 쪽). 법인 단위로 통째 바꾼다.
+CREATE TABLE IF NOT EXISTS cluster_forecasts (
+  vcenter_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  cl_key TEXT NOT NULL,
+  corp_id INTEGER NOT NULL,
+  resource TEXT NOT NULL,
+  current REAL NOT NULL, slope_per_day REAL NOT NULL, r2 REAL NOT NULL, days INTEGER NOT NULL,
+  days_to_full REAL NOT NULL, last_day REAL NOT NULL, updated_at INTEGER NOT NULL,
+  PRIMARY KEY (vcenter_id, cl_key)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_cluster_forecasts_corp ON cluster_forecasts(corp_id);
 -- vCenter 경보 — vCenter 가 직접 띄운 경보(빨강·노랑). 보고마다 이번 목록에 없는 것은 지우고, 있던 것은 처음 본 시각을 지킨다.
 CREATE TABLE IF NOT EXISTS vc_alarms (
   vcenter_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
