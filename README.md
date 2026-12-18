@@ -20,7 +20,7 @@ INIT_ADMIN_PASSWORD='ChangeMe12345' npm start   # http://localhost:8080 , 첫 �
 `INIT_ADMIN_PASSWORD` 를 주지 않으면 무작위 비밀번호를 만들어 서버 콘솔에 한 번 출력합니다.
 개발 중에는 `npm --prefix server run dev` 와 `npm --prefix web run dev`(Vite 가 `/api` 를 8080 으로 프록시)를 함께 띄웁니다.
 
-환경 변수: `PORT`(8080) · `DB_FILE`(`server/data/dvc.db`) · `WEB_DIST` · `SECURE_COOKIE=1`(HTTPS 뒤에서) · `INIT_ADMIN_PASSWORD` · `DVC_SECRET_KEY`(base64 32바이트 — 없으면 DB 옆 `secret.key` 를 만들어 OTP 비밀 암호화에 씁니다. DB 와 따로 보관).
+환경 변수: `PORT`(8080) · `DB_FILE`(`server/data/dvc.db`) · `WEB_DIST` · `SECURE_COOKIE=1`(HTTPS 뒤에서) · `INIT_ADMIN_PASSWORD` · `DVC_SECRET_KEY`(base64 32바이트 — 없으면 DB 옆 `secret.key` 를 만들어 OTP 비밀·웹훅 주소 암호화에 씁니다. DB 와 따로 보관).
 
 ## 검증
 

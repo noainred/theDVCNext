@@ -169,3 +169,4 @@ a.badge-link { text-decoration: none; }
 .report-grid > div { min-width: 0; }
 .secret-box { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
 .secret-box .secret { font-size: 16px; letter-spacing: 1px; background: #f8fafc; border: 1px solid #e3e8ef; border-radius: 6px; padding: 6px 10px; word-break: break-all; min-width: 0; }
+.warn-box { background: #fffaeb; border: 1px solid #fedf89; color: #93370d; padding: 8px 12px; border-radius: 6px; margin-bottom: 12px; }

@@ -49,3 +49,15 @@ export function open(key, sealed, aad) {
     return null;
   }
 }
+
+// 키는 그 DB 의 암호문을 푸는 짝이다 — DB 객체에 묶어 두고(앱 조립 때 한 번) 주기 작업·라우트가 같은 키를 쓴다.
+const KEYS = new WeakMap();
+export function bindKey(db, key) {
+  if (!Buffer.isBuffer(key) || key.length !== 32) throw new Error('키는 32바이트여야 합니다.');
+  KEYS.set(db, key);
+}
+export function keyFor(db) {
+  const k = KEYS.get(db);
+  if (!k) throw new Error('이 DB 에 묶인 암호화 키가 없습니다(createApp 이 bindKey 를 부른다).');
+  return k;
+}

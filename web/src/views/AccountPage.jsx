@@ -7,7 +7,7 @@ const group4 = (s) => s.replace(/(.{4})/g, '$1 ').trim();
 const digits = (v) => v.replace(/\D/g, '').slice(0, 6);
 
 /** 내 계정 — 비밀번호 변경과 2단계 인증(OTP). 사용자 생성·권한은 중앙 관리자 화면에 있다. */
-export default function AccountPage({ me, onLoggedOut }) {
+export default function AccountPage({ me, onLoggedOut, onChanged = () => {} }) {
   const [otp, setOtp] = useState(null);
   const [setup, setSetup] = useState(null);
   const [form, setForm] = useState({ password: '', code: '' });
@@ -23,7 +23,7 @@ export default function AccountPage({ me, onLoggedOut }) {
   };
   const start = () => run(async () => setSetup(await post('/api/auth/otp/setup')), null);
   const enable = () => run(() => post('/api/auth/otp/enable', form), 'OTP 를 켰습니다. 다음 로그인부터 코드를 함께 입력합니다.')
-    .then((ok) => { if (ok) { setSetup(null); setForm({ password: '', code: '' }); load(); } });
+    .then((ok) => { if (ok) { setSetup(null); setForm({ password: '', code: '' }); load(); onChanged(); } });
   const disable = () => run(() => post('/api/auth/otp/disable', form), 'OTP 를 껐습니다.')
     .then((ok) => { if (ok) { setForm({ password: '', code: '' }); load(); } });
   const changePw = () => {
@@ -46,6 +46,9 @@ export default function AccountPage({ me, onLoggedOut }) {
       <h2>내 계정</h2>
       <p className="sub">{me.username}{me.displayName ? ` (${me.displayName})` : ''} · {label(me.globalRole)}
         {me.memberships.length > 0 && ` · ${me.memberships.map((m) => `${m.corpCode} ${label(m.role)}`).join(', ')}`}</p>
+      {me.otpEnrollmentRequired && (
+        <div className="warn-box">이 계정의 역할은 2단계 인증(OTP)이 의무입니다. 아래에서 등록을 마치면 포탈의 다른 화면을 쓸 수 있습니다.</div>
+      )}
       <ErrorBox error={error} />
       {msg && <div className="ok">{msg}</div>}
 
