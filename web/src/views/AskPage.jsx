@@ -25,7 +25,7 @@ import { batchBadge, dueText, SvcChips } from '../components/RefreshPlan.jsx';
 
 const EXAMPLES = [
   'CPU 80% 넘는 ESXi 몇 대?', '보고 끊긴 장비', '어제 장애 이벤트', '열린 사건', '메모리 상위 10',
-  '디스크 가득 찰 장비', '평소와 다른 장비', '정책 위반 서버', 'env:prod 장애 장비', '인증서 만료 임박', '보증·EOL 임박 장비', '최근 30일 구성 변경', '버전 기준 미달 ESXi', 'SLO 어때', '스토리지 용량', 'err-disabled 포트', '서비스 점검 실패', '스냅숏 오래된 VM', 'Tools 꺼진 VM', 'N+1 부족 클러스터', '쏠린 클러스터', '여유가 바닥날 클러스터', '가득 찰 데이터스토어', '오래된 유지보수 모드 호스트', '확인 안 된 vCenter 경보', '문제 있는 서비스', '여유 호스트', '서비스 SLO', '어제 옮긴 VM', '과하게 잡힌 VM', '4 vCPU 16GB VM 10대 놓을 곳', 'SSH 켜진 호스트', '지원 끝난 OS VM', 'vCenter 백업', '교체할 서버', '업링크 끊긴 호스트', '네트워크 구성 다른 클러스터', '네트워크 없는 VM',
+  '디스크 가득 찰 장비', '평소와 다른 장비', '정책 위반 서버', 'env:prod 장애 장비', '인증서 만료 임박', '보증·EOL 임박 장비', '최근 30일 구성 변경', '버전 기준 미달 ESXi', 'SLO 어때', '스토리지 용량', 'err-disabled 포트', '서비스 점검 실패', '스냅숏 오래된 VM', 'Tools 꺼진 VM', 'N+1 부족 클러스터', '쏠린 클러스터', '여유가 바닥날 클러스터', '가득 찰 데이터스토어', '오래된 유지보수 모드 호스트', '확인 안 된 vCenter 경보', '문제 있는 서비스', '여유 호스트', '서비스 SLO', '어제 옮긴 VM', '과하게 잡힌 VM', '4 vCPU 16GB VM 10대 놓을 곳', 'SSH 켜진 호스트', '지원 끝난 OS VM', 'vCenter 백업', '교체할 서버', '업링크 끊긴 호스트', '스토리지 경로 끊긴 호스트', '네트워크 구성 다른 클러스터', '네트워크 없는 VM',
 ];
 const pct = (v) => (v === null || v === undefined ? '—' : `${Math.round(v * 10) / 10}%`);
 const num = (v, u) => (v === null || v === undefined ? '—' : `${Math.round(v)}${u}`);
@@ -96,6 +96,20 @@ function NicRows({ rows }) {
       ) },
       { key: 'issues', title: '내용', sort: (r) => r.issues.length, render: (r) => r.issues.map((i) => i.text).join(' · ') },
       { key: 'up', title: '업링크 연결', sort: (r) => (r.total ? r.up / r.total : null), render: (r) => `${r.up}/${r.total}` },
+      { key: 'where', title: '위치', sort: (r) => `${r.corpCode}${r.dc}`, render: (r) => `${r.corpCode} · ${r.dc}` },
+    ]} />
+  );
+}
+// 스토리지 경로(질문 '스토리지 경로 끊긴 호스트') — 나쁜 것 먼저. 호스트를 누르면 물리 서버 화면(문제 LUN 표)
+function PathRows({ rows }) {
+  return (
+    <Table rows={rows} rowKey={(r) => r.deviceId} limit={50} empty="조건에 맞는 호스트가 없습니다." columns={[
+      { key: 'name', title: '호스트', sort: (r) => `${['bad', 'warn', 'info'].indexOf(r.tone)}${r.name}`, render: (r) => (
+        <><span className={`badge ${NIC_TONE[r.tone][0]}`}>{NIC_TONE[r.tone][1]}</span> <a href={`#/compute/server?id=${encodeURIComponent(r.deviceId)}`}>{r.name}</a></>
+      ) },
+      { key: 'issues', title: '내용', sort: (r) => r.issues.length, render: (r) => <div className="td-wrap">{r.issues.map((i) => i.text).join(' · ')}</div> },
+      { key: 'hbas', title: '끊긴 경로 HBA', sort: (r) => r.hbas[0]?.luns ?? null, render: (r) => (r.hbas.length ? r.hbas.map((h) => `${h.hba} (LUN ${h.luns})`).join(', ') : '—') },
+      { key: 'luns', title: 'LUN', render: (r) => r.luns },
       { key: 'where', title: '위치', sort: (r) => `${r.corpCode}${r.dc}`, render: (r) => `${r.corpCode} · ${r.dc}` },
     ]} />
   );
@@ -289,7 +303,7 @@ export default function AskPage({ q }) {
   return (
     <>
       <div className="head"><div><h2>질문</h2>
-      <p className="sub muted">포탈 안에서 규칙으로 해석합니다(외부로 보내지 않음). 법인·데이터센터 코드, 장비 종류, 상태(장애·보고 끊김·임계 초과·하드웨어 이상), 지표 조건(CPU 80% 이상), 태그(env:prod), 기간(오늘·어제·지난 3시간), 개수·상위 N, 주제(인증서·보증·EOL·구성 변경·버전 기준 미달·SLO·스토리지 용량·스위치 포트·서비스 점검·가상 머신·데이터스토어·클러스터 N+1·과할당·쏠림·여유가 바닥날 때·유지보수 모드 호스트·vCenter 경보·서비스·서비스 SLO·여유 호스트·VM 변경·VM 크기 맞추기·VM 놓을 곳·ESXi 보안 구성(SSH·Shell·NTP)·지원 끝난 게스트 OS·vCenter 어플라이언스·파일 백업·서버 교체 계획·물리 NIC 업링크·호스트끼리 다른 네트워크 구성·VM 네트워크(포트그룹))를 알아듣습니다.</p></div></div>
+      <p className="sub muted">포탈 안에서 규칙으로 해석합니다(외부로 보내지 않음). 법인·데이터센터 코드, 장비 종류, 상태(장애·보고 끊김·임계 초과·하드웨어 이상), 지표 조건(CPU 80% 이상), 태그(env:prod), 기간(오늘·어제·지난 3시간), 개수·상위 N, 주제(인증서·보증·EOL·구성 변경·버전 기준 미달·SLO·스토리지 용량·스위치 포트·서비스 점검·가상 머신·데이터스토어·클러스터 N+1·과할당·쏠림·여유가 바닥날 때·유지보수 모드 호스트·vCenter 경보·서비스·서비스 SLO·여유 호스트·VM 변경·VM 크기 맞추기·VM 놓을 곳·ESXi 보안 구성(SSH·Shell·NTP)·지원 끝난 게스트 OS·vCenter 어플라이언스·파일 백업·서버 교체 계획·물리 NIC 업링크·스토리지 경로(멀티패스)·호스트끼리 다른 네트워크 구성·VM 네트워크(포트그룹))를 알아듣습니다.</p></div></div>
       <div className="asklarge"><AskBox initial={q} /></div>
       <div className="chips ask-examples">{EXAMPLES.map((x) => <a key={x} className="chip" href={`#/ask?q=${encodeURIComponent(x)}`}>{x}</a>)}</div>
       <ErrorBox error={error} />
@@ -351,6 +365,13 @@ export default function AskPage({ q }) {
                   {d.rows.length > 0 && <NicRows rows={d.rows} />}
                   <p className="muted small">물리 NIC 를 받은 ESXi 호스트 {d.nicKnown}대 기준입니다(엣지 0.16.0 이상, 10분마다). 스위치마다 업링크로 묶인 NIC 만 봅니다 — 모두 끊김은 문제,
                     하나만 남음(이중화 끊김)·일부 끊김·속도 다름은 주의, 업링크 하나뿐은 참고입니다. 실시간 끊김은 vCenter 경보가 먼저 알립니다.</p>
+                </>
+              )}
+              {d.topic === 'storpaths' && (
+                <>
+                  {d.rows.length > 0 && <PathRows rows={d.rows} />}
+                  <p className="muted small">스토리지 경로를 받은 ESXi 호스트 {d.pathKnown}대 기준입니다(엣지 0.20.0 이상, 10분마다). LUN 마다 경로를 셉니다 — 모든 경로가 끊긴 LUN 은 문제,
+                    끊긴 경로가 있지만 남은 경로가 있으면 주의, 꺼 둔 경로·공유 스토리지(FC·iSCSI) LUN 의 경로 하나뿐은 참고입니다. 여러 호스트에서 같은 HBA 쪽이 끊겼으면 스위치·패브릭·스토리지 포트를 먼저 보세요.</p>
                 </>
               )}
               {d.topic === 'refresh' && (

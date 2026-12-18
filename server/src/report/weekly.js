@@ -20,6 +20,7 @@ import { hardwareFacts, INLET_RECOMMENDED_MAX, INLET_ALLOWED_MAX } from '../comp
 import { securityCounts } from '../compute/hostSecurity.js';
 import { bootCounts } from '../compute/hostBoot.js';
 import { nicCounts } from '../hostnet/nics.js';
+import { pathCounts } from '../hoststor/paths.js';
 import { driftCounts } from '../hostnet/portgroups.js';
 import { osEolCounts, vmSignalCounts } from '../vms/vms.js';
 import { OS_SOON_DAYS } from '../vms/guestOs.js';
@@ -181,13 +182,15 @@ function computeStats(db, corp, from, to, at, cap) {
   const boot = bootCounts(db, [corp.id], at);
   const ap = applianceCounts(db, [corp.id], at);
   const nic = nicCounts(db, [corp.id], at);
+  const path = pathCounts(db, [corp.id], at);
   const drift = driftCounts(db, [corp.id], at);
   const sig = vmKnown ? vmSignalCounts(db, [corp.id], at) : null;
-  const lifecycle = sec.known || boot.known || os || ap.known || nic.known || drift.known ? {
+  const lifecycle = sec.known || boot.known || os || ap.known || nic.known || path.known || drift.known ? {
     secureKnown: sec.known, secureWarn: sec.warn, bootKnown: boot.known, rebootNeeded: boot.rebootRequired,
     osEol: os ? os.ended : null, osEolSoon: os ? os.soon : null, osSoonDays: OS_SOON_DAYS,
     applianceKnown: ap.known, applianceIssues: ap.health, backupIssues: ap.backup,
     nicKnown: nic.known, nicDown: nic.bad, nicIssues: nic.bad + nic.warn,
+    pathKnown: path.known, pathDown: path.bad, pathIssues: path.bad + path.warn,
     driftKnown: drift.known, netDrift: drift.warn,
     // VM 운영 신호(엣지 0.19.0+, 지금) — 모르면 null
     vmSignalKnown: sig ? sig.known : 0, vmMemReclaim: sig?.known ? sig.memReclaim : null, vmConnBad: sig?.known ? sig.conn : null, vmConsolidate: sig?.known ? sig.consolidate : null,
@@ -255,6 +258,7 @@ function highlights(c) {
   if (lc?.backupIssues) out.push({ tone: 'warn', text: `vCenter 파일 백업이 실패했거나 7일 넘게 성공하지 못한 vCenter ${lc.backupIssues}곳 — vCenter 를 다시 설치할 때 복원할 백업이 없을 수 있습니다.` });
   if (lc?.netDrift) out.push({ tone: 'warn', text: `같은 클러스터 호스트끼리 포트그룹·VLAN·분산 스위치 연결이 다른 클러스터 ${lc.netDrift}곳 — VM 을 그 호스트로 옮기거나 HA 로 다시 켤 때 실패하거나 다른 VLAN 에 붙을 수 있습니다.` });
   if (lc?.nicIssues) out.push({ tone: lc.nicDown ? 'bad' : 'warn', text: `물리 NIC 업링크가 끊겼거나 속도가 다른 ESXi 호스트 ${lc.nicIssues}대${lc.nicDown ? `(모두 끊김 ${lc.nicDown}대)` : ''} — 남은 링크가 끊기면 그 스위치를 쓰는 VM 이 고립됩니다.` });
+  if (lc?.pathIssues) out.push({ tone: lc.pathDown ? 'bad' : 'warn', text: `스토리지 경로(멀티패스)가 끊긴 ESXi 호스트 ${lc.pathIssues}대${lc.pathDown ? `(모든 경로가 끊긴 LUN 이 있는 호스트 ${lc.pathDown}대)` : ''} — 남은 경로마저 끊기면 그 LUN 의 데이터스토어를 쓰는 VM 이 멈춥니다.` });
   if (lc?.vmConnBad) out.push({ tone: 'bad', text: `vCenter 관리 연결이 고아·접근 불가인 VM ${lc.vmConnBad}대 — 구성 파일·데이터스토어를 잃었거나 등록이 깨졌습니다.` });
   if (lc?.vmMemReclaim) out.push({ tone: 'warn', text: `호스트가 메모리를 회수 중인(벌룬·스왑) VM ${lc.vmMemReclaim}대 — 호스트 메모리 부족이나 VM 메모리 제한으로 느려질 수 있습니다.${lc.vmConsolidate ? ` 디스크 통합이 필요한 VM 도 ${lc.vmConsolidate}대 있습니다.` : ''}` });
   else if (lc?.vmConsolidate) out.push({ tone: '', text: `디스크 통합이 필요한 VM ${lc.vmConsolidate}대 — 지운 스냅숏의 델타 디스크가 남아 있습니다.` });
@@ -319,7 +323,7 @@ export function buildWeekly(db, corps, start, at = Date.now()) {
       reclaimVcpu: sum((c) => c.compute?.rightsize?.reclaimVcpu || 0), reclaimMemGb: sum((c) => c.compute?.rightsize?.reclaimMemGb || 0),
       clustersOver: sum((c) => c.compute?.clusters?.over || 0), clustersImbalanced: sum((c) => c.compute?.clusters?.imbalanced || 0),
       vmOsEol: sum((c) => c.compute?.lifecycle?.osEol || 0), hostsSecureWarn: sum((c) => c.compute?.lifecycle?.secureWarn || 0), hostsRebootNeeded: sum((c) => c.compute?.lifecycle?.rebootNeeded || 0),
-      vcApplianceIssues: sum((c) => c.compute?.lifecycle?.applianceIssues || 0), vcBackupIssues: sum((c) => c.compute?.lifecycle?.backupIssues || 0), hostsNicIssues: sum((c) => c.compute?.lifecycle?.nicIssues || 0), clustersNetDrift: sum((c) => c.compute?.lifecycle?.netDrift || 0),
+      vcApplianceIssues: sum((c) => c.compute?.lifecycle?.applianceIssues || 0), vcBackupIssues: sum((c) => c.compute?.lifecycle?.backupIssues || 0), hostsNicIssues: sum((c) => c.compute?.lifecycle?.nicIssues || 0), hostsPathIssues: sum((c) => c.compute?.lifecycle?.pathIssues || 0), clustersNetDrift: sum((c) => c.compute?.lifecycle?.netDrift || 0),
       vmMemReclaim: sum((c) => c.compute?.lifecycle?.vmMemReclaim || 0), vmConnBad: sum((c) => c.compute?.lifecycle?.vmConnBad || 0),
       hwEventsOpened: sum((c) => c.hardware?.events.opened || 0), inletOverAllowed: sum((c) => c.hardware?.inlet.overAllowed || 0),
       refreshPast: sum((c) => c.hardware?.refresh.past || 0), refreshSoon: sum((c) => c.hardware?.refresh.soon || 0),

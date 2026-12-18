@@ -113,6 +113,15 @@ const DRIFT_WORDS = /포트\s*그룹|(?<![a-z])(?:port\s*groups?|vlan|dvs|vds)(?
 // VM 네트워크(포트그룹) — VM 주제에서 '포트그룹·네트워크·VLAN' 이면 남은 이름 조각을 VM 이름이 아니라 네트워크 이름으로 찾는다. '네트워크 없는 VM' 은 켜졌는데 붙은 네트워크가 없는 VM.
 const VM_NET = /포트\s*그룹|(?<![a-z])(?:port\s*groups?|vlan)(?![a-z])|네트워크/;
 const VM_NO_NET = /(?:네트워크|(?<![a-z])vnic(?![a-z]))\s*(?:이|가)?\s*(?:없는|안\s*붙은|빠진|연결\s*안\s*된|끊긴)/;
+// ESXi 스토리지 경로(멀티패스, hoststor/paths.js) — '스토리지 경로 끊긴 호스트'·'멀티패스 하나뿐'·'HBA 경로'·'APD'. '스토리지' 를 장비 종류로, '이중화 끊긴' 을 NIC 로 읽지 않게 NIC 주제보다 먼저 뗀다.
+const PATH_TOPIC = /멀티\s*패스|(?<![a-z])(?:multi\s*-?\s*path(?:ing)?|vmhba\d{0,4}|hbas?|apd|pdl)(?![a-z])|(?:스토리지|저장소|lun|스토리지\s*lun)\s*(?:의\s*)?경로|경로\s*(?:가\s*)?(?:끊|이중화|하나뿐|하나만|죽은|다운|꺼\s*둔|꺼둔)|(?<![a-z])(?:dead|all)\s*paths?(?:\s*down)?(?![a-z])/;
+const PATH_KEY = [
+  [/모든\s*경로|모두\s*끊|전부\s*끊|(?<![a-z])(?:apd|pdl|all\s*paths?(?:\s*down)?)(?![a-z])/, 'all', '모든 경로 끊김'],
+  [/하나뿐|단일\s*경로|이중화\s*(?:가\s*)?(?:없는|안\s*된|구성\s*안)/, 'single', '공유 LUN 경로 하나뿐'],
+  [/꺼\s*둔|꺼둔|비활성|(?<![a-z])disabled(?![a-z])/, 'off', '꺼 둔 경로'],
+  [/끊|다운|죽은|깨진|하나만\s*남|(?<![a-z])(?:dead|down)(?![a-z])/, 'down', '끊김(모두·이중화·일부)'],
+];
+const PATH_WORDS = /모든|모두|전부|끊긴|끊김|끊어진|끊겼|끊|다운|죽은|깨진|하나뿐인?|하나만\s*남은|하나만|단일|이중화(?:가)?|없는|안\s*된|구성\s*안\s*된|꺼\s*둔|꺼둔|비활성|문제|이상|스토리지|저장소|경로|(?<![a-z])(?:lun|luns|paths?|down|dead|all|disabled|storage)(?![a-z])/g;
 const NIC_TOPIC = /업링크|(?<![a-z])(?:uplinks?|pnics?|vmnic\d{0,3}|nics?)(?![a-z])|네트워크\s*(?:카드|어댑터)|랜\s*카드|(?<![a-z])link\s*down(?![a-z])|링크\s*(?:다운|끊김|끊긴|끊어진)|이중화\s*(?:가\s*)?(?:끊[가-힣]{0,2}|깨[가-힣]{0,2}|없[가-힣]{0,2}|안\s*된)/;
 const NIC_KEY = [
   [/하나뿐|단일\s*업링크|이중화\s*(?:가\s*)?(?:없는|안\s*된|구성\s*안)|(?<![a-z])single(?![a-z])/, 'single', '업링크 하나뿐'],
@@ -184,7 +193,7 @@ function kstMidnight(t) { return Math.floor((t + KST) / DAY) * DAY - KST; }
  */
 export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now()) {
   let q = ` ${String(qRaw || '').slice(0, MAX_LEN).toLowerCase().replace(/[?？!.,，、]/g, ' ').replace(/\s+/g, ' ').trim()} `;
-  const out = { topic: null, driftType: null, vmNet: false, vmNoNet: false, nicKey: null, rfMonths: null, rfPast: false, rfType: null, secKey: null, apKind: null, apIssues: false, vmFlag: null, vmPower: null, infraMode: null, haOff: false, maintLong: false, alarmStatus: null, alarmUnacked: false, svcStatus: null, sloService: false, vmChangeKind: null, count: false, corpIds: [], dcIds: [], types: [], states: [], conds: [], top: null, tags: [], since: null, until: null, open: false, interpretation: [], unknown: [] };
+  const out = { topic: null, driftType: null, vmNet: false, vmNoNet: false, nicKey: null, pathKey: null, rfMonths: null, rfPast: false, rfType: null, secKey: null, apKind: null, apIssues: false, vmFlag: null, vmPower: null, infraMode: null, haOff: false, maintLong: false, alarmStatus: null, alarmUnacked: false, svcStatus: null, sloService: false, vmChangeKind: null, count: false, corpIds: [], dcIds: [], types: [], states: [], conds: [], top: null, tags: [], since: null, until: null, open: false, interpretation: [], unknown: [] };
   const say = (k, v) => out.interpretation.push({ k, v });
   const cut = (re) => { q = q.replace(re, ' '); };
 
@@ -223,6 +232,14 @@ export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now(
     if (out.apIssues) say('보기', '문제·주의만');
     cut(new RegExp(AP_TOPIC.source, 'g')); cut(new RegExp(AP_ISSUE.source, 'g'));
     cut(/(?:vcenter|브이센터|v센터)|백업|상태|(?<![가-힣])(?:것|한|된|있는|난|어때|어떤가요?)(?![가-힣])/g);
+  }
+
+  if (!out.topic && PATH_TOPIC.test(q)) {
+    out.topic = 'storpaths'; say('대상', 'ESXi 스토리지 경로(멀티패스)');
+    for (const [re, key, label] of PATH_KEY) if (!out.pathKey && re.test(q)) { out.pathKey = key; say('항목', label); }
+    if (!out.pathKey) say('항목', '끊김(문제·주의)');
+    cut(new RegExp(PATH_TOPIC.source, 'g')); cut(PATH_WORDS);
+    cut(/esxi|호스트|(?<![a-z])hosts?(?![a-z])|서버(?!\s*실)|(?<![가-힣])(?:된|난|있는|걸린|것|곳)(?![가-힣])/g);
   }
 
   if (!out.topic && DRIFT_TOPIC.test(q) && !VM_TOPIC.test(q)) {
