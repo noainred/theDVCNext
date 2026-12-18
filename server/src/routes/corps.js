@@ -206,10 +206,15 @@ export function corpsRouter(db) {
     const statuses = loadStatusMap(db, c.id);
     const t = now();
     const muted = mutedMap(db, c.id, t);
+    const hw = new Map(db.prepare('SELECT device_id, health, observed_at FROM device_hardware WHERE corp_id = ?').all(c.id).map((h) => [h.device_id, h]));
     res.json(rows.map((d) => {
       const out = deviceOut(d);
       const st = statuses.get(d.id) || null;
-      return { ...out, violations: evaluateDevice(out, policies), live: st, health: deviceHealth(st, resolve(out.tags), t), muted: muted.get(d.id) || null };
+      const h = hw.get(d.id);
+      return {
+        ...out, violations: evaluateDevice(out, policies), live: st, health: deviceHealth(st, resolve(out.tags), t), muted: muted.get(d.id) || null,
+        hardware: h ? { health: h.health, observedAt: h.observed_at } : null,
+      };
     }));
   }));
 
@@ -239,9 +244,16 @@ export function corpsRouter(db) {
     ).all(c.id, d.name);
     res.json({
       ...out, datacenter: dcOut(dc), violations: evaluateDevice(out, policies), live: st, health: deviceHealth(st, monitoring, t),
-      monitoring, muted: mutedMap(db, c.id, t).get(d.id) || null, history, events: deviceEvents(db, d.id), canManage: canManageDevices(req.user, c.id),
+      monitoring, muted: mutedMap(db, c.id, t).get(d.id) || null, hardware: hardwareOf(d.id), history, events: deviceEvents(db, d.id), canManage: canManageDevices(req.user, c.id),
     });
   }));
+
+  /** 최신 하드웨어(Redfish) — 없으면 null. 저장 JSON 이 깨졌으면 null(원문을 응답에 싣지 않는다). */
+  function hardwareOf(deviceId) {
+    const h = db.prepare('SELECT data, observed_at FROM device_hardware WHERE device_id = ?').get(deviceId);
+    if (!h) return null;
+    try { return { ...JSON.parse(h.data), observedAt: h.observed_at }; } catch { return null; }
+  }
 
   /** 요청 본문 → 장비 필드(부분 수정 시 cur 값을 기본으로). */
   function deviceInput(c, b, cur) {

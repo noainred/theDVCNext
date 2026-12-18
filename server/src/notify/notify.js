@@ -6,7 +6,7 @@
 import { KIND_LABEL } from '../edge/events.js';
 
 export const FORMATS = Object.freeze(['generic', 'slack', 'teams']);
-export const EVENT_KINDS = Object.freeze(['down', 'stale', 'breach:cpu', 'breach:memory', 'breach:disk']);
+export const EVENT_KINDS = Object.freeze(['down', 'stale', 'breach:cpu', 'breach:memory', 'breach:disk', 'hardware']);
 const BACKOFF_MIN = [1, 5, 15, 60];
 export const MAX_ATTEMPTS = 5;
 export const SEND_TIMEOUT_MS = 10000;

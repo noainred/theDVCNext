@@ -7,6 +7,14 @@ import { TagFilter } from './Tags.jsx';
 
 export const RANGES = [['1h', '1시간'], ['6h', '6시간'], ['24h', '24시간'], ['7d', '7일'], ['30d', '30일']];
 const CHARTS = [['cpu', 'CPU'], ['memory', '메모리'], ['disk', '디스크']];
+// 하드웨어(Redfish) 지표 — 값이 있을 때만 그린다. 축 상한은 최대값을 보기 좋은 수로 올림.
+const HW = [['temp', '최고 온도', '°C'], ['power', '소비 전력', 'W']];
+export function niceMax(v) {
+  if (!(v > 0)) return 100;
+  const p = 10 ** Math.floor(Math.log10(v));
+  for (const m of [1, 2, 2.5, 5, 10]) if (v * 1.1 <= m * p) return m * p;
+  return 10 * p;
+}
 
 function RangePicker({ value, onChange }) {
   return (
@@ -41,6 +49,13 @@ function Charts({ data, withAvailability }) {
         <TrendChart
           key={k} title={t} points={data.points} valueKey={k} maxKey={`${k}Max`} threshold={data.thresholds?.[k]}
           resolutionSec={data.resolutionSec} hover={hover} onHover={setHover} summary={sum(k)} gap={data.gapBuckets}
+        />
+      ))}
+      {withAvailability && HW.filter(([k]) => s?.[k]?.samples > 0).map(([k, t, unit]) => (
+        <TrendChart
+          key={k} title={t} points={data.points} valueKey={k} maxKey={`${k}Max`} unit={unit} yMax={niceMax(s[k].max)}
+          resolutionSec={data.resolutionSec} hover={hover} onHover={setHover} gap={data.gapBuckets}
+          summary={`평균 ${s[k].avg}${unit} · 최대 ${s[k].max}${unit}`}
         />
       ))}
       {withAvailability && (

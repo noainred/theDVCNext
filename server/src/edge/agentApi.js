@@ -15,6 +15,26 @@ import { colToTags } from '../tags.js';
 import { wrap, bad, HttpError } from '../validate.js';
 
 export const MAX_REPORT_DEVICES = 20000;
+const HW_HEALTH = new Set(['ok', 'warning', 'critical']);
+const HW_KINDS = new Set(['temp', 'fan', 'psu', 'drive', 'controller', 'cpu', 'memory']);
+const MAX_HW_COMPONENTS = 200;
+const hs = (v) => (HW_HEALTH.has(v) ? v : null);
+const s64 = (v, n = 64) => (typeof v === 'string' ? v.slice(0, n) : null);
+const inRange = (v, lo, hi) => { const n = numOrNull(v); return n === null || n < lo || n > hi ? null : n; };
+
+/** 엣지가 보낸 하드웨어 요약 정제 — 아는 필드만, 상한, 문자열 수치는 수로, 범위 밖은 null. */
+export function sanitizeHardware(h) {
+  if (!h || typeof h !== 'object' || Array.isArray(h)) return null;
+  const comps = Array.isArray(h.components) ? h.components.slice(0, MAX_HW_COMPONENTS) : [];
+  return {
+    health: hs(h.health), powerState: s64(h.powerState, 16), manufacturer: s64(h.manufacturer), model: s64(h.model), serial: s64(h.serial),
+    bios: s64(h.bios), bmcFirmware: s64(h.bmcFirmware), cpuCount: inRange(h.cpuCount, 0, 4096), memoryGiB: inRange(h.memoryGiB, 0, 1e6),
+    powerWatts: inRange(h.powerWatts, 0, 100000), maxTempC: inRange(h.maxTempC, -50, 200), partial: h.partial === true,
+    components: comps.filter((c) => c && typeof c === 'object' && HW_KINDS.has(c.kind)).map((c) => ({
+      kind: c.kind, name: s64(c.name) || c.kind, health: hs(c.health), reading: inRange(c.reading, -1e6, 1e7), unit: s64(c.unit, 12), threshold: inRange(c.threshold, -1e6, 1e7),
+    })),
+  };
+}
 const STATES = new Set(['up', 'down', 'unknown']);
 const AGENT_RE = /^Agent\s+(\S+)$/;
 
@@ -55,6 +75,7 @@ export function sanitizeReport(body, knownNames, receivedAt) {
       memory: pctOrNull(d.memory),
       disk: pctOrNull(d.disk),
       detail: typeof d.detail === 'string' ? d.detail.slice(0, 200) : '',
+      hardware: sanitizeHardware(d.hardware),
     });
   }
   return { observedAt, items: out, unknownNames, invalid };
@@ -103,6 +124,11 @@ export function agentApiRouter(db) {
     const prevObs = new Map(db.prepare('SELECT device_id, observed_at FROM device_status WHERE corp_id = ?').all(c.id).map((r) => [r.device_id, r.observed_at]));
     const resolve = monitoringFor(policiesForCorp(db, c.id));
     let ev = { opened: 0, closed: 0, held: 0 };
+    const hwUp = db.prepare(
+      `INSERT INTO device_hardware (device_id, corp_id, health, data, observed_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (device_id) DO UPDATE SET health = excluded.health, data = excluded.data, observed_at = excluded.observed_at
+       WHERE excluded.observed_at >= device_hardware.observed_at`,
+    );
     const addRollup = rollupWriter(db);
     let rolled = 0;
     tx(db, () => {
@@ -112,6 +138,7 @@ export function agentApiRouter(db) {
         // 더 새 관측일 때만 추이에 누적(같은 보고 재전송·늦게 온 옛 보고를 두 번 세지 않는다).
         // 같은 시각 재전송은 device_status 갱신은 되지만(>=) 추이에는 한 번만 — 이전 관측 시각과 비교한다.
         if (changed && (prevObs.get(id) ?? -1) < rep.observedAt) { addRollup(id, c.id, s, rep.observedAt); rolled += 1; }
+        if (s.hardware) hwUp.run(id, c.id, s.hardware.health, JSON.stringify(s.hardware), rep.observedAt);
         counts[s.state] += 1;
       }
       ev = applyEvents(db, c.id, rep.items, devices, resolve, rep.observedAt);

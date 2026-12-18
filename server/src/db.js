@@ -142,10 +142,21 @@ CREATE TABLE IF NOT EXISTS metrics_rollup (
   mem_sum REAL NOT NULL DEFAULT 0, mem_n INTEGER NOT NULL DEFAULT 0, mem_max REAL,
   disk_sum REAL NOT NULL DEFAULT 0, disk_n INTEGER NOT NULL DEFAULT 0, disk_max REAL,
   up_n INTEGER NOT NULL DEFAULT 0, down_n INTEGER NOT NULL DEFAULT 0, unknown_n INTEGER NOT NULL DEFAULT 0,
+  temp_sum REAL NOT NULL DEFAULT 0, temp_n INTEGER NOT NULL DEFAULT 0, temp_max REAL,
+  power_sum REAL NOT NULL DEFAULT 0, power_n INTEGER NOT NULL DEFAULT 0, power_max REAL,
   PRIMARY KEY (device_id, res, bucket)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_metrics_corp ON metrics_rollup(corp_id, res, bucket);
 CREATE INDEX IF NOT EXISTS idx_metrics_prune ON metrics_rollup(res, bucket);
+-- 서버 하드웨어(Redfish) 최신값 — 장비별 하나. data 는 정제된 JSON(부속 목록 포함).
+CREATE TABLE IF NOT EXISTS device_hardware (
+  device_id INTEGER PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+  corp_id INTEGER NOT NULL,
+  health TEXT,
+  data TEXT NOT NULL,
+  observed_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_device_hardware_corp ON device_hardware(corp_id);
 -- 장애 이벤트 — 상태가 바뀐 순간(발생)과 돌아온 순간(복구). ended_at 이 NULL 이면 열린 이벤트.
 CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -247,6 +258,11 @@ export function openDb(file = ':memory:') {
 function migrate(db) {
   const has = (table, col) => db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col);
   if (!has('devices', 'tags')) db.exec("ALTER TABLE devices ADD COLUMN tags TEXT NOT NULL DEFAULT ''");
+  if (!has('metrics_rollup', 'temp_sum')) {
+    db.exec(`ALTER TABLE metrics_rollup ADD COLUMN temp_sum REAL NOT NULL DEFAULT 0; ALTER TABLE metrics_rollup ADD COLUMN temp_n INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE metrics_rollup ADD COLUMN temp_max REAL; ALTER TABLE metrics_rollup ADD COLUMN power_sum REAL NOT NULL DEFAULT 0;
+      ALTER TABLE metrics_rollup ADD COLUMN power_n INTEGER NOT NULL DEFAULT 0; ALTER TABLE metrics_rollup ADD COLUMN power_max REAL;`);
+  }
   if (!has('events', 'muted')) db.exec('ALTER TABLE events ADD COLUMN muted INTEGER NOT NULL DEFAULT 0');
 }
 

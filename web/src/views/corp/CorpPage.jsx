@@ -58,6 +58,7 @@ function reasons(d) {
   if (d.health.state === 'down') out.push(d.live?.detail || '응답 없음');
   if (d.health.state === 'stale') out.push('엣지 보고가 끊김');
   for (const b of d.health.breaches) out.push(`${METRIC[b.metric]} ${b.value}% ≥ ${b.threshold}%`);
+  if (d.hardware && (d.hardware.health === 'warning' || d.hardware.health === 'critical')) out.push(`하드웨어 ${d.hardware.health === 'critical' ? '심각' : '경고'}`);
   for (const v of d.violations) out.push(v.message);
   return out;
 }
@@ -82,8 +83,10 @@ function CorpOverview({ corp }) {
   const all = counts(devices);
   const breaching = devices.filter((d) => d.health.breaches.length).length;
   const violating = devices.filter((d) => d.violations.length).length;
+  const hwBad = (d) => d.hardware && (d.hardware.health === 'warning' || d.hardware.health === 'critical');
+  const hardwareBad = devices.filter(hwBad).length;
   const attention = devices
-    .filter((d) => d.health.state === 'down' || d.health.state === 'stale' || d.health.breaches.length || d.violations.length)
+    .filter((d) => d.health.state === 'down' || d.health.state === 'stale' || d.health.breaches.length || d.violations.length || hwBad(d))
     .sort((a, b) => ({ down: 0, stale: 1 }[a.health.state] ?? 2) - ({ down: 0, stale: 1 }[b.health.state] ?? 2));
   const dcCode = (id) => dcs.find((d) => d.id === id)?.code || '—';
 
@@ -96,6 +99,7 @@ function CorpOverview({ corp }) {
         <Stat label="장애" value={all.down} tone={all.down ? 'bad' : ''} />
         <Stat label="보고 끊김" value={all.stale} tone={all.stale ? 'warn' : ''} />
         <Stat label="임계치 초과" value={breaching} tone={breaching ? 'warn' : ''} />
+        <Stat label="하드웨어 이상" value={hardwareBad} tone={hardwareBad ? 'bad' : ''} />
         <Stat label="정책 위반" value={violating} tone={violating ? 'warn' : ''} />
       </div>
       <Card
@@ -134,7 +138,7 @@ function CorpOverview({ corp }) {
         <Table
           rows={attention}
           limit={20}
-          empty="장애·보고 끊김·임계치 초과·정책 위반 장비가 없습니다."
+          empty="장애·보고 끊김·임계치 초과·하드웨어 이상·정책 위반 장비가 없습니다."
           columns={[
             { key: 'name', title: '이름', render: (d) => <a href={`#/corps/${corp.id}/devices/${d.id}`}>{d.name}</a> },
             { key: 'type', title: '종류', render: (d) => label(d.type) },
