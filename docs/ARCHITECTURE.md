@@ -706,6 +706,10 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
 - API(조회 범위 = 법인 조회 규칙, `corpId` 가 범위 밖이면 404, 읽기 전용 API 키 허용): `GET /api/compute/summary` · `GET /api/compute/vcenters` · `GET /api/compute/vcenters/:id`(vCenter 가 아니거나 볼 수 없으면 404) · `GET /api/compute/servers?corpId=&datacenterId=`.
 - VM 칸 배치는 VM 목록(엣지 0.4.0+)의 호스트 이름과 클러스터 보고(0.5.0+)의 호스트 이름을 맞춰 정합니다 — 실 vCenter 에서는 아직 확인하지 않았습니다(합성 데모·테스트만).
 
+- 호스트를 빼면?(`compute/whatif.js`, `GET /api/compute/vcenters/:id/whatif?hosts=a,b` — 최대 32대, 조회만): 가상화 탭 호스트 칸의 '빼 보기' 로 고른 호스트가 장애·유지보수로 빠질 때
+  옮겨야 할 켜진 VM(vCPU·메모리) · 클러스터별 남는 일하는 호스트로 지금 사용량을 받을 때 사용률(추정, N+1 과 같은 기준 — HA 예약·DRS 규칙 미반영, 남는 호스트 없으면 '옮길 곳 없음') ·
+  서비스 역할별 멈춤(켜진 VM 이 모두 고른 호스트 위)/줄어듦 · 서비스 없는 켜진 VM 수 · HA 꺼짐 메모. 소속 판정은 services.js membership 하나.
+
 ## 서비스 (`server/src/service/`, 컴퓨팅 › 서비스 `#/compute/services`)
 
 - 여러 종류의 서버(VM · 물리 서버 · 스토리지 · 스위치 …)를 업무 단위(서비스)로 묶어 한 화면에서 봅니다. 서비스는 법인 단위이고, 만들기·고치기는 그 법인 관리자·운영자(장비 쓰기와 같은 범위 — 중앙 역할만으로는 쓰기 없음), 보기는 법인 조회 규칙.

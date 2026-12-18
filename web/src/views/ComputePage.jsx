@@ -106,12 +106,12 @@ function ClusterChips({ c }) {
   );
 }
 
-function HostCard({ h, corpId, focus, picked, onPick, mode, services }) {
+function HostCard({ h, corpId, focus, picked, onPick, mode, services, isOut, onOut }) {
   const dimOf = (m) => (focus === null ? false : mode === 'svc' ? (focus === 'none' ? m.svc !== null : m.svc !== focus) : focus !== m.tone);
   const tag = h.maintenance ? <span className="badge warn">유지보수</span> : h.connection && h.connection !== 'connected' ? <span className="badge bad">{h.connection}</span>
     : h.cores ? <span className="muted small">{h.cores}코어 · {gb(h.memTotalMb)}</span> : null;
   return (
-    <div className={`cmp-host ${h.maintenance ? 'maint' : ''}`}>
+    <div className={`cmp-host ${h.maintenance ? 'maint' : ''} ${isOut ? 'out' : ''}`}>
       <div className="cmp-host-h">
         {h.deviceId ? <a href={`#/corps/${corpId}/devices/${h.deviceId}`} title="장비 상세"><b>{h.name}</b></a> : <b>{h.name}</b>}
         {tag}
@@ -124,7 +124,58 @@ function HostCard({ h, corpId, focus, picked, onPick, mode, services }) {
             aria-label={`${m.name} · ${mode === 'svc' ? services.find((x) => x.id === m.svc)?.name || '서비스 없음' : TONE_LABEL[m.tone]}`} title={m.name} onClick={() => onPick(picked === m.key ? null : m.key)} />
         ))}
       </div>
-      <div className="muted small">{h.maintenance && h.vmsOn ? <span className="warn-text-inline">유지보수인데 켜진 VM {h.vmsOn}대</span> : `VM ${h.vms.length}대 · 켜짐 ${h.vmsOn} · vCPU ${h.vcpuOn}`}</div>
+      <div className="muted small cmp-host-f">
+        <span>{h.maintenance && h.vmsOn ? <span className="warn-text-inline">유지보수인데 켜진 VM {h.vmsOn}대</span> : `VM ${h.vms.length}대 · 켜짐 ${h.vmsOn} · vCPU ${h.vcpuOn}`}</span>
+        <button type="button" className={`cmp-out-btn ${isOut ? 'on' : ''}`} aria-pressed={isOut} onClick={() => onOut(h.name)} title="이 호스트가 장애·유지보수로 빠지면 무엇이 영향을 받는지 미리 봅니다">{isOut ? '빼 봄 ✓' : '빼 보기'}</button>
+      </div>
+    </div>
+  );
+}
+
+const WI_CLUSTER = { ok: ['여유 있음', 'good'], tight: ['빠듯함', 'warn'], over: ['부족', 'bad'], none: ['옮길 곳 없음', 'bad'], unknown: ['판단 못 함', ''] };
+function AfterBar({ label, v }) {
+  if (!v) return <div className="wi-bar"><span className="small muted">{label} —</span></div>;
+  const tone = v.after === null || v.after > 100 ? 'bad' : v.after > 90 ? 'warn' : 'ok';
+  return (
+    <div className="wi-bar">
+      <span className="small">{label} {v.before}% → <b className={`wi-${tone}`}>{v.after === null ? '—' : `${v.after}%`}</b></span>
+      <span className="wi-track" aria-hidden="true"><i className={`wi-after t-${tone}`} style={{ width: `${Math.min(100, v.after ?? 100)}%` }} /><i className="wi-before" style={{ left: `calc(${Math.min(100, v.before)}% - 1px)` }} title="지금" /></span>
+    </div>
+  );
+}
+
+/** 호스트를 빼면? — 고른 호스트가 빠질 때 옮겨야 할 VM · 남는 용량(추정) · 멈추는 서비스 역할. 조회만. */
+function WhatIfPanel({ vcId, hosts, onClear }) {
+  const [d, err] = useLoad(`/api/compute/vcenters/${vcId}/whatif${q({ hosts: hosts.join(',') })}`);
+  return (
+    <div className="card wi">
+      <div className="cmp-side-h"><h3>호스트 {hosts.length}대를 빼면</h3><span className="grow" /><button type="button" className="link-btn small" onClick={onClear}>되돌리기</button></div>
+      <p className="muted small" style={{ marginTop: 0 }}>{hosts.join(', ')}</p>
+      <ErrorBox error={err} />
+      {!d ? !err && <div className="muted small">계산 중…</div> : (
+        <>
+          <div className="wi-kpi"><b>{n0(d.vms.on)}</b><span className="small muted">켜진 VM 이 옮겨가야 함 · vCPU {n0(d.vms.vcpuOn)} · 메모리 {n0(d.vms.memGbOn)}GB{d.vms.total > d.vms.on ? ` (꺼진 VM ${d.vms.total - d.vms.on}대 별도)` : ''}</span></div>
+          {d.clusters.map((c) => (
+            <div key={c.name} className="wi-cl">
+              <div className="wi-cl-h"><b>{c.name}</b><span className="muted small">남는 호스트 {c.left}/{c.hosts}</span><span className="grow" /><span className={`badge ${WI_CLUSTER[c.status][1]}`}>{WI_CLUSTER[c.status][0]}</span></div>
+              <AfterBar label="메모리" v={c.mem} />
+              <AfterBar label="CPU" v={c.cpu} />
+            </div>
+          ))}
+          <h4 className="wi-h4">영향 받는 서비스</h4>
+          {d.services.length ? d.services.map((x) => (
+            <div key={x.id} className="wi-svc">
+              <span className={`badge ${x.status === 'stop' ? 'bad' : 'warn'}`}>{x.status === 'stop' ? '멈추는 역할 있음' : '줄어듦'}</span>
+              <a href={`#/compute/services${q({ svc: x.id })}`}><b>{x.name}</b></a>
+              <span className="small wi-roles">{x.roles.map((r) => <span key={r.stem} className={r.status === 'stop' ? 'bad-text' : 'muted'} title={r.sample.join(', ')}>{r.label} {r.here}/{r.on}{r.status === 'stop' ? ' 멈춤' : ''}</span>)}</span>
+            </div>
+          )) : <p className="good-text small" style={{ margin: 0 }}>서비스에 든 켜진 VM 이 없습니다.</p>}
+          {d.looseOn > 0 && <p className="muted small" style={{ margin: '6px 0 0' }}>서비스에 들지 않은 켜진 VM {d.looseOn}대도 옮겨가야 합니다.</p>}
+          {d.notes.map((n, i) => <div key={i} className="cmp-check"><span className="cmp-dot l-warn" aria-hidden="true" /><span className="small">{n}</span></div>)}
+          {d.unknownHosts.length > 0 && <p className="muted small">이 vCenter 에서 모르는 호스트: {d.unknownHosts.join(', ')}</p>}
+          <p className="muted small" style={{ margin: '8px 0 0' }}>추정 — {d.vmSyncAt ? `VM 목록 ${fmtTime(d.vmSyncAt)} 기준, ` : ''}지금 사용량을 남는 호스트가 받는다고 본 값입니다(HA 예약·DRS 규칙은 반영하지 않음). 역할 = VM 이름에서 끝 번호를 뗀 것.</p>
+        </>
+      )}
     </div>
   );
 }
@@ -158,9 +209,11 @@ function VirtualTab({ corpId, vcId, onPick }) {
   const [focus, setFocus] = useState(null);
   const [mode, setMode] = useState('tone'); // VM 색: tone(상태) · svc(서비스)
   const [picked, setPicked] = useState(null);
-  const sideRef = useReveal(picked);
+  const [outHosts, setOutHosts] = useState([]);
+  const sideRef = useReveal(picked ?? (outHosts.length ? outHosts.join(',') : null));
   const [find, setFind] = useState('');
-  useEffect(() => { setPicked(null); setFocus(null); }, [cur]);
+  useEffect(() => { setPicked(null); setFocus(null); setOutHosts([]); }, [cur]);
+  const toggleOut = (name) => setOutHosts((xs) => (xs.includes(name) ? xs.filter((x) => x !== name) : [...xs, name].slice(0, 32)));
   const index = useMemo(() => {
     const m = new Map();
     for (const c of d?.clusters || []) for (const h of c.hosts) for (const v of h.vms) m.set(v.key, { vm: v, host: h.name, cluster: c.name });
@@ -227,17 +280,18 @@ function VirtualTab({ corpId, vcId, onPick }) {
                   <ClusterChips c={c} />
                 </header>
                 <div className="cmp-hosts">
-                  {c.hosts.map((h) => <HostCard key={h.name} h={h} corpId={d.vcenter.corpId} focus={focus} picked={picked} onPick={setPicked} mode={mode} services={services} />)}
+                  {c.hosts.map((h) => <HostCard key={h.name} h={h} corpId={d.vcenter.corpId} focus={focus} picked={picked} onPick={setPicked} mode={mode} services={services} isOut={outHosts.includes(h.name)} onOut={toggleOut} />)}
                 </div>
               </div>
             ))}
           </section>
           <aside className="cmp-side" ref={sideRef}>
+            {outHosts.length > 0 && <WhatIfPanel vcId={cur} hosts={outHosts} onClear={() => setOutHosts([])} />}
             <div className="card">
               {sel ? <VmDetail {...sel} services={services} /> : (
                 <>
                   <h3 style={{ marginTop: 0 }}>VM 칸을 눌러 보세요</h3>
-                  <p className="muted small" style={{ marginBottom: 0 }}>색 칩을 누르면 그 색 VM 만 밝아져 어느 호스트에 몰려 있는지 바로 보입니다. 호스트 이름을 누르면 장비 상세로 갑니다.</p>
+                  <p className="muted small" style={{ marginBottom: 0 }}>색 칩을 누르면 그 색 VM 만 밝아져 어느 호스트에 몰려 있는지 바로 보입니다. 호스트 이름을 누르면 장비 상세로, '빼 보기' 를 누르면 그 호스트가 빠질 때 영향을 미리 봅니다.</p>
                 </>
               )}
             </div>
