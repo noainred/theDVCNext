@@ -114,6 +114,18 @@ export function demoVms(names, seed, at) {
         ...(i % 6 === 1 ? { snapshots: 1 + (i % 3), oldestSnapshotAt: at - Math.round((1 + r * 20) * 86400000) } : { snapshots: 0 }),
       });
     }
+    // 둘째 법인 첫 vCenter 의 mgmt 클러스터(코어 32 × 2)에는 개발 VM 을 몰아 두어 과할당(vCPU 약 5:1)으로 보이게 한다.
+    if (seed === 1 && vi === 0) {
+      const mgmt = names.filter((n) => n.startsWith(`${prefix}-esx-`)).slice(4).filter((n) => n !== mh);
+      for (let i = 0; i < 36 && mgmt.length; i += 1) {
+        vms.push({
+          key: `${vc}-dev-${String(i).padStart(3, '0')}`, name: `${prefix}-dev-${String(i + 1).padStart(2, '0')}`,
+          power: 'on', host: mgmt[i % mgmt.length], cpu: 8, memMb: 8192, guestOs: 'Ubuntu Linux (64-bit)',
+          ip: `10.${seed + 1}.${180 + vi}.${10 + i}`, tools: 'guestToolsRunning', toolsVersion: 'guestToolsCurrent',
+          committedGb: 60, status: 'green', snapshots: 0,
+        });
+      }
+    }
     out[vc] = vms;
   }
   return out;

@@ -52,6 +52,8 @@ const DS_TOPIC = /데이터\s*스토어|(?<![a-z])datastores?(?![a-z])/;
 const DS_FULL = /가득\s*(?:찰|차는|참)|언제\s*(?:차|가득)|(?:용량\s*)?예측|(?<![a-z])(?:forecast|full)(?![a-z])/;
 const DS_WORDS = /용량\s*(?:부족|높은|많이\s*찬)|가득\s*찬|꽉\s*찬|접근\s*(?:불가|안\s*되는)|문제\s*(?:있는)?/g;
 const CL_TOPIC = /클러스터|n\s*\+\s*1|(?<![a-z])clusters?(?![a-z])/;
+// 과할당 — '클러스터' 가 없어도 이 낱말이면 클러스터 주제('VM' 이 붙으면 VM 주제가 먼저).
+const CL_OVER = /과\s*할당|오버\s*커밋|(?<![a-z])over\s*-?\s*commit(?:ted|ment)?(?![a-z])|vcpu\s*(?:비율|비|과다|많은)/;
 const CL_HA_OFF = /(?<![a-z])ha\s*(?:가\s*)?(?:꺼진|꺼져\s*있는|끈|꺼짐|안\s*켜진|미사용|off|disabled)/;
 const CL_WORDS = /여유\s*(?:없는|부족한?)|부족한?|모자란|빠듯한?|위험한?|버티지\s*못하는|장애\s*(?:시|나면)|호스트\s*1\s*대/g;
 const INFRA_ALL = /전체|모든|모두|(?<![a-z])all(?![a-z])/;
@@ -105,6 +107,10 @@ export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now(
   q = q.replace(/(?<=\s)(-?[a-z0-9][a-z0-9_.\-/]{0,40}:(?:\*|[a-z0-9_.\-/]{1,40}))(?=\s)/g, (m) => { out.tags.push(m); return ' '; });
   if (out.tags.length) say('태그', out.tags.join(' '));
 
+  // 과할당 낱말은 지표 낱말보다 먼저 뗀다 — 'vCPU 비율' 의 cpu 를 지표로 읽지 않게.
+  const overHit = CL_OVER.test(q);
+  if (overHit) cut(new RegExp(CL_OVER.source, 'g'));
+
   // 지표 조건: "cpu 80% 이상", "디스크 > 90", "메모리가 70 넘는", "cpu over 50"
   const condRe = new RegExp(`${METRIC_WORD}\\s*(?:사용률|사용량|usage)?\\s*(?:[이가은는]\\s*)?(>=|<=|>|<)?\\s*(\\d{1,4}(?:\\.\\d)?)\\s*(?:%|퍼센트|도|°c|w|와트)?\\s*(보다\\s*[가-힣]{1,2}|[가-힣a-z]{0,6})`, 'g');
   q = q.replace(condRe, (m, w, sym, num, tail) => {
@@ -137,10 +143,11 @@ export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now(
     for (const [re, power, label] of VM_POWER) if (!out.vmPower && re.test(q)) { out.vmPower = power; say('전원', label); cut(new RegExp(re.source, 'g')); }
     cut(/가상\s*머신|(?<![a-z])vms?(?![a-z])/g);
   }
-  if (!out.topic && (DS_TOPIC.test(q) || CL_TOPIC.test(q))) {
+  if (!out.topic && (DS_TOPIC.test(q) || CL_TOPIC.test(q) || overHit)) {
     const ds = DS_TOPIC.test(q);
     out.topic = ds ? 'datastores' : 'clusters'; say('대상', ds ? '데이터스토어' : '클러스터');
     if (ds && DS_FULL.test(q)) { out.infraMode = 'forecast'; say('보기', '90일 안에 가득 찰 예상, 가까운 순'); cut(new RegExp(DS_FULL.source, 'g')); }
+    if (!ds && overHit) { out.infraMode = 'overcommit'; say('보기', '과할당 많음(vCPU 4:1·메모리 100% 넘음), 큰 순'); cut(/(?<![가-힣])(?:된|많은|높은|심한|곳)(?![가-힣])/g); }
     if (!ds && CL_HA_OFF.test(q)) { out.haOff = true; say('조건', 'HA 꺼짐'); cut(new RegExp(CL_HA_OFF.source, 'g')); }
     if (!out.infraMode && (INFRA_ALL.test(q) || /정상/.test(q))) { out.infraMode = 'all'; say('보기', '전체'); cut(/정상/g); }
     if (!out.infraMode && !out.haOff) say('보기', ds ? '사용률 85% 이상·접근 불가' : 'N+1 부족·빠듯함·1대만 일함');

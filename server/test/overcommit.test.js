@@ -4,7 +4,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, seed } from './_helpers.js';
 import { parseObjects, summarize, clustersOf } from '../../edge/vcenter.js';
-import { overcommitOf, sanitizeClusters } from '../src/cluster/clusters.js';
+import { overcommitOf, overcommitScore, sanitizeClusters } from '../src/cluster/clusters.js';
+import { parseQuestion } from '../src/ask/parse.js';
 
 const H = (name, cores, memTotalMb, o = {}) => ({ name, connection: 'connected', maintenance: false, cores, memTotalMb, ...o });
 const L = (vcpu, vramMb, vms = 1, unknownCpu = 0, unknownMem = 0) => ({ vcpu, vramMb, vms, unknownCpu, unknownMem });
@@ -29,6 +30,19 @@ test('과할당 계산', () => {
   // 일하는 호스트 1대면 1대 장애 시는 없음
   o = overcommitOf([H('a', 32, 262144)], load, true);
   assert.deepEqual([o.vcpuRatioN1, o.vramPctN1], [null, null]);
+  // 참고 기준 대비 배수 — vCPU 6:1(1.5배)·메모리 50%(0.5배) → 1.5 · 모름은 null
+  assert.equal(overcommitScore({ known: true, vcpuRatio: 6, vramPct: 50 }), 1.5);
+  assert.equal(overcommitScore({ known: true, vcpuRatio: null, vramPct: 120 }), 1.2);
+  assert.equal(overcommitScore({ known: false }), null);
+});
+
+test('질문 해석 — 과할당', () => {
+  for (const q of ['과할당 클러스터', '오버커밋된 곳', 'vCPU 비율 높은 클러스터', 'overcommitted clusters']) {
+    const p = parseQuestion(q);
+    assert.deepEqual([p.topic, p.infraMode, p.unknown], ['clusters', 'overcommit', []], q);
+  }
+  assert.equal(parseQuestion('kr 과할당 클러스터 몇 곳').count, true);
+  assert.equal(parseQuestion('N+1 부족 클러스터').infraMode, null); // 기존 해석은 그대로
 });
 
 test('엣지가 클러스터 호스트에 코어 수를 싣고, 중앙은 정수만 받는다', () => {
@@ -62,5 +76,23 @@ test('API — 목록·vCenter 상세에 과할당, VM 목록 전에는 모름', 
     assert.deepEqual([row.overcommit.vcpu, row.overcommit.vcpuRatio, row.overcommit.vcpuRatioN1, row.overcommit.vramPct, row.overcommit.vramPctN1, row.overcommit.vmsOn, row.overcommit.high], [72, 2.25, 4.5, 75, 150, 2, false]);
     const d = (await t.call(tok.krview, 'GET', `/api/corps/${kr.id}/devices/${vc}`)).body;
     assert.equal(d.clusters[0].overcommit.vcpuRatio, 2.25);
+    // 아직 기준(4:1·100%) 아래 — 과할당 찾기는 비고, 용량 요약도 0
+    assert.deepEqual((await t.call(tok.krview, 'GET', '/api/clusters?overcommit=1')).body.rows, []);
+    assert.equal((await t.call(tok.krview, 'GET', '/api/capacity/summary')).body.totals.clusters.overcommit, 0);
+
+    // 둘째 클러스터(코어 8 × 2) 에 VM 을 더 얹어 6:1 — 과할당 찾기·용량 요약·질문에 나온다, 큰 순
+    const small = ['c', 'd'].map((n) => ({ name: `esx-${n}`, connection: 'connected', maintenance: false, cores: 8, cpuTotal: 20000, cpuUsed: 5000, memTotalMb: 65536, memUsedMb: 30000 }));
+    assert.equal(await post('report', { collectedAt: Date.now(), devices: [{ name: 'kr-vc-01', state: 'up', clusters: [{ key: 'domain-c1', name: 'prod', ha: true, hosts }, { key: 'domain-c2', name: 'dev', ha: true, hosts: small }] }] }), 200);
+    assert.equal(await post('vms', { vcenter: 'kr-vc-01', vms: [vm(1, 'esx-a', 'on', 40, 131072), vm(2, 'esx-b', 'on', 32, 65536), vm(5, 'esx-c', 'on', 48, 16384), vm(6, 'esx-d', 'on', 48, 16384)] }), 200);
+    let list = (await t.call(tok.krview, 'GET', '/api/clusters?overcommit=1')).body;
+    assert.deepEqual([list.matched, list.rows.map((c) => [c.name, c.overcommit.vcpuRatio, c.overcommit.high])], [1, [['dev', 6, true]]]);
+    const cap = (await t.call(tok.krview, 'GET', '/api/capacity/summary')).body;
+    assert.deepEqual([cap.totals.clusters.overcommit, cap.corps.find((c) => c.corpId === kr.id).clusters.overcommit], [1, 1]);
+    const a = (await t.call(tok.krview, 'POST', '/api/ask', { q: '과할당 클러스터' })).body;
+    assert.deepEqual([a.topic, a.total, a.rows.map((r) => r.name)], ['clusters', 1, ['dev']]);
+    // 범위 밖 법인 사용자에게는 보이지 않는다
+    list = (await t.call(tok.usadmin, 'GET', '/api/clusters?overcommit=1')).body;
+    assert.deepEqual(list.rows, []);
+    assert.equal((await t.call(tok.usadmin, 'GET', '/api/capacity/summary')).body.totals.clusters.overcommit, 0);
   } finally { await t.close(); }
 });

@@ -142,6 +142,22 @@ export function vmLoad(db, vcenterIds) {
   return { by, synced };
 }
 
+/** 과할당 정도 — 참고 기준 대비 가장 큰 배수(vCPU 비율 ÷ 4, 메모리 % ÷ 100). 판단할 수 없으면 null. 1 넘으면 '많음'. */
+export function overcommitScore(oc) {
+  if (!oc?.known) return null;
+  const xs = [oc.vcpuRatio === null ? null : oc.vcpuRatio / VCPU_RATIO_WARN, oc.vramPct === null ? null : oc.vramPct / VRAM_PCT_WARN].filter((x) => x !== null);
+  return xs.length ? Math.max(...xs) : null;
+}
+
+/** 법인별 과할당 많은 클러스터 수 — Map(corpId → 수). 은퇴한 vCenter 제외. */
+export function overcommitCounts(db, corpIds) {
+  const rows = db.prepare(`SELECT c.corp_id, c.vcenter_id, c.hosts_json FROM clusters c JOIN devices v ON v.id = c.vcenter_id
+    WHERE v.status != 'retired' AND c.corp_id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(corpIds));
+  const out = new Map();
+  for (const { r, oc } of withOvercommit(db, rows)) if (oc.known && oc.high) out.set(r.corp_id, (out.get(r.corp_id) || 0) + 1);
+  return out;
+}
+
 /** 클러스터 행들(hosts_json 포함)에 과할당을 붙인다. */
 function withOvercommit(db, rows) {
   if (!rows.length) return rows;
@@ -163,6 +179,7 @@ export function clusterWriter(db, corpId) {
   };
 }
 
+const OVERCOMMIT_SCAN = 5000; // 과할당 찾기에서 계산해 볼 클러스터 상한(30 vCenter 규모의 수십 배)
 const ORDER = "CASE c.status WHEN 'over' THEN 0 WHEN 'tight' THEN 1 WHEN 'single' THEN 2 WHEN 'unknown' THEN 3 ELSE 4 END, MAX(COALESCE(c.mem_n1, 0), COALESCE(c.cpu_n1, 0)) DESC, c.name";
 const nb = (v) => (v === null ? null : v === 1);
 const clOut = (r, withHosts, overcommit = null) => ({
@@ -198,7 +215,7 @@ export function hostClusters(db, corpId, hostName) {
  * 조회 범위의 클러스터 — corpIds null = 전체. 요약 수는 범위 전체 기준, matched 는 거른 뒤 수.
  * 거르기: status(상태 목록) · haOff(HA 꺼짐만) · datacenterIds(vCenter 의 데이터센터) · name(클러스터·vCenter 이름 일부).
  */
-export function listClusters(db, corpIds, { status = null, haOff = false, datacenterIds = [], name = null, limit = 50 } = {}) {
+export function listClusters(db, corpIds, { status = null, haOff = false, datacenterIds = [], name = null, overcommit = false, limit = 50 } = {}) {
   const where = ["v.status != 'retired'"];
   const args = [];
   if (corpIds !== null) { where.push('c.corp_id IN (SELECT value FROM json_each(?))'); args.push(JSON.stringify(corpIds)); }
@@ -211,6 +228,14 @@ export function listClusters(db, corpIds, { status = null, haOff = false, datace
   if (haOff) w.push('c.ha = 0');
   if (datacenterIds.length) { w.push('v.datacenter_id IN (SELECT value FROM json_each(?))'); a.push(JSON.stringify(datacenterIds)); }
   if (name) { w.push("(instr(lower(c.name), ?) > 0 OR instr(lower(v.name), ?) > 0)"); a.push(name.toLowerCase(), name.toLowerCase()); }
+  const SEL = `SELECT c.*, v.name AS vcenter_name, k.code AS corp_code, d.code AS dc_code ${FROM} WHERE ${w.join(' AND ')}`;
+  if (overcommit) {
+    // 과할당은 저장하지 않고 VM 목록에서 계산하므로, 거른 클러스터 전부를 계산한 뒤 많은 것만 — 참고 기준 대비 큰 순.
+    const all = outAll(db, db.prepare(`${SEL} ORDER BY ${ORDER} LIMIT ${OVERCOMMIT_SCAN}`).all(...a), false)
+      .filter((c) => c.overcommit.known && c.overcommit.high)
+      .sort((x, y) => overcommitScore(y.overcommit) - overcommitScore(x.overcommit));
+    return { summary, matched: all.length, rows: all.slice(0, limit) };
+  }
   const matched = db.prepare(`SELECT COUNT(*) AS n ${FROM} WHERE ${w.join(' AND ')}`).get(...a).n;
   const rows = outAll(db, db.prepare(`SELECT c.*, v.name AS vcenter_name, k.code AS corp_code, d.code AS dc_code ${FROM} WHERE ${w.join(' AND ')} ORDER BY ${ORDER} LIMIT ?`).all(...a, limit), false);
   return { summary, matched, rows };
