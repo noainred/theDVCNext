@@ -7,6 +7,7 @@
 //   용량을 모르는 데이터스토어는 넘은 것으로도 정상으로도 세지 않는다.
 import { numOrNull } from '../numOrNull.js';
 import { linreg } from '../insight/insights.js';
+import { dailyPoints, addProjection, firstDay } from '../util/dailyTrend.js';
 
 export const DEFAULT_DATASTORE_PCT = 85;
 export const MAX_DATASTORES = 2000;
@@ -174,4 +175,20 @@ export function asDeviceForecasts(db, list) {
   const names = new Map(db.prepare(`SELECT vcenter_id, ds_key, name FROM datastores WHERE vcenter_id IN (SELECT value FROM json_each(?))`)
     .all(JSON.stringify([...new Set(list.map((f) => f.vcenterId))])).map((r) => [`${r.vcenter_id}|${r.ds_key}`, r.name]));
   return list.map((f) => ({ deviceId: f.vcenterId, metric: `ds:${names.get(`${f.vcenterId}|${f.key}`) || f.key}`, current: f.current, slopePerDay: f.slopePerDay, daysToFull: f.daysToFull, lastDay: f.lastDay }));
+}
+
+/**
+ * 데이터스토어 한 곳의 하루 최고 사용률 추이 — [오늘−days+1, 오늘] 하루 한 점(없는 날은 null) + 가득 참 예측이 있으면 추정선 proj(util/dailyTrend.js).
+ * → { name, days, points:[{ t, usedPct, proj? }], forecast:{ current, slopePerDay, r2, daysToFull } | null } | null(데이터스토어 없음)
+ */
+export function datastoreTrend(db, vcenterId, dsKey, days, at = Date.now()) {
+  const s = db.prepare('SELECT name FROM datastores WHERE vcenter_id = ? AND ds_key = ?').get(vcenterId, dsKey);
+  if (!s) return null;
+  const rows = new Map(db.prepare('SELECT day, used_pct FROM datastore_daily WHERE vcenter_id = ? AND ds_key = ? AND day >= ?')
+    .all(vcenterId, dsKey, firstDay(days, at)).map((r) => [r.day, r]));
+  const f = db.prepare('SELECT current, slope_per_day, r2, days_to_full FROM datastore_forecasts WHERE vcenter_id = ? AND ds_key = ?').get(vcenterId, dsKey);
+  const forecast = f ? { current: f.current, slopePerDay: f.slope_per_day, r2: f.r2, daysToFull: f.days_to_full } : null;
+  const points = dailyPoints(rows, days, at, (r) => ({ usedPct: r?.used_pct ?? null }));
+  if (forecast) addProjection(points, 'proj', forecast, { usedPct: null });
+  return { name: s.name, days, points, forecast };
 }

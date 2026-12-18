@@ -30,7 +30,8 @@ function stateOf(d) {
 export function DatastoreTable({ rows, warn = 85, showVcenter = false }) {
   return (
     <Table rows={rows} rowKey={(d) => `${d.vcenterId}-${d.key}`} empty="데이터스토어 정보가 없습니다." columns={[
-      { key: 'name', title: '데이터스토어', render: (d) => <><b>{d.name}</b>{d.type && <span className="muted small"> · {d.type}</span>}</> },
+      // 이름 → 컴퓨팅 › 가상화 그 vCenter 에서 이 데이터스토어 패널(추이·쓰는 VM)을 연 채로
+      { key: 'name', title: '데이터스토어', render: (d) => <><a href={`#/compute/virtual?vc=${d.vcenterId}&ds=${encodeURIComponent(d.key)}`} title="컴퓨팅 › 가상화에서 추이·쓰는 VM 보기"><b>{d.name}</b></a>{d.type && <span className="muted small"> · {d.type}</span>}</> },
       ...(showVcenter ? [{ key: 'vcenterName', title: 'vCenter', render: (d) => <><a href={`#/corps/${d.corpId}/devices/${d.vcenterId}`}>{d.vcenterName}</a> <span className="muted small">{d.corpCode}{d.datacenterCode ? ` › ${d.datacenterCode}` : ''}</span></> }] : []),
       { key: 'usedPct', title: '사용률', render: (d) => <UsedBar pct={d.usedPct} warn={warn} /> },
       { key: 'freeGb', title: '남은 양', render: (d) => tb(d.freeGb) },
