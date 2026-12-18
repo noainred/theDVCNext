@@ -99,7 +99,7 @@ export function metricsRouter(db) {
     if (!d) throw notFound();
     const spec = specOf(req.query);
     const out = deviceSeries(db, d.id, spec);
-    const cols = [['cpu', 'cpu_pct'], ['memory', 'memory_pct'], ['disk', 'disk_pct'], ['ready', 'cpu_ready_pct'], ['latency', 'disk_latency_ms'], ['net', 'net_mbps'], ['temp', 'temp_c'], ['power', 'power_w']];
+    const cols = [['cpu', 'cpu_pct'], ['memory', 'memory_pct'], ['disk', 'disk_pct'], ['ready', 'cpu_ready_pct'], ['latency', 'disk_latency_ms'], ['net', 'net_mbps'], ['temp', 'temp_c'], ['power', 'power_w'], ['inlet', 'inlet_c']];
     const header = ['ts_utc', ...cols.flatMap(([, n]) => [`${n}_avg`, `${n}_max`]), 'availability_pct'];
     const cell = (v) => (v === null || v === undefined ? '' : v);
     const rows = out.points.map((p) => [new Date(p.t).toISOString(), ...cols.flatMap(([m]) => [cell(p[m]), cell(p[`${m}Max`])]), cell(p.availability)]);

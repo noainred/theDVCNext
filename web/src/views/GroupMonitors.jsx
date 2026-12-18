@@ -7,7 +7,7 @@ import { exploreHref } from './ExplorePage.jsx';
 
 // 묶음 감시 — 법인·데이터센터·(법인 안) 장비 종류로 묶은 지표가 정한 시간 동안 임계를 넘으면 알림(알림 종류 '묶음 감시').
 // 전 법인 감시는 중앙 관리자, 법인 감시는 그 법인 관리자가 만든다. 미리보기로 지금 값과 지난 24시간에 울렸을 횟수를 본다.
-const METRICS = [['cpu', 'CPU', '%'], ['memory', '메모리', '%'], ['disk', '디스크', '%'], ['ready', 'CPU 준비율', '%'], ['latency', '디스크 지연', 'ms'], ['net', '네트워크', 'Mbps'], ['temp', '온도', '°C'], ['power', '전력', 'W']];
+const METRICS = [['cpu', 'CPU', '%'], ['memory', '메모리', '%'], ['disk', '디스크', '%'], ['ready', 'CPU 준비율', '%'], ['latency', '디스크 지연', 'ms'], ['net', '네트워크', 'Mbps'], ['inlet', '흡기 온도', '°C'], ['temp', '온도', '°C'], ['power', '전력', 'W']];
 const BYS = [['datacenter', '데이터센터'], ['corp', '법인'], ['type', '장비 종류(법인 안)']];
 const TYPES = ['vcenter', 'esxi_host', 'server', 'storage', 'network', 'san_switch', 'other'];
 const FORS = [5, 10, 15, 30, 60, 120, 240, 360];

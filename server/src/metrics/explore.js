@@ -14,7 +14,7 @@ import { tx } from '../db.js';
 export const ROW_BUDGET = 300000;
 export const MAX_SERIES = 8;
 export const MAX_GROUPS = 200;
-export const UNIT = { cpu: '%', memory: '%', disk: '%', ready: '%', temp: '°C', power: 'W', latency: 'ms', net: 'Mbps' };
+export const UNIT = { cpu: '%', memory: '%', disk: '%', ready: '%', temp: '°C', power: 'W', latency: 'ms', net: 'Mbps', inlet: '°C' };
 const NONE = '(없음)';
 const round1 = (x) => (x === null || x === undefined ? null : Math.round(x * 10) / 10);
 

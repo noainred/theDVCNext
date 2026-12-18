@@ -6,7 +6,7 @@ import MultiChart, { PALETTE, fmtVal } from '../components/MultiChart.jsx';
 
 // 지표 탐색 — 볼 수 있는 법인 안에서 지표를 법인·데이터센터·종류·태그 값·장비로 묶어 추이와 순위를 본다.
 // 상태는 주소(#/explore?…)에 두어 저장한 보기(☆)·링크로 그대로 다시 연다. 표의 묶음을 누르면 한 단계 좁혀 들어간다.
-const METRICS = [['cpu', 'CPU'], ['memory', '메모리'], ['disk', '디스크'], ['ready', 'CPU 준비율'], ['latency', '디스크 지연'], ['net', '네트워크'], ['temp', '온도'], ['power', '전력']];
+const METRICS = [['cpu', 'CPU'], ['memory', '메모리'], ['disk', '디스크'], ['ready', 'CPU 준비율'], ['latency', '디스크 지연'], ['net', '네트워크'], ['inlet', '흡기 온도'], ['temp', '온도'], ['power', '전력']];
 const BYS = [['corp', '법인'], ['datacenter', '데이터센터'], ['type', '장비 종류'], ['device', '장비'], ['tag', '태그 값']];
 const RANGES = [['1h', '1시간'], ['6h', '6시간'], ['24h', '24시간'], ['7d', '7일'], ['30d', '30일']];
 const TYPES = ['vcenter', 'esxi_host', 'server', 'storage', 'network', 'san_switch', 'other'];

@@ -21,7 +21,7 @@ export const MAX_MONITORS = 100;
 export const BYS = Object.freeze(['corp', 'datacenter', 'type']);
 export const STALE_MS = 24 * 3600000;
 export const TYPE_LABEL = Object.freeze({ vcenter: 'vCenter', esxi_host: 'ESXi 호스트', server: '서버', storage: '스토리지', network: '네트워크', san_switch: 'SAN 스위치', other: '기타' });
-export const METRIC_LABEL = Object.freeze({ cpu: 'CPU', memory: '메모리', disk: '디스크', ready: 'CPU 준비율', latency: '디스크 지연', net: '네트워크', temp: '온도', power: '전력' });
+export const METRIC_LABEL = Object.freeze({ cpu: 'CPU', memory: '메모리', disk: '디스크', ready: 'CPU 준비율', latency: '디스크 지연', net: '네트워크', temp: '온도', power: '전력', inlet: '흡기 온도' });
 const round1 = (x) => (x === null || x === undefined ? null : Math.round(x * 10) / 10);
 
 /** 행 → API 모양 */

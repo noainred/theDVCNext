@@ -16,7 +16,7 @@ export const MAX_DASHBOARDS = 20;
 export const MAX_WIDGETS = 12;
 export const MAX_SERIES = 8; // 범주 색 8개 — 9번째 색을 만들지 않는다
 export const DEVICE_METRICS = [...METRICS, ...PERF_METRICS, ...HW_METRICS];
-export const UNITS = { cpu: '%', memory: '%', disk: '%', ready: '%', latency: 'ms', net: 'Mbps', temp: '°C', power: 'W' };
+export const UNITS = { cpu: '%', memory: '%', disk: '%', ready: '%', latency: 'ms', net: 'Mbps', temp: '°C', power: 'W', inlet: '°C' };
 const RANGE_KEYS = Object.keys(RANGES);
 
 /** 위젯 목록 검증·정규화. 알 수 없는 필드는 버린다. 장비·법인이 user 에게 보이는지도 여기서 본다. */

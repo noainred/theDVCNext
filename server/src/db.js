@@ -148,6 +148,7 @@ CREATE TABLE IF NOT EXISTS metrics_rollup (
   rdy_sum REAL NOT NULL DEFAULT 0, rdy_n INTEGER NOT NULL DEFAULT 0, rdy_max REAL,
   lat_sum REAL NOT NULL DEFAULT 0, lat_n INTEGER NOT NULL DEFAULT 0, lat_max REAL,
   net_sum REAL NOT NULL DEFAULT 0, net_n INTEGER NOT NULL DEFAULT 0, net_max REAL,
+  inlet_sum REAL NOT NULL DEFAULT 0, inlet_n INTEGER NOT NULL DEFAULT 0, inlet_max REAL,
   PRIMARY KEY (device_id, res, bucket)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_metrics_corp ON metrics_rollup(corp_id, res, bucket);
@@ -169,6 +170,7 @@ CREATE TABLE IF NOT EXISTS metrics_group (
   rdy_sum REAL NOT NULL DEFAULT 0, rdy_n INTEGER NOT NULL DEFAULT 0, rdy_max REAL,
   lat_sum REAL NOT NULL DEFAULT 0, lat_n INTEGER NOT NULL DEFAULT 0, lat_max REAL,
   net_sum REAL NOT NULL DEFAULT 0, net_n INTEGER NOT NULL DEFAULT 0, net_max REAL,
+  inlet_sum REAL NOT NULL DEFAULT 0, inlet_n INTEGER NOT NULL DEFAULT 0, inlet_max REAL,
   PRIMARY KEY (res, bucket, corp_id, datacenter_id, type)
 ) WITHOUT ROWID;
 -- 묶음 롤업의 좁은 판 — 같은 값을 종류를 합쳐(법인·데이터센터) / 데이터센터를 합쳐(종류·법인) 둔다.
@@ -187,6 +189,7 @@ CREATE TABLE IF NOT EXISTS metrics_group_dc (
   rdy_sum REAL NOT NULL DEFAULT 0, rdy_n INTEGER NOT NULL DEFAULT 0, rdy_max REAL,
   lat_sum REAL NOT NULL DEFAULT 0, lat_n INTEGER NOT NULL DEFAULT 0, lat_max REAL,
   net_sum REAL NOT NULL DEFAULT 0, net_n INTEGER NOT NULL DEFAULT 0, net_max REAL,
+  inlet_sum REAL NOT NULL DEFAULT 0, inlet_n INTEGER NOT NULL DEFAULT 0, inlet_max REAL,
   PRIMARY KEY (res, bucket, corp_id, datacenter_id)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS metrics_group_type (
@@ -203,6 +206,7 @@ CREATE TABLE IF NOT EXISTS metrics_group_type (
   rdy_sum REAL NOT NULL DEFAULT 0, rdy_n INTEGER NOT NULL DEFAULT 0, rdy_max REAL,
   lat_sum REAL NOT NULL DEFAULT 0, lat_n INTEGER NOT NULL DEFAULT 0, lat_max REAL,
   net_sum REAL NOT NULL DEFAULT 0, net_n INTEGER NOT NULL DEFAULT 0, net_max REAL,
+  inlet_sum REAL NOT NULL DEFAULT 0, inlet_n INTEGER NOT NULL DEFAULT 0, inlet_max REAL,
   PRIMARY KEY (res, bucket, type, corp_id)
 ) WITHOUT ROWID;
 -- 묶음 감시 — 법인·데이터센터·종류별 묶음 지표(metrics_group)가 임계를 정한 시간 넘으면 알림. corp_id NULL = 전 법인(중앙 관리자).
@@ -888,7 +892,7 @@ function backfillGroupViews(db) {
   if (db.prepare('SELECT 1 FROM metrics_group_dc LIMIT 1').get() || db.prepare('SELECT 1 FROM metrics_group_type LIMIT 1').get()) return;
   if (!db.prepare('SELECT 1 FROM metrics_group LIMIT 1').get()) return;
   const valCols = ['cpu_sum', 'cpu_n', 'cpu_max', 'mem_sum', 'mem_n', 'mem_max', 'disk_sum', 'disk_n', 'disk_max', 'up_n', 'down_n', 'unknown_n',
-    ...['temp', 'power', 'rdy', 'lat', 'net'].flatMap((c) => [`${c}_sum`, `${c}_n`, `${c}_max`])];
+    ...['temp', 'power', 'rdy', 'lat', 'net', 'inlet'].flatMap((c) => [`${c}_sum`, `${c}_n`, `${c}_max`])];
   const agg = valCols.map((c) => (c.endsWith('_max') ? `MAX(${c})` : `SUM(${c})`)).join(', ');
   db.exec('BEGIN');
   try {
@@ -901,6 +905,10 @@ function backfillGroupViews(db) {
 /** 이미 만들어진 DB 에 나중에 생긴 열을 더한다(CREATE IF NOT EXISTS 는 열을 더하지 않는다). */
 function migrate(db) {
   const has = (table, col) => db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col);
+  // 흡기 온도(°C) — 롤업 네 표 모두. 좁은 판 채우기(backfillGroupViews)가 이 열을 읽으므로 그보다 먼저.
+  for (const t of ['metrics_rollup', 'metrics_group', 'metrics_group_dc', 'metrics_group_type']) {
+    if (!has(t, 'inlet_sum')) db.exec(`ALTER TABLE ${t} ADD COLUMN inlet_sum REAL NOT NULL DEFAULT 0; ALTER TABLE ${t} ADD COLUMN inlet_n INTEGER NOT NULL DEFAULT 0; ALTER TABLE ${t} ADD COLUMN inlet_max REAL;`);
+  }
   backfillGroupViews(db);
   if (!has('devices', 'tags')) db.exec("ALTER TABLE devices ADD COLUMN tags TEXT NOT NULL DEFAULT ''");
   // 수명 주기 — 보증 만료일·EOL(단종·지원 종료)일, 'YYYY-MM-DD' 또는 ''(모름).

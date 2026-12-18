@@ -3,8 +3,8 @@ import { get, fmtTime } from '../api.js';
 import Table from './Table.jsx';
 import { ago } from './health.jsx';
 
-const M = { cpu: 'CPU', memory: '메모리', disk: '디스크', temp: '온도', power: '전력' };
-const U = { cpu: '%', memory: '%', disk: '%', temp: '°C', power: 'W' };
+const M = { cpu: 'CPU', memory: '메모리', disk: '디스크', temp: '온도', power: '전력', inlet: '흡기 온도' };
+const U = { cpu: '%', memory: '%', disk: '%', temp: '°C', power: 'W', inlet: '°C' };
 const days = (d) => (d === null || d === undefined ? '—' : d === 0 ? '이미 넘음' : d < 1 ? '하루 안' : d > 365 ? '1년 넘게' : `${Math.round(d)}일 뒤`);
 
 export function AnomalyTable({ rows, showCorp = false, showDevice = true, limit = 10 }) {

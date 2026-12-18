@@ -6,7 +6,7 @@ import MultiChart, { PALETTE, fmtVal } from '../components/MultiChart.jsx';
 import { exploreHref } from './ExplorePage.jsx';
 
 // 사용자 정의 대시보드 — 개인 소유. 위젯 셋: 여러 장비 겹쳐 보기 · 법인(태그로 좁힌) 평균·최대 · 묶어 보기(지표 탐색과 같은 조건).
-const METRIC_LABEL = { cpu: 'CPU', memory: '메모리', disk: '디스크', ready: 'CPU 준비율', latency: '디스크 지연', net: '네트워크', temp: '온도', power: '전력' };
+const METRIC_LABEL = { cpu: 'CPU', memory: '메모리', disk: '디스크', ready: 'CPU 준비율', latency: '디스크 지연', net: '네트워크', temp: '온도', power: '전력', inlet: '흡기 온도' };
 const DEVICE_METRICS = Object.keys(METRIC_LABEL);
 const CORP_METRICS = ['cpu', 'memory', 'disk'];
 const RANGES = [['1h', '1시간'], ['6h', '6시간'], ['24h', '24시간'], ['7d', '7일'], ['30d', '30일']];

@@ -9,12 +9,12 @@ export const RES_1H = 3600;
 export const RETENTION_MS = { [RES_5M]: 3 * 86400000, [RES_1H]: 35 * 86400000 };
 export const RANGES = { '1h': 3600, '6h': 6 * 3600, '24h': 86400, '7d': 7 * 86400, '30d': 30 * 86400 };
 export const METRICS = ['cpu', 'memory', 'disk'];
-// 하드웨어(Redfish) 지표 — 단위가 % 가 아니라서 법인 상위 장비 기준에는 쓰지 않는다.
-export const HW_METRICS = ['temp', 'power'];
+// 하드웨어(Redfish) 지표 — 단위가 % 가 아니라서 법인 상위 장비 기준에는 쓰지 않는다. temp = 가장 높은 센서(대개 CPU), inlet = 흡기(°C, 랙 앞 공기).
+export const HW_METRICS = ['temp', 'power', 'inlet'];
 // vCenter 성능 카운터 — CPU 준비율(%) · 디스크 최대 지연(ms) · 네트워크(Mbps)
 export const PERF_METRICS = ['ready', 'latency', 'net'];
 export const ALL = [...METRICS, ...HW_METRICS, ...PERF_METRICS];
-export const COL = { cpu: 'cpu', memory: 'mem', disk: 'disk', temp: 'temp', power: 'power', ready: 'rdy', latency: 'lat', net: 'net' };
+export const COL = { cpu: 'cpu', memory: 'mem', disk: 'disk', temp: 'temp', power: 'power', ready: 'rdy', latency: 'lat', net: 'net', inlet: 'inlet' };
 
 /** 기간 → { res, from, to, buckets }. 시각은 초 단위 버킷 시작. */
 export function rangeSpec(range, nowMs = Date.now()) {
@@ -27,9 +27,9 @@ export function rangeSpec(range, nowMs = Date.now()) {
 }
 
 // 묶음 롤업 표 — 값 열은 같고 묶는 열만 다르다. of(corpId, meta) 는 그 표의 묶는 열 값(keys 순서).
-const GROUP_COLS = ['cpu', 'mem', 'disk', 'temp', 'power', 'rdy', 'lat', 'net'];
+const GROUP_COLS = ['cpu', 'mem', 'disk', 'temp', 'power', 'rdy', 'lat', 'net', 'inlet'];
 const VAL_COLS = ['cpu_sum', 'cpu_n', 'cpu_max', 'mem_sum', 'mem_n', 'mem_max', 'disk_sum', 'disk_n', 'disk_max', 'up_n', 'down_n', 'unknown_n',
-  ...['temp', 'power', 'rdy', 'lat', 'net'].flatMap((c) => [`${c}_sum`, `${c}_n`, `${c}_max`])];
+  ...['temp', 'power', 'rdy', 'lat', 'net', 'inlet'].flatMap((c) => [`${c}_sum`, `${c}_n`, `${c}_max`])];
 export const GROUP_TABLES = Object.freeze([
   { table: 'metrics_group', keys: ['corp_id', 'datacenter_id', 'type'], of: (c, m) => [c, m.datacenterId, m.type] },
   { table: 'metrics_group_dc', keys: ['corp_id', 'datacenter_id'], of: (c, m) => [c, m.datacenterId] },
@@ -49,8 +49,8 @@ export function groupTableFor(by, { datacenterId = null, type = null } = {}) {
 export function rollupWriter(db) {
   const stmt = db.prepare(`
     INSERT INTO metrics_rollup (device_id, res, bucket, corp_id, cpu_sum, cpu_n, cpu_max, mem_sum, mem_n, mem_max, disk_sum, disk_n, disk_max,
-      up_n, down_n, unknown_n, temp_sum, temp_n, temp_max, power_sum, power_n, power_max, rdy_sum, rdy_n, rdy_max, lat_sum, lat_n, lat_max, net_sum, net_n, net_max)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      up_n, down_n, unknown_n, temp_sum, temp_n, temp_max, power_sum, power_n, power_max, rdy_sum, rdy_n, rdy_max, lat_sum, lat_n, lat_max, net_sum, net_n, net_max, inlet_sum, inlet_n, inlet_max)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (device_id, res, bucket) DO UPDATE SET
       cpu_sum = cpu_sum + excluded.cpu_sum, cpu_n = cpu_n + excluded.cpu_n,
       cpu_max = CASE WHEN excluded.cpu_max IS NULL THEN cpu_max WHEN cpu_max IS NULL OR excluded.cpu_max > cpu_max THEN excluded.cpu_max ELSE cpu_max END,
@@ -68,7 +68,9 @@ export function rollupWriter(db) {
       lat_sum = lat_sum + excluded.lat_sum, lat_n = lat_n + excluded.lat_n,
       lat_max = CASE WHEN excluded.lat_max IS NULL THEN lat_max WHEN lat_max IS NULL OR excluded.lat_max > lat_max THEN excluded.lat_max ELSE lat_max END,
       net_sum = net_sum + excluded.net_sum, net_n = net_n + excluded.net_n,
-      net_max = CASE WHEN excluded.net_max IS NULL THEN net_max WHEN net_max IS NULL OR excluded.net_max > net_max THEN excluded.net_max ELSE net_max END`);
+      net_max = CASE WHEN excluded.net_max IS NULL THEN net_max WHEN net_max IS NULL OR excluded.net_max > net_max THEN excluded.net_max ELSE net_max END,
+      inlet_sum = inlet_sum + excluded.inlet_sum, inlet_n = inlet_n + excluded.inlet_n,
+      inlet_max = CASE WHEN excluded.inlet_max IS NULL THEN inlet_max WHEN inlet_max IS NULL OR excluded.inlet_max > inlet_max THEN excluded.inlet_max ELSE inlet_max END`);
   // 묶음(법인·데이터센터·종류) 롤업 — 같은 값을 같은 규칙으로 더한다(최대는 장비 값 중 최대).
   // 같은 값을 좁은 판 두 개(종류를 합친 법인·데이터센터 / 데이터센터를 합친 종류·법인)에도 쓴다 — 읽는 쪽이 묶는 단위에 맞는 표를 고른다.
   const groupStmts = GROUP_TABLES.map((g) => db.prepare(`
@@ -80,8 +82,8 @@ export function rollupWriter(db) {
       ${c}_max = CASE WHEN excluded.${c}_max IS NULL THEN ${c}_max WHEN ${c}_max IS NULL OR excluded.${c}_max > ${c}_max THEN excluded.${c}_max ELSE ${c}_max END`).join(',\n      ')}`));
   const v = (x) => (x === null || x === undefined ? [0, 0, null] : [x, 1, x]);
   // 묶음 값은 보고 하나 안에서 메모리로 먼저 합치고 flush() 때 묶음마다 한 번만 쓴다(장비마다 쓰면 보고가 느려진다).
-  // vals 자리: [cpu합,n,최대, mem…, disk…, up, down, unknown, temp…, power…, rdy…, lat…, net…] — 합·개수는 더하고 최대는 큰 값.
-  const MAX_AT = new Set([2, 5, 8, 14, 17, 20, 23, 26]);
+  // vals 자리: [cpu합,n,최대, mem…, disk…, up, down, unknown, temp…, power…, rdy…, lat…, net…, inlet…] — 합·개수는 더하고 최대는 큰 값.
+  const MAX_AT = new Set([2, 5, 8, 14, 17, 20, 23, 26, 29]);
   const pending = new Map();
   /** meta = { datacenterId, type } 를 주면 묶음 롤업에도 더한다(flush 를 불러야 써진다). */
   function add(deviceId, corpId, s, observedAtMs, meta = null) {
@@ -89,7 +91,8 @@ export function rollupWriter(db) {
     const vals = [...v(s.cpu), ...v(s.memory), ...v(s.disk),
       s.state === 'up' ? 1 : 0, s.state === 'down' ? 1 : 0, s.state === 'up' || s.state === 'down' ? 0 : 1,
       ...v(s.hardware?.maxTempC ?? null), ...v(s.hardware?.powerWatts ?? null),
-      ...v(s.perf?.cpuReadyPct ?? null), ...v(s.perf?.diskLatencyMs ?? null), ...v(s.perf?.netMbps ?? null)];
+      ...v(s.perf?.cpuReadyPct ?? null), ...v(s.perf?.diskLatencyMs ?? null), ...v(s.perf?.netMbps ?? null),
+      ...v(s.hardware?.inletC ?? null)];
     for (const res of [RES_5M, RES_1H]) {
       const bucket = Math.floor(sec / res) * res;
       stmt.run(deviceId, res, bucket, corpId, ...vals);

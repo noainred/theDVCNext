@@ -105,10 +105,11 @@ const VM_POWER = [
   [/켜진|켜져\s*있는|실행\s*중인|(?<![a-z])(?:powered\s*on|running)(?![a-z])/, 'on', '켜짐'],
   [/일시\s*중지|(?<![a-z])suspended(?![a-z])/, 'suspended', '일시 중지'],
 ];
-const METRIC_WORD = '(cpu|씨피유|메모리|memory|mem|ram|램|디스크|disk|온도|temp(?:erature)?|전력|power)';
-const METRIC_OF = (w) => (/cpu|씨피유/.test(w) ? 'cpu' : /메모리|memory|mem|ram|램/.test(w) ? 'memory' : /디스크|disk/.test(w) ? 'disk' : /온도|temp/.test(w) ? 'temp' : 'power');
-export const METRIC_LABEL = { cpu: 'CPU', memory: '메모리', disk: '디스크', temp: '온도', power: '전력' };
-const UNIT = { cpu: '%', memory: '%', disk: '%', temp: '°C', power: 'W' };
+// '흡기 온도'·'inlet' 은 '온도' 보다 먼저(흡기 = 랙 앞 공기, 온도 = 가장 높은 센서).
+const METRIC_WORD = '(흡기\\s*온도|흡기|inlet|cpu|씨피유|메모리|memory|mem|ram|램|디스크|disk|온도|temp(?:erature)?|전력|power)';
+const METRIC_OF = (w) => (/흡기|inlet/.test(w) ? 'inlet' : /cpu|씨피유/.test(w) ? 'cpu' : /메모리|memory|mem|ram|램/.test(w) ? 'memory' : /디스크|disk/.test(w) ? 'disk' : /온도|temp/.test(w) ? 'temp' : 'power');
+export const METRIC_LABEL = { cpu: 'CPU', memory: '메모리', disk: '디스크', temp: '온도', power: '전력', inlet: '흡기 온도' };
+const UNIT = { cpu: '%', memory: '%', disk: '%', temp: '°C', power: 'W', inlet: '°C' };
 const GE = /^(?:이상|넘[는은게어]?|초과|over|above|보다\s*(?:높|크|많))/;
 const LE = /^(?:이하|미만|아래|under|below|보다\s*(?:낮|작|적))/;
 

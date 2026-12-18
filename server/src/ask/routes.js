@@ -22,6 +22,7 @@ import { evaluateSlo } from '../slo/slo.js';
 import { corpStorage } from '../storage/storage.js';
 import { corpNetwork } from '../network/network.js';
 import { parseQuestion, MAX_LEN, RUNWAY_ASK_DAYS } from './parse.js';
+import { inletOf } from '../util/inlet.js';
 import { findDatastores } from '../datastore/datastores.js';
 import { listClusters, soonClusters } from '../cluster/clusters.js';
 import { effectiveWarrantySql } from '../warranty/warranty.js';
@@ -59,6 +60,7 @@ function deviceFilter(p) {
 
 function metricValue(d, m) {
   if (m === 'temp') return d.hw?.maxTempC ?? null;
+  if (m === 'inlet') return d.hw ? inletOf(d.hw) : null;
   if (m === 'power') return d.hw?.powerWatts ?? null;
   return d.live?.[m] ?? null;
 }
@@ -101,7 +103,7 @@ function askDevices(db, p, corps, dcCode) {
   return rows.map((x) => ({
     id: x.id, corpId: x.corpId, corpCode: x.corpCode, datacenterCode: x.datacenterCode, name: x.name, type: x.type, tags: x.tags,
     health: x.health.state, breaches: x.health.breaches, cpu: x.live?.cpu ?? null, memory: x.live?.memory ?? null, disk: x.live?.disk ?? null,
-    temp: x.hw?.maxTempC ?? null, power: x.hw?.powerWatts ?? null, hardwareHealth: x.hw?.health ?? null,
+    temp: x.hw?.maxTempC ?? null, inlet: x.hw ? inletOf(x.hw) : null, power: x.hw?.powerWatts ?? null, hardwareHealth: x.hw?.health ?? null,
     violations: x.violations?.map((v) => `[${v.policyName}] ${v.message}`) ?? undefined,
   }));
 }
