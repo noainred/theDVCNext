@@ -30,7 +30,7 @@ const when = (ms) => new Date(ms).toLocaleString('ko-KR', { month: 'numeric', da
 const windowTitle = (c) => (c.since ? `${new Date(c.since).toLocaleString('ko-KR')} ~ ${new Date(c.at).toLocaleString('ko-KR')} 사이에 바뀜(VM 목록을 받은 때 알게 됨)` : `${new Date(c.at).toLocaleString('ko-KR')} 에 알게 됨`);
 const linkable = (c) => c.kind !== 'removed' && c.kind !== 'many';
 
-/** rows: 서버 changeOut 모양. showVm = VM 이름 칸(VM 화면에서는 뺀다). corpCode: corpId → 코드(여러 법인일 때). */
+/** rows: 서버 changeOut 모양. showVm = VM 이름 칸(VM 화면에서는 뺀다). corpCode: corpId → 코드(여러 법인일 때) — 없으면 줄의 corpCode(질문 칸 답)를 쓴다. */
 export function ChangeList({ rows, showVm = true, corpCode = null }) {
   return (
     <ul className={`chg-list small ${showVm ? '' : 'no-vm'}`}>
@@ -39,7 +39,7 @@ export function ChangeList({ rows, showVm = true, corpCode = null }) {
           <span className="muted" title={windowTitle(c)}>{when(c.at)}</span>
           {showVm && (
             <span className="chg-vm">
-              {corpCode && <span className="badge">{corpCode(c.corpId)}</span>}
+              {(corpCode || c.corpCode) && <span className="badge">{corpCode ? corpCode(c.corpId) : c.corpCode}</span>}
               {linkable(c) ? <a href={`#/compute/vm${q({ vc: c.vcenterId, key: c.key })}`}>{c.name}</a> : <span>{c.name}</span>}
             </span>
           )}

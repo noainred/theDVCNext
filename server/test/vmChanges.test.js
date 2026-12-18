@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { startServer, seed } from './_helpers.js';
 import { diffVms, recordVmChanges, pruneVmChanges, MAX_PER_SYNC, KEEP_DAYS } from '../src/vms/changes.js';
 import { changesAround } from '../src/incident/changes.js';
+import { parseQuestion } from '../src/ask/parse.js';
 
 const DAY = 86400000;
 const P = (o) => ({ name: 'a', power: 'on', host_name: 'h1', cpu: 2, mem_mb: 4096, ds_keys: 'ds-1', ...o });
@@ -87,6 +88,17 @@ test('엣지 수신 → 기록 · VM 상세 · 목록 API(범위·필터) · 서
     const erp = (await t.call(tok.krop, 'POST', '/api/services', { corpId: kr.id, name: 'ERP', vmPatterns: ['erp-*'] })).body.id;
     assert.equal((await t.call(tok.krview, 'GET', `/api/services/${erp}`)).body.changes.total, 0);
 
+    // 질문 칸 — 'VM 변경'·'옮긴 VM'·'지워진 VM'·이름 조각, 범위 밖 법인은 안 보임
+    const ask = async (tk, q) => (await t.call(tk, 'POST', '/api/ask', { q })).body;
+    let a = await ask(tok.krview, '옮긴 VM');
+    assert.deepEqual([a.topic, a.total, a.rows[0].name, a.rows[0].corpCode], ['vmchanges', 1, 'shop-web-01', 'KR']);
+    assert.equal((await ask(tok.krview, 'VM 변경')).total, 5);
+    assert.deepEqual((await ask(tok.krview, '지워진 VM')).rows.map((x) => x.name), ['shop-web-02']);
+    a = await ask(tok.krview, 'web-03 VM 변경 기록');
+    assert.deepEqual(a.rows.map((x) => [x.name, x.kind]), [['shop-web-03', 'added'], ['shop-web-03', 'added']]);
+    assert.equal((await ask(tok.usadmin, 'VM 변경')).total, 0);
+    assert.match((await ask(tok.krview, '지워진 VM 몇 개')).text, /VM 변경은 1건/);
+
     // 사건 직전 변경 — 영향 호스트로 옮겨 온 VM · 새로 보인 VM
     const esx2 = t.db.prepare("SELECT id FROM devices WHERE name = 'kr-esx-02'").get().id;
     const esx1 = t.db.prepare("SELECT id FROM devices WHERE name = 'kr-esx-01'").get().id;
@@ -96,4 +108,19 @@ test('엣지 수신 → 기록 · VM 상세 · 목록 API(범위·필터) · 서
     assert.ok(vmLines.some(([id, title]) => id === esx1 && title === 'VM 목록에서 빠짐'));
     assert.ok(vmLines.some(([id, title]) => id === esx1 && title === 'VM 새로 보임'));
   } finally { await t.close(); }
+});
+
+test('질문 해석 — VM 변경 주제', () => {
+  const p = (q) => { const x = parseQuestion(q); return [x.topic, x.vmChangeKind, x.names]; };
+  assert.deepEqual(p('VM 변경'), ['vmchanges', null, []]);
+  assert.deepEqual(p('어제 옮긴 VM'), ['vmchanges', 'host', []]);
+  assert.deepEqual(p('vMotion 된 것'), ['vmchanges', 'host', []]);
+  assert.deepEqual(p('최근 30일 새로 생긴 가상 머신'), ['vmchanges', 'added', []]);
+  assert.deepEqual(p('삭제된 VM'), ['vmchanges', 'removed', []]);
+  assert.deepEqual(p('shop VM 변경 기록'), ['vmchanges', null, ['shop']]);
+  // 기존 해석은 그대로 — 전원·점검 항목은 VM 목록, VM 이 없으면 구성 변경
+  assert.equal(parseQuestion('꺼진 VM').topic, 'vms');
+  assert.equal(parseQuestion('스냅숏 오래된 VM').topic, 'vms');
+  assert.equal(parseQuestion('최근 30일 구성 변경').topic, 'changes');
+  assert.ok(parseQuestion('어제 옮긴 VM').since !== null);
 });

@@ -48,6 +48,14 @@ const TOPICS = [
 ];
 // 가상 머신 — 주제를 먼저 정하고 점검 항목·전원 낱말을 VM 뜻으로 읽는다('꺼진' 은 장애가 아니라 전원 꺼짐).
 const VM_TOPIC = /가상\s*머신|(?<![a-z])vms?(?![a-z])|스냅(?:숏|샷)|(?<![a-z])snapshots?(?![a-z])|vmware\s*tools|좀비\s*vm/;
+// VM 변경 기록(vms/changes.js) — VM 주제(또는 vMotion)에 바뀜 낱말이 있으면. 종류: 옮김 → 호스트 이동 · 새로 생김 → 새로 보임 · 지워짐 → 목록에서 빠짐.
+const VM_MOTION = /(?<![a-z])(?:v\s*motion|migrat(?:e|ed|ion|ions)?)(?![a-z])/;
+const VM_CHANGE = /변경(?:된|한)?|바뀐|바꾼|옮긴|옮겨진|이동(?:한|된)?|(?<![a-z])(?:v\s*motion|migrat(?:e|ed|ion|ions)?|changes?|changed)(?![a-z])|새로\s*(?:생긴|만든|만들어진|보인|추가된)|생성된|만들어진|추가된|지워진|삭제된|없어진|사라진|빠진/;
+const VM_CHANGE_KIND = [
+  [/옮긴|옮겨진|이동(?:한|된)?|(?<![a-z])(?:v\s*motion|migrat(?:e|ed|ion|ions)?)(?![a-z])/, 'host', '호스트 이동'],
+  [/새로\s*(?:생긴|만든|만들어진|보인|추가된)|생성된|만들어진|추가된/, 'added', '새로 보임(만들었거나 옮겨 옴)'],
+  [/지워진|삭제된|없어진|사라진|빠진/, 'removed', '목록에서 빠짐(지웠거나 옮김)'],
+];
 // 데이터스토어·클러스터 — 주제를 먼저 정하고 '가득 찰'·'HA 꺼진' 을 그 뜻으로 읽는다('꺼진' 이 장애로, '가득 찰' 이 장비 용량 예측으로 가지 않게).
 const DS_TOPIC = /데이터\s*스토어|(?<![a-z])datastores?(?![a-z])/;
 const DS_FULL = /가득\s*(?:찰|차는|참)|언제\s*(?:차|가득)|(?:용량\s*)?예측|(?<![a-z])(?:forecast|full)(?![a-z])/;
@@ -110,7 +118,7 @@ function kstMidnight(t) { return Math.floor((t + KST) / DAY) * DAY - KST; }
  */
 export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now()) {
   let q = ` ${String(qRaw || '').slice(0, MAX_LEN).toLowerCase().replace(/[?？!.,，、]/g, ' ').replace(/\s+/g, ' ').trim()} `;
-  const out = { topic: null, vmFlag: null, vmPower: null, infraMode: null, haOff: false, maintLong: false, alarmStatus: null, alarmUnacked: false, svcStatus: null, sloService: false, count: false, corpIds: [], dcIds: [], types: [], states: [], conds: [], top: null, tags: [], since: null, until: null, open: false, interpretation: [], unknown: [] };
+  const out = { topic: null, vmFlag: null, vmPower: null, infraMode: null, haOff: false, maintLong: false, alarmStatus: null, alarmUnacked: false, svcStatus: null, sloService: false, vmChangeKind: null, count: false, corpIds: [], dcIds: [], types: [], states: [], conds: [], top: null, tags: [], since: null, until: null, open: false, interpretation: [], unknown: [] };
   const say = (k, v) => out.interpretation.push({ k, v });
   const cut = (re) => { q = q.replace(re, ' '); };
 
@@ -156,6 +164,11 @@ export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now(
     out.topic = 'services'; say('대상', '서비스');
     cut(new RegExp(SV_TOPIC.source, 'g'));
     for (const [re, st, label] of SV_STATUS) if (!out.svcStatus && re.test(q)) { out.svcStatus = st; say('상태', label); cut(new RegExp(re.source, 'g')); }
+  }
+  if (!out.topic && (VM_TOPIC.test(q) || VM_MOTION.test(q)) && VM_CHANGE.test(q)) {
+    out.topic = 'vmchanges'; say('대상', 'VM 변경 기록');
+    for (const [re, kind, label] of VM_CHANGE_KIND) if (!out.vmChangeKind && re.test(q)) { out.vmChangeKind = kind; say('종류', label); }
+    cut(new RegExp(VM_CHANGE.source, 'g')); cut(/가상\s*머신|(?<![a-z])vms?(?![a-z])|기록|내역|이력/g);
   }
   if (!out.topic && VM_TOPIC.test(q)) {
     out.topic = 'vms'; say('대상', '가상 머신');
@@ -254,8 +267,8 @@ export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now(
   if (out.names.length) say('이름', out.names.join(', '));
 
   out.unknown = q.split(' ').map((w) => w.replace(PARTICLE, '')).filter((w) => w && !STOP.has(w) && !/^\d+$/.test(w) && !/^[%~·\-()]+$/.test(w));
-  // 서비스 이름은 'ERP'·'인사' 처럼 하이픈·숫자가 없는 낱말이 많다 — 남은 낱말을 이름 조각으로 쓴다.
-  if (out.topic === 'services' && out.unknown.length) {
+  // 서비스 이름은 'ERP'·'인사' 처럼 하이픈·숫자가 없는 낱말이 많다 — 남은 낱말을 이름 조각으로 쓴다(VM 변경은 'shop VM 변경' 처럼 VM 이름 조각).
+  if ((out.topic === 'services' || out.topic === 'vmchanges') && out.unknown.length) {
     out.names.push(...out.unknown.slice(0, 4)); out.unknown = [];
     say('이름', out.names.join(', '));
   }
