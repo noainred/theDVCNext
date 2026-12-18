@@ -10,6 +10,7 @@ import PoliciesPage from './views/PoliciesPage.jsx';
 import AdminPage from './views/AdminPage.jsx';
 import IncidentPage from './views/corp/IncidentPage.jsx';
 import EventGuide from './views/corp/EventGuide.jsx';
+import ReportPage from './views/ReportPage.jsx';
 import AskPage, { AskBox } from './views/AskPage.jsx';
 
 const useHash = () => {
@@ -69,6 +70,9 @@ export default function App() {
   } else if (seg[0] === 'admin' && centralAdmin) {
     section = 'admin';
     view = <AdminPage tab={seg[1] || 'users'} corps={corps} me={me} onCorpsChange={loadMe} />;
+  } else if (seg[0] === 'reports') {
+    section = 'home';
+    view = <ReportPage week={query.get('week') || ''} corpId={query.get('corpId') || ''} />;
   } else if (seg[0] === 'ask') {
     section = 'ask';
     view = <AskPage q={query.get('q') || ''} />;

@@ -156,3 +156,14 @@ ul.notes li { border-left: 3px solid #d0d5dd; padding: 4px 10px; margin-bottom: 
 .subform textarea { width: 100%; box-sizing: border-box; margin-bottom: 8px; }
 a.badge-link { text-decoration: none; }
 .warn-fact { color: #b54708; }
+.kv-row { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 10px 0 6px; }
+.good-text { color: #067647; }
+.bad-text { color: #b42318; }
+@media print {
+  .top, .noprint, .crumbs { display: none !important; }
+  body { background: #fff; }
+  .card { break-inside: avoid; border-color: #ccc; box-shadow: none; }
+  .page { padding: 0; }
+}
+.report-grid { grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); } @media (max-width: 760px) { .report-grid { grid-template-columns: 1fr; } }
+.report-grid > div { min-width: 0; }

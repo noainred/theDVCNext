@@ -1,0 +1,135 @@
+import React, { useEffect, useState } from 'react';
+import { get, fmtTime } from '../api.js';
+import Table from '../components/Table.jsx';
+import { ErrorBox, Card, Stat } from '../components/ui.jsx';
+import { Crumbs } from '../components/nav.jsx';
+import { CONF } from '../components/IncidentsTable.jsx';
+
+const M = { cpu: 'CPU', memory: '메모리', disk: '디스크' };
+const DAY = 86400000;
+const KST = 9 * 3600000;
+const dateOf = (t) => new Date(t + KST).toISOString().slice(0, 10);
+const pctOr = (v, d = 2) => (v === null || v === undefined ? '—' : `${v.toFixed(d)}%`);
+const mins = (m) => (m < 60 ? `${m}분` : `${Math.round(m / 6) / 10}시간`);
+const CHANGE = { 'device.create': '장비 등록', 'device.delete': '장비 삭제', 'device.update': '장비 수정', 'device.import': 'CSV 가져오기', 'device.fix_applied': '수정 제안 적용', 'downtime.create': '점검 시간', 'event.note': '조치 기록' };
+
+/** 차이 표시 — 좋아진 쪽을 good 으로. lowerIsBetter 면 줄어든 것이 좋음 */
+function Delta({ cur, prev, unit = '', lowerIsBetter = false, digits = 0 }) {
+  if (cur === null || prev === null || cur === undefined || prev === undefined) return null;
+  const d = cur - prev;
+  if (Math.abs(d) < (digits ? 10 ** -digits : 1)) return <span className="muted small"> (지난주와 같음)</span>;
+  const better = lowerIsBetter ? d < 0 : d > 0;
+  return <span className={`small ${better ? 'good-text' : 'bad-text'}`}> ({d > 0 ? '+' : ''}{d.toFixed(digits)}{unit} 지난주 대비)</span>;
+}
+
+function CorpSection({ c }) {
+  const risks = [...c.risks.forecasts.map((f) => ({ k: `f${f.deviceId}${f.metric}`, ...f, what: `${M[f.metric] || f.metric} ${f.current}% → 임계 ${f.threshold}% 약 ${Math.round(f.daysToThreshold)}일(추정)` })),
+    ...c.risks.hardware.map((h) => ({ k: `h${h.deviceId}`, ...h, what: `하드웨어 ${h.health === 'critical' ? '심각' : '경고'}` }))];
+  const changes = Object.entries(c.changes);
+  const quiet = !c.events.topDown.length && !c.events.byKind.length && !c.incidents.top.length && !c.lowestAvailability.length && !risks.length && !changes.length;
+  return (
+    <Card title={<><a href={`#/corps/${c.corpId}`}>{c.corpCode}</a> · {c.corpName} <span className="muted small">장비 {c.devices}대</span></>}>
+      <ul className="facts">
+        {c.highlights.map((h, i) => <li key={i} className={h.tone === 'bad' ? 'bad-text' : h.tone === 'warn' ? 'warn-fact' : h.tone === 'good' ? 'good-text' : ''}>{h.text}</li>)}
+      </ul>
+      <div className="kv-row">
+        <div><span className="muted">가용률</span> <b>{pctOr(c.availability, 3)}</b><Delta cur={c.availability} prev={c.prev.availability} unit="%p" digits={2} /></div>
+        <div><span className="muted">장애 시간</span> <b>{mins(c.events.downMinutes)}</b><Delta cur={c.events.downMinutes} prev={c.prev.downMinutes} unit="분" lowerIsBetter /></div>
+        <div><span className="muted">새 이벤트</span> <b>{c.events.opened}건</b><Delta cur={c.events.opened} prev={c.prev.opened} unit="건" lowerIsBetter /></div>
+        <div><span className="muted">사건</span> <b>{c.incidents.count}건</b></div>
+      </div>
+      {!quiet && <div className="grid2 report-grid">
+        {c.events.topDown.length > 0 && <div>
+          <h4 className="subh">장애 시간이 긴 장비</h4>
+          <Table rows={c.events.topDown} rowKey={(r) => r.deviceId} empty="장애가 없었습니다." columns={[
+            { key: 'name', title: '장비', render: (r) => <a href={`#/corps/${c.corpId}/devices/${r.deviceId}`}>{r.name}</a> },
+            { key: 'downMinutes', title: '장애 시간', render: (r) => mins(r.downMinutes) },
+            { key: 'count', title: '새로 난 횟수', render: (r) => `${r.count}번` },
+          ]} />
+        </div>}
+        {c.events.byKind.length > 0 && <div>
+          <h4 className="subh">이벤트 종류</h4>
+          <Table rows={c.events.byKind} rowKey={(r) => r.kind} empty="새 이벤트가 없었습니다." columns={[
+            { key: 'label', title: '종류' }, { key: 'count', title: '건수', render: (r) => `${r.count}건` },
+          ]} />
+        </div>}
+        {c.incidents.top.length > 0 && <div>
+          <h4 className="subh">주요 사건</h4>
+          <Table rows={c.incidents.top} empty="사건이 없었습니다." columns={[
+            { key: 'id', title: '사건', render: (r) => <a href={`#/corps/${c.corpId}/incidents/${r.id}`}>#{r.id}</a> },
+            { key: 'datacenterCode', title: 'DC' },
+            { key: 'eventCount', title: '이벤트', render: (r) => `${r.eventCount}건` },
+            { key: 'minutes', title: '기간', render: (r) => mins(r.minutes) },
+            { key: 'headline', title: '원인 후보(추정)', sort: (r) => r.headline?.title, render: (r) => (r.headline ? <>{r.headline.title} <span className={`badge ${CONF[r.headline.confidence][1]}`}>{CONF[r.headline.confidence][0]}</span></> : '—') },
+          ]} />
+        </div>}
+        {c.lowestAvailability.length > 0 && <div>
+          <h4 className="subh">가용률이 낮은 장비</h4>
+          <Table rows={c.lowestAvailability} rowKey={(r) => r.deviceId} empty="장애 보고가 없었습니다." columns={[
+            { key: 'name', title: '장비', render: (r) => <a href={`#/corps/${c.corpId}/devices/${r.deviceId}`}>{r.name}</a> },
+            { key: 'availability', title: '가용률', render: (r) => pctOr(r.availability, 3) },
+          ]} />
+        </div>}
+        {risks.length > 0 && <div>
+          <h4 className="subh">위험 장비(지금 기준)</h4>
+          <Table rows={risks} rowKey={(r) => r.k} empty="위험 장비가 없습니다." columns={[
+            { key: 'name', title: '장비', render: (r) => <a href={`#/corps/${c.corpId}/devices/${r.deviceId}`}>{r.name}</a> },
+            { key: 'what', title: '내용' },
+          ]} />
+          {c.risks.anomalies > 0 && <div className="muted small" style={{ marginTop: 6 }}>지금 평소와 다른 지표가 있는 장비 {c.risks.anomalies}대</div>}
+        </div>}
+        {changes.length > 0 && <div>
+          <h4 className="subh">이번 주 변경</h4>
+          <ul className="facts">{changes.map(([k, n]) => <li key={k}>{CHANGE[k] || k} {n}건</li>)}</ul>
+        </div>}
+      </div>}
+    </Card>
+  );
+}
+
+/** 주간 리포트 — 한 주(KST 월~일) 운영 요약. 인쇄하면 PDF 로 저장할 수 있다. */
+export default function ReportPage({ week = '', corpId = '' }) {
+  const [d, setD] = useState(null);
+  const [error, setError] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    setD(null); setError(null);
+    const qs = new URLSearchParams();
+    if (week) qs.set('week', week);
+    if (corpId) qs.set('corpId', corpId);
+    get(`/api/reports/weekly${qs.toString() ? `?${qs}` : ''}`).then((x) => alive && setD(x), (e) => alive && setError(e));
+    return () => { alive = false; };
+  }, [week, corpId]);
+  const go = (start) => { const qs = new URLSearchParams({ week: dateOf(start) }); if (corpId) qs.set('corpId', corpId); window.location.hash = `#/reports?${qs}`; };
+  if (!d) return <><Crumbs items={[{ text: '주간 리포트' }]} /><ErrorBox error={error} />{!error && <div className="muted">만드는 중…</div>}</>;
+  const tt = d.totals;
+  return (
+    <>
+      <Crumbs items={[{ text: '현황', href: '#/' }, { text: '주간 리포트' }]} />
+      <div className="head">
+        <div>
+          <h2>주간 리포트 · {d.week.label}{d.week.inProgress && <span className="badge warn" style={{ marginLeft: 8 }}>진행 중인 주</span>}</h2>
+          <p className="sub muted">KST 월~일 기준 · 만든 시각 {fmtTime(d.generatedAt)}{d.week.inProgress ? ' · 이번 주는 지금까지만 셉니다' : ''} · 가용률은 정상/(정상+장애) 보고 비율, 위험 장비는 지금 기준입니다.</p>
+        </div>
+        <div className="actions noprint">
+          <button disabled={!d.prevWeek} onClick={() => go(d.week.start - 7 * DAY)}>← 이전 주</button>
+          <button disabled={!d.nextWeek} onClick={() => go(d.week.start + 7 * DAY)}>다음 주 →</button>
+          <button onClick={() => window.print()}>인쇄·PDF</button>
+        </div>
+      </div>
+      <div className="stats">
+        <Stat label="법인" value={tt.corporations} />
+        <Stat label="장비" value={tt.devices} />
+        <Stat label="가용률" value={pctOr(tt.availability, 3)} tone={tt.availability !== null && tt.availability < 99.9 ? 'warn' : ''} />
+        <Stat label="장애 시간" value={mins(tt.downMinutes)} tone={tt.downMinutes ? 'bad' : ''} />
+        <Stat label="새 이벤트" value={tt.eventsOpened} />
+        <Stat label="사건" value={tt.incidents} />
+        <Stat label="임계 임박(30일)" value={tt.riskForecasts} tone={tt.riskForecasts ? 'warn' : ''} />
+        <Stat label="하드웨어 경고" value={tt.hardware} tone={tt.hardware ? 'warn' : ''} />
+        <Stat label="정책 위반 장비" value={tt.violatingDevices} tone={tt.violatingDevices ? 'warn' : ''} />
+      </div>
+      {d.corporations.length === 0 && <div className="muted">볼 수 있는 법인이 없습니다.</div>}
+      {d.corporations.map((c) => <CorpSection key={c.corpId} c={c} />)}
+    </>
+  );
+}

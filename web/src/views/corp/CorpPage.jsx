@@ -32,6 +32,7 @@ export default function CorpPage({ corpId, tab, me, tags = '' }) {
             {[corp.country, corp.region].filter(Boolean).join(' · ') || '—'} · 내 권한: {corp.myRole ? label(corp.myRole) : `${label(me.globalRole)}(조회 전용)`}
           </p>
         </div>
+        <a className="btn" href={`#/reports?corpId=${corp.id}`}>주간 리포트</a>
       </div>
       {!corp.canManageDevices && tab === 'devices' && (
         <div className="note">이 법인의 장비는 법인에 등록된 관리자·운영자만 등록·수정할 수 있습니다. 소속 지정은 중앙 관리에서 합니다.</div>
