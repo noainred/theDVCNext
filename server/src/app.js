@@ -44,6 +44,7 @@ import { fleetRouter } from './edge/fleet.js';
 import { connTestRouter } from './conntest/conntest.js';
 import { apiKeysRouter, apiKeyMiddleware } from './apikeys/apikeys.js';
 import { savedViewsRouter } from './views/savedViews.js';
+import { logsRouter } from './logs/logs.js';
 
 export function createApp(db, { webDist = null, secureCookie = false, secretKey = null, backupDir = null } = {}) {
   // 키를 주지 않으면(테스트) 실행 동안만 쓰는 키 — 재시작하면 OTP 비밀을 풀 수 없으므로 운영(index.js)은 반드시 넘긴다.
@@ -120,6 +121,7 @@ export function createApp(db, { webDist = null, secureCookie = false, secretKey 
   app.use('/api', fleetRouter(db));
   app.use('/api', apiKeysRouter(db));
   app.use('/api', savedViewsRouter(db));
+  app.use('/api', logsRouter(db));
   app.use('/api', sloRouter(db));
   app.use('/api', overviewRouter(db));
   app.use('/api', (_req, res) => res.status(404).json({ error: 'not_found' }));

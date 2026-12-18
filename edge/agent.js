@@ -13,6 +13,7 @@
 //   3) METRICS_FILE(JSON — { "장비이름": { "cpu": 41, "memory": 63, "disk": 70 } })이 있으면 지표를 붙인다.
 //      vCenter·스토리지 등 다른 수집기의 결과를 이 파일로 넘기면 된다. 못 읽은 지표는 null 로 보낸다(0 이 아니다).
 //   3-1) 수집 연결 시험: 쉬는 동안 CONNTEST_POLL_SEC(기본 15)초마다 중앙에 시험 요청이 있는지 묻고, 있으면 단계별로 시험해 요약만 보낸다(conntest.js).
+//   3-2) SYSLOG_PORT 가 있으면 syslog(UDP)를 받아 장비별 심각도 수·패턴(가변 값 가림)만 보고에 싣는다(syslog.js — 원문은 보내지 않음).
 //   4) POST /api/agent/v1/report 로 보내고, 감시 설정의 수집 주기만큼 쉰 뒤 반복한다.
 //
 // 장비 데이터는 법인 밖으로 나가지 않고, 중앙에는 상태 요약만 간다. 의존성 없음(Node 22 내장 모듈만).
@@ -28,6 +29,7 @@ import { collectStorage } from './storage.js';
 import { collectSwitch, errorDeltas } from './network.js';
 import { runChecks } from './httpcheck.js';
 import { runConnTest } from './conntest.js';
+import { ensureSyslogListener } from './syslog.js';
 
 export const VERSION = '0.2.0';
 
@@ -365,6 +367,8 @@ export async function runOnce(env = process.env) {
   const base = env.CENTRAL_URL;
   const token = env.AGENT_TOKEN;
   const config = await call(base, token, 'GET', '/api/agent/v1/config');
+  const syslog = ensureSyslogListener(env);
+  if (syslog) syslog.setDevices(config.devices);
   const vcResults = await collectVcenters(config, env.VCENTERS_FILE, { deadlineMs: Number(env.VC_DEADLINE_MS) || 120000 });
   const rfResults = await collectRedfishAll(config, env.REDFISH_FILE, { deadlineMs: Number(env.RF_DEADLINE_MS) || 60000 });
   const stResults = await collectStorageAll(config, env.STORAGE_FILE, { deadlineMs: Number(env.ST_DEADLINE_MS) || 60000 });
@@ -380,6 +384,12 @@ export async function runOnce(env = process.env) {
   }
   const checks = Array.isArray(config.checks) && config.checks.length && env.HTTP_CHECK !== '0'
     ? await runChecks(config.checks, { concurrency: Number(env.HTTP_CHECK_CONCURRENCY) || 16 }) : undefined;
+  if (syslog) {
+    const { logs, stat } = syslog.drain();
+    // syslog 를 켰으면 모든 장비에 싣는다(0건도 '이번 주기에 심각 로그 없음' 이라는 사실 — 열린 로그 이벤트를 닫는 근거).
+    for (const d of devices) d.logs = logs[d.name] || { counts: [0, 0, 0, 0, 0, 0, 0, 0], patterns: [] };
+    if (stat.unmatched) console.log(`[edge] syslog: 받은 ${stat.received}건 중 장비를 못 찾은 ${stat.unmatched}건은 버렸습니다`);
+  }
   const summary = await call(base, token, 'POST', '/api/agent/v1/report', { collectedAt: Date.now(), devices, ...(checks ? { checks } : {}) });
   console.log(`[edge] ${config.corp.code}: 장비 ${devices.length}대 보고 — 반영 ${summary.accepted} · up ${summary.up} · down ${summary.down} · unknown ${summary.unknown}`);
   return { config, summary };

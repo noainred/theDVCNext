@@ -17,6 +17,7 @@ import { sanitizeInventory, configWriter } from '../inventory/inventory.js';
 import { wrap, bad, HttpError } from '../validate.js';
 import { sanitizeStorage } from '../storage/storage.js';
 import { sanitizeNetwork } from '../network/network.js';
+import { sanitizeLogs, logWriter } from '../logs/logs.js';
 import { checksForEdge, sanitizeCheckResults, applyCheckResults } from '../checks/checks.js';
 
 export const MAX_REPORT_DEVICES = 20000;
@@ -114,6 +115,7 @@ export function sanitizeReport(body, knownNames, receivedAt) {
       inventory: sanitizeInventory(d.inventory),
       storage: sanitizeStorage(d.storage),
       network: sanitizeNetwork(d.network),
+      logs: sanitizeLogs(d.logs),
     });
   }
   return { observedAt, items: out, unknownNames, invalid };
@@ -194,6 +196,7 @@ export function agentApiRouter(db) {
     );
     const addRollup = rollupWriter(db);
     const writeConfig = configWriter(db, c.id);
+    const writeLogs = logWriter(db);
     let rolled = 0;
     // 서비스 점검 — 이 법인의 사용 중인 점검 id 만 받는다. 판정은 중앙(judge).
     const checkRows = db.prepare(`SELECT c.* FROM http_checks c JOIN devices d ON d.id = c.device_id WHERE d.corp_id = ? AND c.enabled = 1`).all(c.id);
@@ -218,6 +221,7 @@ export function agentApiRouter(db) {
         writeConfig(id, s, rep.observedAt);
         if (s.storage) stUp.run(id, c.id, JSON.stringify(s.storage), rep.observedAt);
         if (s.network) netUp.run(id, c.id, JSON.stringify(s.network), rep.observedAt);
+        if (s.logs) writeLogs(id, c.id, s.logs, rep.observedAt);
         if (s.tls) tlsUp.run(id, c.id, s.tls.notAfter, JSON.stringify(s.tls), s.tls.checkedAt);
         counts[s.state] += 1;
       }
