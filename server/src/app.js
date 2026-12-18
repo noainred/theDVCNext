@@ -12,6 +12,7 @@ import { overviewRouter } from './routes/overview.js';
 import { agentsRouter } from './edge/agents.js';
 import { agentApiRouter } from './edge/agentApi.js';
 import { eventsRouter } from './routes/events.js';
+import { eventSearchRouter } from './events/search.js';
 import { metricsRouter } from './routes/metrics.js';
 import { downtimeRouter } from './monitor/downtime.js';
 import { incidentsRouter } from './incident/routes.js';
@@ -96,6 +97,7 @@ export function createApp(db, { webDist = null, secureCookie = false, secretKey 
   app.use('/api/corps', connTestRouter(db));
   app.use('/api/corps', corpsRouter(db));
   app.use('/api/policies', policiesRouter(db));
+  app.use('/api', eventSearchRouter(db));
   app.use('/api', eventsRouter(db));
   app.use('/api', metricsRouter(db));
   app.use('/api', downtimeRouter(db));

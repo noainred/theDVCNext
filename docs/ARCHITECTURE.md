@@ -519,3 +519,10 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
 
 - `scripts/demo.js`: 실제 API 로 법인 3·장비 72·사용자 4·기본 감시 정책·지난 24시간 보고(합성)를 넣습니다. 엣지 토큰은 DB 옆 `*.demo-agents.json`(소유자만 읽기)에 둡니다.
 - `scripts/demo-live.js`: 그 토큰으로 실행 중인 localhost 포탈에 1분마다 보고합니다(값 식은 `demoData.js` 하나를 같이 씁니다). localhost 가 아니면 보내지 않습니다.
+
+## 이벤트 찾기 (`server/src/events/search.js`, `#/events`)
+
+- `GET /api/events/search`: 기간(from·to, 기본 지난 7일, 최대 400일)·법인·종류(정확히, 또는 `breach:` 처럼 접두어)·상태(open·closed)·장비 이름/내용으로 찾습니다. 최신순, `before`(이벤트 id)로 다음 쪽(한 쪽 최대 500).
+- 첫 쪽에는 시간대별 발생 수(기간 2일 이하면 1시간, 그 이상이면 하루 칸)와 종류별 수를 함께 싣습니다. 집계는 문장마다 COUNT 하나입니다.
+- `GET /api/events/export.csv`: 같은 조건, 최대 5만 건(넘으면 `X-Truncated: 1`). 둘 다 읽기 전용 API 키로도 부를 수 있습니다.
+- 화면은 막대를 누르면 그 칸의 구간만 다시 찾고, 종류 칩으로 바로 좁힙니다. 조건은 주소에 남아 ☆ 저장한 보기로 다시 열립니다.
