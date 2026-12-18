@@ -297,3 +297,7 @@ a.hm-cell:hover, a.hm-cell:focus { outline: 2px solid #101828; outline-offset: 1
 .hm-bad { color: #b42318; }
 button.chip { cursor: pointer; font-family: inherit; }
 button.chip.on { background: #eff6ff; border-color: #84adff; color: #1d4ed8; }
+/* 엣지 설정 초안 */
+.ec-h { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin-bottom: 8px; min-width: 0; }
+.ec-h .grow { flex: 1 1 auto; }
+.ec-pre { margin: 0; max-height: 320px; overflow: auto; background: #f8fafc; border: 1px solid #e3e8ef; border-radius: 6px; padding: 10px; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre; }
