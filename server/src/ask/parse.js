@@ -146,6 +146,10 @@ const EOL_WORD = /지원\s*(?:이\s*)?(?:곧\s*)?(?:종료|끝|만료)|(?<![a-z]
 const VM_FLAGS = [
   [/지원\s*(?:이\s*)?(?:종료|끝|만료)\S*\s*(?:임박|예정|앞둔|가까운|다가오는)|곧\s*지원\s*(?:이\s*)?(?:종료|끝|만료)\S*|지원\s*(?:이\s*)?곧\s*(?:종료|끝|만료)\S*|(?<![a-z])eol\s*(?:임박|예정)/, 'osEolSoon', 'OS 지원 곧 끝남'],
   [/지원\s*(?:이\s*)?(?:종료|끝|만료)\S*|(?<![a-z])eol(?![a-z])|수명\s*(?:종료|끝)\S*|단종\S*/, 'osEol', '지원 끝난 OS'],
+  // 엣지 0.19.0 — 메모리 회수(벌룬·스왑) · 디스크 통합 필요(스냅숏 낱말보다 먼저) · 관리 연결 이상(고아·접근 불가)
+  [/벌룬|풍선|(?<![a-z])balloon\S*|스왑|(?<![a-z])swap\S*|(?:메모리\s*(?:를\s*)?)?회수\S*/, 'memReclaim', '메모리 회수 중'],
+  [/(?:디스크\s*)?통합\s*(?:이\s*)?(?:필요|안\s*된|남은)\S*|(?<![a-z])consolidat\S*/, 'consolidate', '디스크 통합 필요'],
+  [/고아|접근\s*(?:이\s*)?불가\S*|연결\s*(?:이\s*)?(?:이상|깨진)\S*|(?<![a-z])(?:orphan\S*|inaccessible)/, 'conn', '관리 연결 이상'],
   [/스냅(?:숏|샷)(?:\s*(?:오래된|남은|있는))?|(?<![a-z])snapshots?(?![a-z])/, 'snapshot', '스냅숏 오래 남음'],
   [/tools\s*(?:가\s*)?(?:업그레이드|업데이트|구버전|오래된|낮은)(?:\s*(?:필요|안\s*된))?/, 'toolsOld', 'Tools 업그레이드 필요'],
   [/tools\s*(?:가\s*)?(?:꺼진|꺼짐|꺼져\s*있는|안\s*도는|안\s*돌|없는|미설치|중지된?)|(?<![a-z])tools(?![a-z])/, 'tools', 'Tools 꺼짐·없음'],
@@ -310,6 +314,7 @@ export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now(
     for (const [re, flag, label] of VM_FLAGS) if (!out.vmFlag && re.test(q)) { out.vmFlag = flag; say('점검', VM_FLAG_TEXT[flag] || label); cut(new RegExp(re.source, 'g')); }
     for (const [re, power, label] of VM_POWER) if (!out.vmPower && re.test(q)) { out.vmPower = power; say('전원', label); cut(new RegExp(re.source, 'g')); }
     cut(/가상\s*머신|(?<![a-z])vms?(?![a-z])/g);
+    if (out.vmFlag === 'memReclaim' || out.vmFlag === 'consolidate' || out.vmFlag === 'conn') cut(/스냅(?:숏|샷)|메모리|디스크|(?<![가-힣])(?:중인|쓰는|하는|있는|된|난|생긴|필요한|당하는|되는)(?![가-힣])/g);
     if (out.vmFlag === 'osEol' || out.vmFlag === 'osEolSoon') cut(new RegExp(`${OS_WORD.source}|(?<![가-힣])(?:된|쓰는|돌아가는|깔린|설치된)(?![가-힣])`, 'g'));
   }
   if (!out.topic && RC_TOPIC.test(q) && !VM_TOPIC.test(q)) {

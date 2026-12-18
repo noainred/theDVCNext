@@ -4,7 +4,7 @@
 import { vcenterClusters, imbalancedClusters } from '../cluster/clusters.js';
 import { balanceOf, balanceText } from '../cluster/balance.js';
 import { vcenterDatastores, DEFAULT_DATASTORE_PCT } from '../datastore/datastores.js';
-import { flagsOf, LIFE_FLAGS, osEolCounts, netsOf } from '../vms/vms.js';
+import { flagsOf, LIFE_FLAGS, osEolCounts, netsOf, BAD_CONN, CONN_TEXT } from '../vms/vms.js';
 import { networkSummary } from '../vms/networks.js';
 import { getAlerting } from '../settings.js';
 import { MAINT_FRESH_MS, maintCountsByCorp } from '../hostmaint/hostmaint.js';
@@ -53,10 +53,10 @@ export function healthOf(db, corps, at) {
   };
 }
 
-/** VM 한 대 — 화면 칸에 필요한 것만. tone: on·off·warn(노랑 경보 또는 점검 항목)·bad(빨강 경보). 수명 항목(지원 끝난 OS)은 운영 상태가 아니라 색에 넣지 않는다. */
+/** VM 한 대 — 화면 칸에 필요한 것만. tone: on·off·warn(노랑 경보 또는 점검 항목)·bad(빨강 경보·관리 연결 이상). 수명 항목(지원 끝난 OS)은 운영 상태가 아니라 색에 넣지 않는다. */
 export function vmCell(r, at) {
   const flags = flagsOf(r, at);
-  const tone = r.status === 'red' ? 'bad' : r.power !== 'on' ? 'off' : r.status === 'yellow' || flags.some((f) => !LIFE_FLAGS.has(f)) ? 'warn' : 'ok';
+  const tone = r.status === 'red' || BAD_CONN.includes(r.conn) ? 'bad' : r.power !== 'on' ? 'off' : r.status === 'yellow' || flags.some((f) => !LIFE_FLAGS.has(f)) ? 'warn' : 'ok';
   return {
     key: r.vm_key, name: r.name, power: r.power, tone, flags, cpu: r.cpu, memMb: r.mem_mb, guestOs: r.guest_os, ip: r.ip,
     snapshots: r.snapshots, oldestSnapshotAt: r.oldest_snapshot_at, tools: r.tools, status: r.status, powerSince: r.power_since ?? r.first_seen_at,
@@ -66,6 +66,8 @@ export function vmCell(r, at) {
     ds: r.ds_keys ? r.ds_keys.split(' ').filter(Boolean) : null,
     // 붙은 네트워크(포트그룹) 이름(엣지 0.17.0+) — 모르면 null
     nets: netsOf(r.nets),
+    // 메모리 회수 MB(엣지 0.19.0+, 켜진 VM) — 모르면 null
+    balloonMb: r.power === 'on' ? r.balloon_mb ?? null : null, swapMb: r.power === 'on' ? r.swap_mb ?? null : null,
   };
 }
 
@@ -248,6 +250,26 @@ function pgVlans(nicRows, at) {
   return out;
 }
 
+/**
+ * 호스트 하나의 메모리 회수(엣지 0.19.0+ VM 벌룬·스왑) — 켜진 VM 중 점검 항목 memReclaim 인 것. 없으면 null.
+ * 호스트 메모리 사용률이 낮으면(80% 아래) 호스트 부족보다 VM 메모리 제한(limit)이나 지나간 압박의 남은 스왑일 가능성을 함께 적는다.
+ * → { count, balloonMb, swapMb, vms:[이름 3개], text }
+ */
+export const RECLAIM_HOST_PCT = 80;
+export function memReclaimOf(h) {
+  const rec = (h.vms || []).filter((v) => v.power === 'on' && v.flags.includes('memReclaim'));
+  if (!rec.length) return null;
+  const sum = (k) => rec.reduce((a, v) => a + (v[k] || 0), 0);
+  const gb = (mb) => (mb >= 1024 ? `${Math.round(mb / 102.4) / 10} GB` : `${mb} MB`);
+  const b = sum('balloonMb'); const s = sum('swapMb');
+  const parts = [b ? `벌룬 ${gb(b)}` : '', s ? `스왑 ${gb(s)}` : ''].filter(Boolean).join(' · ');
+  const names = rec.slice().sort((x, y) => (y.balloonMb || 0) + (y.swapMb || 0) - (x.balloonMb || 0) - (x.swapMb || 0)).map((v) => v.name);
+  const why = h.memPct !== null && h.memPct !== undefined && h.memPct < RECLAIM_HOST_PCT
+    ? `호스트 메모리 사용 ${h.memPct}% — 호스트 부족보다 VM 메모리 제한(limit)이나 지나간 압박에서 남은 스왑일 수 있습니다`
+    : `호스트 메모리가 모자란 신호입니다${h.memPct !== null && h.memPct !== undefined ? `(사용 ${h.memPct}%)` : ''} — VM 을 옮기거나 메모리를 늘리세요`;
+  return { count: rec.length, balloonMb: b, swapMb: s, vms: names.slice(0, 3), text: `메모리 회수 중인 VM ${rec.length}대(${parts}: ${names.slice(0, 3).join(', ')}${rec.length > 3 ? ' 외' : ''}) — ${why}` };
+}
+
 /** '이 vCenter 에서 볼 것' — 나쁜 것 먼저. 판정은 클러스터·VM·어플라이언스 모듈 결과를 그대로 모은다. */
 function vcenterChecks(clusters, rows, sync, at, datastores = [], app = null) {
   const out = [...applianceChecks(app, at)];
@@ -282,6 +304,8 @@ function vcenterChecks(clusters, rows, sync, at, datastores = [], app = null) {
       if (h.hw && h.hw.tone !== 'ok') {
         out.push({ level: h.hw.tone === 'bad' ? 'bad' : 'warn', kind: 'hw', ...hostRef, text: `${h.name}: 하드웨어 ${h.hw.tone === 'bad' ? '위험' : '경고'}${h.hw.issues.length ? `(${h.hw.issues.map((x) => x.label).join('·')})` : ''}${h.vmsOn && !h.maintenance ? ` — 켜진 VM ${h.vmsOn}대, 미리 옮겨 둘지 확인하세요` : ''}.` });
       }
+      const rec = memReclaimOf(h);
+      if (rec) out.push({ level: 'warn', kind: 'memreclaim', ...hostRef, text: `${h.name}: ${rec.text}.` });
     }
   }
   for (const d of datastores) {
@@ -295,7 +319,9 @@ function vcenterChecks(clusters, rows, sync, at, datastores = [], app = null) {
   if (!sync) out.push({ level: 'info', kind: 'nosync', text: 'VM 목록을 아직 받지 못했습니다 — 엣지 0.4.0 이상이 VM 목록을 보내면 호스트마다 VM 칸이 채워집니다.' });
   else {
     const count = (flag) => rows.filter((r) => flagsOf(r, at).includes(flag)).length;
-    const parts = [['alarm', '경보'], ['snapshot', '오래된 스냅숏'], ['tools', 'Tools 꺼짐·없음'], ['offLong', '오래 꺼짐'], ['osEol', '지원 끝난 OS']].map(([f, l]) => [l, count(f)]).filter(([, n]) => n);
+    const bad = rows.filter((r) => BAD_CONN.includes(r.conn));
+    if (bad.length) out.push({ level: 'bad', kind: 'vmconn', text: `관리 연결 이상 VM ${bad.length}대(${bad.slice(0, 3).map((r) => `${r.name} ${CONN_TEXT[r.conn]}`).join(', ')}${bad.length > 3 ? ' 외' : ''}) — 구성 파일·데이터스토어를 잃었거나 등록이 깨졌습니다. vSphere Client 에서 VM 상태를 확인하세요.` });
+    const parts = [['alarm', '경보'], ['snapshot', '오래된 스냅숏'], ['consolidate', '디스크 통합 필요'], ['tools', 'Tools 꺼짐·없음'], ['offLong', '오래 꺼짐'], ['osEol', '지원 끝난 OS']].map(([f, l]) => [l, count(f)]).filter(([, n]) => n);
     if (parts.length) out.push({ level: 'info', kind: 'vmflags', text: `VM 점검: ${parts.map(([l, n]) => `${l} ${n}대`).join(' · ')}.` });
   }
   const rank = { bad: 0, warn: 1, info: 2 };

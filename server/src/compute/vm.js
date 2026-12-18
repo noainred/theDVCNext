@@ -4,7 +4,8 @@
 import { vcenterClusters } from '../cluster/clusters.js';
 import { MAINT_FRESH_MS } from '../hostmaint/hostmaint.js';
 import { membership, roleStem, roleLabel, DS_WARN, TIERS } from '../service/services.js';
-import { vmCell, healthOf } from './compute.js';
+import { vmCell, healthOf, RECLAIM_HOST_PCT } from './compute.js';
+import { CONN_TEXT } from '../vms/vms.js';
 import { vmChanges } from '../vms/changes.js';
 import { vmUsageDays } from '../vms/usage.js';
 import { sizeVerdict, RS_DAYS, THRESHOLDS } from '../capacity/rightsize.js';
@@ -22,7 +23,9 @@ export function vmDetail(db, vc, key, at = Date.now()) {
   const r = db.prepare('SELECT * FROM vms WHERE vcenter_id = ? AND vm_key = ?').get(vc.id, key);
   if (!r) return null;
   const osLife = guestOsLife(r.guest_os, at);
-  const vm = { ...vmCell(r, at), toolsVersion: r.tools_version, committedGb: r.committed_gb, firstSeenAt: r.first_seen_at, updatedAt: r.updated_at, osLife };
+  const vm = { ...vmCell(r, at), toolsVersion: r.tools_version, committedGb: r.committed_gb, firstSeenAt: r.first_seen_at, updatedAt: r.updated_at, osLife,
+    // 디스크 통합 필요(참·거짓) · 관리 연결 상태 — 엣지 0.19.0+, 모르면 null
+    consolidate: r.consolidate === 1 ? true : r.consolidate === 0 ? false : null, conn: r.conn ?? null };
   const checks = [];
   const add = (level, text) => checks.push({ level, text });
 
@@ -84,6 +87,17 @@ export function vmDetail(db, vc, key, at = Date.now()) {
   if (r.status === 'red') add('bad', 'vCenter 경보 빨강.');
   else if (r.status === 'yellow') add('warn', 'vCenter 경보 노랑.');
   for (const f of vm.flags) if (FLAG_TEXT[f]) add(f === 'offLong' ? 'info' : 'warn', `${FLAG_TEXT[f]}${f === 'snapshot' && vm.oldestSnapshotAt ? ` — 가장 오래된 것 ${Math.floor((at - vm.oldestSnapshotAt) / DAY)}일` : ''}.`);
+  // 관리 연결 이상 · 메모리 회수 · 디스크 통합(엣지 0.19.0+) — 판정은 vms.js flagsOf, 글만 여기서
+  if (vm.flags.includes('conn')) add('bad', `vCenter 관리 연결이 ‘${CONN_TEXT[r.conn]}’ 입니다 — 구성 파일·데이터스토어를 잃었거나 등록이 깨졌습니다. vSphere Client 에서 VM 을 확인하고, 필요하면 인벤토리에서 빼고 다시 등록하세요.`);
+  if (vm.flags.includes('memReclaim')) {
+    const parts = [vm.balloonMb ? `벌룬 ${vm.balloonMb} MB` : '', vm.swapMb ? `호스트 스왑 ${vm.swapMb} MB` : ''].filter(Boolean).join(' · ');
+    const hp = hostOut?.memPct;
+    const why = hp !== null && hp !== undefined && hp < RECLAIM_HOST_PCT
+      ? `호스트 메모리 사용은 ${hp}% 라 호스트 부족보다는 이 VM 의 메모리 제한(limit)이나 지나간 압박에서 남은 스왑일 수 있습니다 — VM 설정의 메모리 제한을 확인하세요`
+      : `호스트 메모리가 모자란 신호입니다${hp !== null && hp !== undefined ? `(호스트 사용 ${hp}%)` : ''} — 다른 호스트로 옮기거나 호스트 메모리를 늘리세요`;
+    add('warn', `호스트가 이 VM 의 메모리를 회수하고 있습니다(${parts}) — ${why}. 스왑된 메모리는 그 페이지를 다시 쓰거나 vMotion 할 때까지 남습니다.`);
+  }
+  if (vm.flags.includes('consolidate')) add('warn', '디스크 통합이 필요합니다 — 스냅숏을 지웠는데 델타 디스크가 합쳐지지 않았습니다. vSphere Client 에서 스냅숏 › 통합(Consolidate)을 실행하세요(포탈은 실행하지 않음).');
   // 게스트 OS 수명(guestOs.js — 판을 적은 이름만). 유상 연장 지원은 포탈이 알 수 없어 문구로 남긴다.
   if (osLife?.state === 'ended') add('warn', `게스트 OS ${osLife.product} 의 벤더 지원이 ${osLife.endDate}${osLife.older ? ' 이전에' : '에'} 끝났습니다 — 무상 보안 업데이트가 나오지 않습니다(유상 연장 지원 계약이 있으면 무시하세요).`);
   else if (osLife?.state === 'soon') add('info', `게스트 OS ${osLife.product} 의 벤더 지원이 ${osLife.endDate}에 끝납니다(${osLife.days}일 남음) — 옮길 계획을 세우세요.`);

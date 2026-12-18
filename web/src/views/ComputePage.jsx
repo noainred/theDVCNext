@@ -17,7 +17,8 @@ import RefreshPlan from '../components/RefreshPlan.jsx';
 // 가상화는 vCenter 를 고르면 클러스터 → 호스트 → VM 칸(한 칸 = VM 한 대)이 펼쳐진다. 물리 서버는 데이터센터별 칸에 하드웨어 다섯 부분.
 // 판정은 서버(compute.js)가 각 모듈 결과로 낸 것을 그대로 보인다.
 
-const FLAG_LABEL = { snapshot: '오래된 스냅숏', tools: 'Tools 꺼짐·없음', toolsOld: 'Tools 업그레이드 필요', offLong: '오래 꺼짐', alarm: 'vCenter 경보', osEol: '지원 끝난 OS', osEolSoon: 'OS 지원 곧 끝남' };
+const mbText = (mb) => (mb >= 1024 ? `${Math.round(mb / 102.4) / 10}GB` : `${mb}MB`);
+const FLAG_LABEL = { snapshot: '오래된 스냅숏', tools: 'Tools 꺼짐·없음', toolsOld: 'Tools 업그레이드 필요', offLong: '오래 꺼짐', alarm: 'vCenter 경보', memReclaim: '메모리 회수 중', consolidate: '디스크 통합 필요', conn: '관리 연결 이상', osEol: '지원 끝난 OS', osEolSoon: 'OS 지원 곧 끝남' };
 const PART_LABEL = [['psu', '전원'], ['temp', '온도'], ['fan', '팬'], ['disk', '디스크'], ['memory', 'DIMM']];
 const DAY = 86400000;
 // 'VM 색: 서비스' — 칸은 어느 색끼리도 이웃하므로(모든 쌍 비교) 색맹 구분이 보장되는 앞 세 자리만 쓴다(데이터 시각화 기준 팔레트 1~3).
@@ -625,6 +626,7 @@ function VmDetail({ vm, host, cluster, services, vcId }) {
         <dt>상태</dt><dd>{vm.power === 'on' ? '켜짐' : vm.power === 'off' ? `꺼짐${vm.powerSince ? ` · ${Math.floor((Date.now() - vm.powerSince) / DAY)}일째(본 때부터)` : ''}` : vm.power || '—'}{vm.status === 'red' ? ' · 빨강 경보' : vm.status === 'yellow' ? ' · 노랑 경보' : ''}</dd>
         <dt>vCPU·메모리</dt><dd>{vm.cpu ?? '—'} vCPU · {gb(vm.memMb)}</dd>
         {(vm.cpuPct !== null || vm.memPct !== null) && <><dt>사용률(마지막 표본)</dt><dd>CPU {pctText(vm.cpuPct)} · 활성 메모리 {pctText(vm.memPct)}</dd></>}
+        {(vm.balloonMb > 0 || vm.swapMb > 0) && <><dt>메모리 회수</dt><dd className="warn-text-inline">{[vm.balloonMb > 0 && `벌룬 ${mbText(vm.balloonMb)}`, vm.swapMb > 0 && `호스트 스왑 ${mbText(vm.swapMb)}`].filter(Boolean).join(' · ')}</dd></>}
         <dt>게스트 OS</dt><dd>{vm.guestOs || '—'}</dd>
         <dt>IP</dt><dd>{vm.ip || '—'}</dd>
         {vm.nets && <><dt>네트워크</dt><dd>{vm.nets.length ? vm.nets.join(', ') : <span className={vm.power === 'on' ? 'warn-text-inline' : 'muted'}>없음</span>}</dd></>}
@@ -637,8 +639,10 @@ function VmDetail({ vm, host, cluster, services, vcId }) {
 }
 
 const FLEET_SHOW = 4;
-const SERVER_KINDS = new Set(['hw', 'host', 'secure', 'reboot', 'nic', 'pgdrift']); // 한 서버로 데려가는 볼 것
-const FLEET_ACT = { balance: '이동안', runway: '추이', n1: '추이', ds: '데이터스토어', hw: '물리 서버', host: '물리 서버', secure: '물리 서버', reboot: '물리 서버', nic: '물리 서버', pgdrift: '물리 서버' };
+const CONN_TEXT = { connected: '연결됨', disconnected: '연결 끊김(호스트)', orphaned: '고아(호스트에 없음)', inaccessible: '접근 불가(구성 파일)', invalid: '잘못됨(구성 오류)' };
+const SERVER_KINDS = new Set(['hw', 'host', 'secure', 'reboot', 'nic', 'pgdrift', 'memreclaim']); // 한 서버로 데려가는 볼 것
+const FLEET_ACT = { balance: '이동안', runway: '추이', n1: '추이', ds: '데이터스토어', hw: '물리 서버', host: '물리 서버', secure: '물리 서버', reboot: '물리 서버', nic: '물리 서버', pgdrift: '물리 서버', memreclaim: '물리 서버', vmconn: 'VM 목록' };
+const VM_LIST_KINDS = { vmconn: 'conn' }; // VM 목록(점검 항목)으로 데려가는 볼 것
 /** vCenter 전체에서 볼 것 — 문제·주의만(서버 compute.js fleetChecks, '이 vCenter 에서 볼 것' 과 같은 판정). 줄을 누르면 그 vCenter 의 그 자리(패널)로. */
 function FleetChecks({ corpId, cur, vcCount, onOpen }) {
   const [d, err] = useLoad(`/api/compute/checks${q({ corpId })}`);
@@ -703,6 +707,7 @@ function VirtualTab({ corpId, vcId, initialOut, initialBal, initialTrend, initia
   // 전체 볼 것 한 줄 → 하드웨어·호스트 장애는 물리 서버 화면, 나머지는 그 vCenter 의 그 패널(지금 vCenter 면 주소를 바꾸지 않고 바로)
   const openCheck = (k) => {
     if (SERVER_KINDS.has(k.kind) && k.deviceId) { window.location.hash = `#/compute/server${q({ id: k.deviceId })}`; return; }
+    if (VM_LIST_KINDS[k.kind]) { window.location.hash = `#/compute/vms${q({ flag: VM_LIST_KINDS[k.kind] })}`; return; }
     const extra = k.kind === 'balance' ? { bal: k.cluster } : k.kind === 'runway' || k.kind === 'n1' ? { trend: k.cluster } : k.kind === 'ds' ? { ds: k.ds } : {};
     if (String(k.vcenterId) !== cur) { onGo({ vc: String(k.vcenterId), ...extra }); return; }
     if (extra.bal) setBalKey(extra.bal);
@@ -837,7 +842,8 @@ function VirtualTab({ corpId, vcId, initialOut, initialBal, initialTrend, initia
                   <span>{k.text}{k.kind === 'balance' && <> <button type="button" className="link-btn small" onClick={() => setBalKey(k.cluster)}>이동안 보기</button></>}
                     {(k.kind === 'runway' || k.kind === 'n1') && <> <button type="button" className="link-btn small" onClick={() => setTrendKey(k.cluster)}>추이 보기</button></>}
                     {k.kind === 'ds' && d.datastores.some((x) => x.key === k.ds) && <> <button type="button" className="link-btn small" onClick={() => setDsFocus(k.ds)}>추이·쓰는 VM 보기</button></>}
-                    {SERVER_KINDS.has(k.kind) && k.deviceId && <> <a className="small" href={`#/compute/server${q({ id: k.deviceId })}`}>서버 보기</a></>}</span></div>
+                    {SERVER_KINDS.has(k.kind) && k.deviceId && <> <a className="small" href={`#/compute/server${q({ id: k.deviceId })}`}>서버 보기</a></>}
+                    {VM_LIST_KINDS[k.kind] && <> <a className="small" href={`#/compute/vms${q({ flag: VM_LIST_KINDS[k.kind] })}`}>VM 보기</a></>}</span></div>
               ))
                 : <p className="good-text small" style={{ margin: 0 }}>클러스터 여유·HA·과할당·쏠림·유지보수 모두 이상 없습니다.</p>}
             </div>
@@ -887,12 +893,13 @@ function VmPage({ vcId, vmKey }) {
         <section className="card">
           <h3 style={{ marginTop: 0 }}>구성</h3>
           <dl className="cmp-dl">
-            <dt>vCPU·메모리</dt><dd>{vm.cpu ?? '—'} vCPU · {gb(vm.memMb)}</dd>
+            <dt>vCPU·메모리</dt><dd>{vm.cpu ?? '—'} vCPU · {gb(vm.memMb)}{(vm.balloonMb > 0 || vm.swapMb > 0) && <div className="small warn-text-inline" title="호스트가 회수 중인 메모리(엣지 0.19.0+, VM 목록을 받을 때의 값)">회수 중 — {[vm.balloonMb > 0 && `벌룬 ${mbText(vm.balloonMb)}`, vm.swapMb > 0 && `호스트 스왑 ${mbText(vm.swapMb)}`].filter(Boolean).join(' · ')}</div>}</dd>
             <dt>게스트 OS</dt><dd>{vm.guestOs || '—'}{vm.guestOs && <div className={`small ${vm.osLife?.state === 'ended' ? 'warn-text-inline' : 'muted'}`}>{osLifeText(vm.osLife) || '판을 적지 않은 이름 — 지원 종료일을 판정하지 않음'}</div>}</dd>
             <dt>IP</dt><dd>{vm.ip || '—'}</dd>
             <dt>VMware Tools</dt><dd>{TOOLS_RUN[vm.tools] || vm.tools || '—'}{vm.toolsVersion ? ` · ${TOOLS_VER[vm.toolsVersion] || vm.toolsVersion}` : ''}</dd>
             <dt>디스크 할당</dt><dd>{vm.committedGb === null || vm.committedGb === undefined ? '—' : `${n0(Math.round(vm.committedGb))}GB`}</dd>
-            <dt>스냅숏</dt><dd>{vm.snapshots ? `${vm.snapshots}개${snapDays !== null ? ` · 가장 오래된 것 ${snapDays}일` : ''}` : '없음'}</dd>
+            <dt>스냅숏</dt><dd>{vm.snapshots ? `${vm.snapshots}개${snapDays !== null ? ` · 가장 오래된 것 ${snapDays}일` : ''}` : '없음'}{vm.consolidate && <div className="small warn-text-inline">디스크 통합 필요</div>}</dd>
+            {vm.conn && vm.conn !== 'connected' && <><dt>관리 연결</dt><dd className={vm.conn === 'disconnected' ? 'warn-text-inline' : 'bad-text'}>{CONN_TEXT[vm.conn] || vm.conn}</dd></>}
             <dt>vCenter 경보</dt><dd>{vm.status === 'red' ? <span className="bad-text">빨강</span> : vm.status === 'yellow' ? <span className="warn-text-inline">노랑</span> : vm.status === 'green' ? '없음' : '—'}</dd>
           </dl>
         </section>

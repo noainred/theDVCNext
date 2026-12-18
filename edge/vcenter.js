@@ -437,7 +437,9 @@ export function parseHostNet(xml) {
 // 활성 메모리는 vCenter 가 표본으로 추정한 값이라 게스트 OS 가 실제로 쓰는 양보다 낮게 나올 수 있다(중앙 화면에 그렇게 적는다).
 const VM_PATHS = ['name', 'runtime.powerState', 'runtime.host', 'summary.config.template', 'summary.config.numCpu', 'summary.config.memorySizeMB',
   'summary.config.guestFullName', 'summary.config.instanceUuid', 'summary.guest.ipAddress', 'summary.guest.toolsRunningStatus', 'summary.guest.toolsVersionStatus2',
-  'summary.storage.committed', 'summary.overallStatus', 'snapshot', 'datastore', 'summary.quickStats.overallCpuUsage', 'summary.quickStats.guestMemoryUsage', 'network'];
+  'summary.storage.committed', 'summary.overallStatus', 'snapshot', 'datastore', 'summary.quickStats.overallCpuUsage', 'summary.quickStats.guestMemoryUsage', 'network',
+  // 0.19.0+: 메모리 회수(벌룬·호스트 스왑 MB, 켜진 VM) · 디스크 통합 필요 · 관리 연결 상태(connected·disconnected·orphaned·inaccessible·invalid)
+  'summary.quickStats.balloonedMemory', 'summary.quickStats.swappedMemory', 'runtime.consolidationNeeded', 'runtime.connectionState'];
 const specsFor = ({ vms = true } = {}) => [
   { type: 'HostSystem', paths: HOST_PATHS },
   { type: 'VirtualMachine', paths: vms ? VM_PATHS : ['runtime.powerState', 'summary.config.template'] },
@@ -543,6 +545,10 @@ export function vmOf(o, hostName, coreMhz = null, netName = null) {
   const memAct = on ? num(p['summary.quickStats.guestMemoryUsage']) : null;
   const cpuPct = cpuMhz !== null && nCpu > 0 && coreMhz > 0 ? Math.round((cpuMhz / (nCpu * coreMhz)) * 1000) / 10 : null;
   const memPct = memAct !== null && memMb > 0 ? Math.round((memAct / memMb) * 1000) / 10 : null;
+  const balloonMb = on ? num(p['summary.quickStats.balloonedMemory']) : null;
+  const swapMb = on ? num(p['summary.quickStats.swappedMemory']) : null;
+  const consolidate = bool(p['runtime.consolidationNeeded']);
+  const conn = s128(p['runtime.connectionState']);
   const times = (p['snapshot.createTimes'] || []).map((x) => Date.parse(x)).filter(Number.isFinite);
   const committed = num(p['summary.storage.committed']);
   return {
@@ -558,6 +564,8 @@ export function vmOf(o, hostName, coreMhz = null, netName = null) {
     // 네트워크 이름(같은 이름 포트그룹이 여럿이면 한 번만) — 이름을 모르는 참조는 참조 값 그대로
     ...(Array.isArray(p['network.refs']) ? { networks: [...new Set(p['network.refs'].map((r) => s128(netName?.get(r)) || r))].sort() } : {}),
     ...(cpuPct !== null ? { cpuPct } : {}), ...(memPct !== null ? { memPct } : {}),
+    ...(balloonMb !== null ? { balloonMb } : {}), ...(swapMb !== null ? { swapMb } : {}),
+    ...(consolidate !== null ? { consolidate } : {}), ...(conn ? { conn } : {}),
   };
 }
 
