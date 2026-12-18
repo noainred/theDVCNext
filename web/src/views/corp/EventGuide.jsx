@@ -57,6 +57,26 @@ export default function EventGuide({ corpId, eventId }) {
             <p className="muted small" style={{ margin: '4px 0 0' }}>호스트에서 쓰는 양(사용률 × vCPU, 메모리는 × 설정 메모리) 큰 순. <a href={`#/compute/virtual`}>가상화</a>에서 ‘VM 색: CPU·메모리’ 로 호스트 전체를 볼 수 있습니다.</p>
           </div>
         )}
+        {d.hwLogs && (
+          <div className="busy-vms">
+            <h4 className="sub-h">BMC 하드웨어 기록 <span className="muted small">— 이벤트 로그의 경고·위험, 새것부터(마지막 수집 {fmtTime(d.hwLogs.observedAt)})</span></h4>
+            {d.hwLogs.logs.length ? (
+              <ul className="srv-events">
+                {d.hwLogs.logs.map((l, i) => {
+                  const near = l.at !== null && l.at >= e.startedAt - 86400000 && l.at <= (e.endedAt || Date.now());
+                  return (
+                    <li key={`${l.at}|${i}`}>
+                      <span className={`badge ${l.severity === 'critical' ? 'bad' : 'warn'}`}>{l.severity === 'critical' ? '위험' : '경고'}</span>
+                      <span>{near ? <b>{l.message || '(내용 없음)'}</b> : l.message || <span className="muted">(내용 없음)</span>}</span>
+                      <span className="muted small">{l.at !== null ? fmtTime(l.at) : '시각 모름'}{near ? ' · 이벤트 무렵' : ''}{l.msgId ? ` · ${l.msgId}` : ''}{l.source ? ` · ${l.source}` : ''}</span>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : <p className="muted small" style={{ margin: 0 }}>BMC 이벤트 로그에 경고·위험 기록이 없습니다.</p>}
+            <p className="muted small" style={{ margin: '4px 0 0' }}>굵은 줄은 이벤트 하루 전부터 복구(진행 중이면 지금)까지의 기록입니다. <a href={`#/compute/server?id=${e.deviceId}`}>물리 서버 화면</a>에서 부품 상태와 함께 볼 수 있습니다.</p>
+          </div>
+        )}
       </Card>
       {d.runbooks.map((r) => (
         <Card key={`rb${r.id}`} title={`${r.corpId ? `${r.corpCode} 법인 가이드` : '전사 가이드'} — ${r.title}`}>
