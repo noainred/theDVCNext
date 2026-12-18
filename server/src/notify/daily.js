@@ -1,11 +1,12 @@
 // 아침 요약 — 채널마다 정한 현지 시각(daily_minute, 시간대 daily_tz)에 하루 한 번, 대상 법인의 '지금 볼 것' 을 한 건으로 보낸다.
 //   진행 중 사건(담당 없음) · 열린 이벤트(미확인·종류별) · 지난 24시간 발생/복구 · 용량(N+1·데이터스토어·30일 안 가득 참·과할당·쏠림) ·
-//   컴퓨팅(하드웨어 경고 서버·크기 맞출 VM·문제/주의 서비스) · 앞으로 24시간 일정 · 지금 당번.
+//   컴퓨팅(하드웨어 경고 서버·보안 구성 주의 호스트·크기 맞출 VM·문제/주의 서비스) · 하드웨어·환경(흡기·BMC 위험 기록·교체 기한) · 앞으로 24시간 일정 · 지금 당번.
 //   수만 보낸다(장비 이름은 넣지 않는다). 기본은 꺼짐 — 중앙 관리자가 채널마다 켠다. 태그 범위·이벤트 종류 거르기는 요약에 적용하지 않는다(법인 단위).
 //   정한 시각이 지나고 3시간 안에만 보낸다(서버가 오래 꺼져 있었으면 그날은 건너뛴다). 같은 현지 날짜에는 한 번만.
 import { KIND_LABEL } from '../edge/events.js';
 import { capacitySummary } from '../capacity/capacity.js';
 import { computeSummary } from '../compute/compute.js';
+import { hardwareFacts, INLET_ALLOWED_MAX } from '../compute/hwFacts.js';
 import { rightsizeView } from '../capacity/rightsize.js';
 import { buildServices } from '../service/services.js';
 import { corpCalendar } from '../calendar/calendar.js';
@@ -57,6 +58,15 @@ export function dailyBriefing(db, corps, at = Date.now()) {
   }
   const rs = rightsizeView(db, corps, at, { top: 0 }).totals;
   const svc = buildServices(db, corps, at).services;
+  const cs = corps.length ? computeSummary(db, corps, at) : null;
+  // 하드웨어·환경(지난 24시간 흡기 최고·BMC 위험 기록, 지금 교체 기한) — 주간 리포트와 같은 판정(hwFacts). 서버가 없는 법인은 뺀다.
+  const hwList = corps.map((c) => hardwareFacts(db, c.id, at - DAY, at, at, 30)).filter(Boolean);
+  const hardware = hwList.length ? {
+    inletOverAllowed: hwList.reduce((a, h) => a + h.inlet.overAllowed, 0),
+    inletMaxC: hwList.flatMap((h) => h.inlet.datacenters.map((d) => d.maxC)).reduce((a, v) => (a === null || v > a ? v : a), null),
+    bmcCriticalDevices: hwList.reduce((a, h) => a + (h.bmc?.devices || 0), 0),
+    refreshPast: hwList.reduce((a, h) => a + h.refresh.past, 0), refreshSoon: hwList.reduce((a, h) => a + h.refresh.soon, 0), refreshSoonDays: 30,
+  } : null;
   return {
     corps: corps.map((c) => c.code),
     incidents: { open: inc.n, unassigned: inc.unassigned || 0 },
@@ -64,8 +74,9 @@ export function dailyBriefing(db, corps, at = Date.now()) {
     last24h: { opened, closed },
     capacity: { clusterOver: cap.clusters.over, clusterTight: cap.clusters.tight, datastoreHot: cap.datastores.hot, datastoreInaccessible: cap.datastores.inaccessible, soon: cap.datastores.soon + cap.forecasts.soon,
       maintLong: cap.maint.long, maintLongDays: capAll.maintLongDays, clusterOvercommit: cap.clusters.overcommit, clusterImbalanced: cap.clusters.imbalanced, clusterSoon: cap.clusters.soon },
-    compute: { hwIssues: corps.length ? computeSummary(db, corps, at).hwIssues : 0, rightsizeOver: rs.over, reclaimVcpu: rs.reclaimVcpu, reclaimMemGb: rs.reclaimMemGb, rightsizeUnder: rs.under,
+    compute: { hwIssues: cs ? cs.hwIssues : 0, secureWarn: cs ? cs.secureWarn : 0, rightsizeOver: rs.over, reclaimVcpu: rs.reclaimVcpu, reclaimMemGb: rs.reclaimMemGb, rightsizeUnder: rs.under,
       servicesBad: svc.filter((x) => x.status === 'bad').length, servicesWarn: svc.filter((x) => x.status === 'warn').length },
+    hardware,
     schedule, oncall,
   };
 }
@@ -79,7 +90,11 @@ export function buildDailyPayload(format, b, date) {
     b.capacity.clusterImbalanced && `쏠린 클러스터 ${b.capacity.clusterImbalanced}`].filter(Boolean);
   const c = b.compute || {};
   const cmpParts = [c.servicesBad && `문제 서비스 ${c.servicesBad}`, c.servicesWarn && `주의 서비스 ${c.servicesWarn}`, c.hwIssues && `하드웨어 경고 서버 ${c.hwIssues}`,
+    c.secureWarn && `보안 구성 주의 호스트 ${c.secureWarn}(SSH·Shell·NTP)`,
     c.rightsizeUnder && `늘릴 VM ${c.rightsizeUnder}`, c.rightsizeOver && `줄일 VM ${c.rightsizeOver}(vCPU ${c.reclaimVcpu}·메모리 ${c.reclaimMemGb}GB 되찾음, 추정)`].filter(Boolean);
+  const h = b.hardware;
+  const hwParts = h ? [h.inletOverAllowed && `흡기 ${INLET_ALLOWED_MAX}°C 넘은 데이터센터 ${h.inletOverAllowed}(최고 ${h.inletMaxC}°C)`, h.bmcCriticalDevices && `BMC 위험 기록 서버 ${h.bmcCriticalDevices}`,
+    h.refreshPast && `교체 기한 지난 서버 ${h.refreshPast}`, h.refreshSoon && `${h.refreshSoonDays}일 안 교체 기한 ${h.refreshSoon}`].filter(Boolean) : [];
   const sch = [b.schedule.downtime && `점검 ${b.schedule.downtime}`, b.schedule.oncall && `당번 교대 ${b.schedule.oncall}`, b.schedule.cert && `인증서 만료 ${b.schedule.cert}`, b.schedule.lifecycle && `보증·EOL ${b.schedule.lifecycle}`].filter(Boolean);
   const lines = [
     `[아침 요약] ${date} · ${b.corps.length > 6 ? `${b.corps.slice(0, 6).join('·')} 외 ${b.corps.length - 6}` : b.corps.join('·') || '대상 법인 없음'}`,
@@ -88,6 +103,7 @@ export function buildDailyPayload(format, b, date) {
     `- 지난 24시간: 발생 ${b.last24h.opened} · 복구 ${b.last24h.closed}`,
     `- 용량: ${capParts.length ? capParts.join(' · ') : '살펴볼 것 없음'}`,
     ...(b.compute ? [`- 컴퓨팅: ${cmpParts.length ? cmpParts.join(' · ') : '살펴볼 것 없음'}`] : []),
+    ...(h ? [`- 하드웨어·환경(지난 24시간): ${hwParts.length ? hwParts.join(' · ') : '살펴볼 것 없음'}`] : []),
     `- 앞으로 24시간: ${sch.length ? sch.join(' · ') : '예정 없음'}`,
     ...(b.oncall.length ? [`- 지금 당번: ${b.oncall.map((o) => `${o.corp} ${o.user}`).join(' · ')}`] : []),
   ];
