@@ -3,6 +3,8 @@ import { post, patch, del, label } from '../api.js';
 import { ErrorBox, Field } from '../components/ui.jsx';
 import { n0, pctText, useLoad, q, STATE_LABEL } from './computeShared.js';
 import { SloBadge, Budget, pctText as sloPct, burnText } from './SloPage.jsx';
+import TrendChart from '../components/TrendChart.jsx';
+import { niceMax } from '../components/MultiChart.jsx';
 
 // 컴퓨팅 › 서비스 — 여러 종류의 서버(VM · 물리 서버 · 스토리지 …)를 업무 단위로 한 화면에.
 // 목록: 서비스 카드(구성원 칸 — VM 은 원, 물리 장비는 네모) · 서비스 미지정 VM 묶음('서비스로 만들기').
@@ -372,6 +374,54 @@ function SpreadBox({ plans, corpId }) {
   );
 }
 
+const TREND_DAYS = [[30, '30일'], [90, '90일'], [365, '1년']];
+const TREND_CHARTS = [['vmsOn', '켜진 VM', '대'], ['vcpuOn', '켜진 VM vCPU', '개'], ['memGbOn', '켜진 VM 메모리', 'GB']];
+const DAY_MS = 86400000;
+const signed = (v) => (v > 0 ? `+${n0(v)}` : v < 0 ? `−${n0(-v)}` : '0');
+/** 크기 추이 — 켜진 VM 수·vCPU·메모리를 날짜마다(서버 service/trend.js). 기록 없는 날은 선을 끊는다. 그래프 하나에 지표 하나. */
+function SizeTrend({ id }) {
+  const [days, setDays] = useState(90);
+  const [hover, setHover] = useState(null);
+  const [d, err] = useLoad(`/api/services/${id}/trend?days=${days}`);
+  const points = useMemo(() => {
+    if (!d || !d.points.length) return [];
+    // 첫 기록일부터 오늘까지 하루 한 칸 — 빈 날은 null(0 으로 채우지 않는다)
+    const by = new Map(d.points.map((p) => [p.day, p]));
+    const out = [];
+    const last = d.points[d.points.length - 1].t;
+    for (let t = d.points[0].t; t <= last + 1000; t += DAY_MS) {
+      const day = new Date(t + 9 * 3600000).toISOString().slice(0, 10);
+      const p = by.get(day);
+      out.push(p ? { ...p, t } : { t, day, vmsOn: null, vcpuOn: null, memGbOn: null });
+    }
+    return out;
+  }, [d]);
+  return (
+    <div className="svc-hist">
+      <div className="svc-hist-h">
+        <b>크기 추이</b>
+        <span className="seg" role="group" aria-label="기간">{TREND_DAYS.map(([k, l]) => <button key={k} type="button" className={days === k ? 'on' : ''} onClick={() => setDays(k)}>{l}</button>)}</span>
+        {d?.change && <span className="small muted">{d.sinceDay} 대비 — 켜진 VM {signed(d.change.vmsOn)} · vCPU {signed(d.change.vcpuOn)} · 메모리 {signed(d.change.memGbOn)}GB</span>}
+      </div>
+      <ErrorBox error={err} />
+      {d && (points.length < 2
+        ? <p className="muted small" style={{ margin: 0 }}>{points.length ? '기록이 하루치뿐입니다 — 내일부터 선이 그려집니다.' : '아직 기록이 없습니다 — 5분 안에 오늘 줄이 생깁니다.'}</p>
+        : (
+          <div className="trends">
+            {TREND_CHARTS.map(([k, title, unit]) => {
+              const cur = points[points.length - 1][k];
+              return (
+                <TrendChart key={k} title={title} points={points} valueKey={k} unit={unit} yMax={niceMax(points.map((p) => p[k]), unit)} resolutionSec={86400}
+                  hover={hover} onHover={setHover} gap={1} valueLabel="그날" summary={<>지금 <b>{cur == null ? '—' : `${n0(cur)}${unit}`}</b></>} />
+              );
+            })}
+          </div>
+        ))}
+      <p className="muted small" style={{ margin: '6px 0 0' }}>하루 한 줄(그날 마지막 판정 값). 구성원 판정 그대로라 VM 이름 패턴을 바꾸면 그날부터 값이 달라집니다. 400일 보관.</p>
+    </div>
+  );
+}
+
 const minText = (m) => (m >= 120 ? `${Math.round(m / 6) / 10}시간` : `${m}분`);
 /** 가용성 목표 — 가용성 · 오류 예산(분) · 소진 속도 · 일별 칸. 계산은 서버(service/slo.js)가 상태 기록으로 한다. */
 function SloBox({ slo }) {
@@ -501,6 +551,7 @@ function ServiceDetail({ id, onBack }) {
         {d.spread?.length > 0 && <SpreadBox plans={d.spread} corpId={s.corpId} />}
         {s.slo ? <SloBox slo={s.slo} /> : d.canWrite && <p className="muted small" style={{ margin: '0 0 8px' }}>가용성 목표가 없습니다 — ‘고치기’ 에서 정하면 상태 기록으로 오류 예산을 셉니다.</p>}
         <StatusHistory id={s.id} />
+        <SizeTrend id={s.id} />
         {focus && <div className="svc-focus small">밝게 보는 중: <b>{focus.kind === 'host' ? s.hosts.find((h) => h.key === focus.key)?.name : s.datastores.find((x) => x.focusKey === focus.key)?.name}</b> <button type="button" className="link-btn" onClick={() => setFocus(null)}>모두 보기</button></div>}
         <div className="svc-lanes">
           <div className="svc-lane">
