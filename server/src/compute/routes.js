@@ -10,6 +10,7 @@ import { vmDetail } from './vm.js';
 import { serverDetail } from './server.js';
 import { balancePlan } from './rebalance.js';
 import { clusterTrend, TREND_DAYS } from '../cluster/forecast.js';
+import { datastoreTrend } from '../datastore/datastores.js';
 
 /** ?corpId= 가 있으면 그 법인 하나(범위 밖 404), 없으면 볼 수 있는 법인 전부. */
 export function scopeCorps(db, user, corpIdRaw) {
@@ -65,6 +66,17 @@ export function computeRouter(db) {
     if (!TREND_DAYS.includes(days)) throw bad(`days 는 ${TREND_DAYS.join(', ')} 중 하나입니다.`);
     const d = clusterTrend(db, vc.id, key, days);
     if (!d) throw notFound('cluster');
+    res.json(d);
+  }));
+  // 데이터스토어 한 곳 하루 최고 사용률 추이 + 가득 참 추정선 — ?ds=&days=30|90
+  r.get('/compute/vcenters/:id/datastore-trend', wrap((req, res) => {
+    const vc = vcenterOr404(req);
+    const key = String(req.query.ds || '');
+    if (!key || key.length > 80) throw bad('ds 에 데이터스토어 key 를 주세요.');
+    const days = req.query.days === undefined || req.query.days === '' ? 30 : Number(req.query.days);
+    if (!TREND_DAYS.includes(days)) throw bad(`days 는 ${TREND_DAYS.join(', ')} 중 하나입니다.`);
+    const d = datastoreTrend(db, vc.id, key, days);
+    if (!d) throw notFound('datastore');
     res.json(d);
   }));
   // VM 한 대 — 키는 vCenter 의 VM moref(예 vm-123). 없으면 404.

@@ -73,9 +73,9 @@ export function ClusterTable({ rows, showVcenter = false, onPick = null, picked 
     <Table rows={rows} rowKey={(c) => `${c.vcenterId}-${c.key}`} empty="클러스터 정보가 없습니다." columns={[
       {
         key: 'name', title: '클러스터',
-        // 고르기 없는 표는 컴퓨팅 › 가상화 그 vCenter 로(쏠렸으면 이동안 패널을 연 채로)
+        // 고르기 없는 표는 컴퓨팅 › 가상화 그 vCenter 로(쏠렸으면 이동안 패널, 바닥나는 날 예측이 있으면 추이 패널을 연 채로)
         render: (c) => (onPick ? <button type="button" className={`linkish ${picked === c.key ? 'on' : ''}`} onClick={() => onPick(picked === c.key ? null : c.key)}><b>{c.name}</b></button>
-          : <a href={`#/compute/virtual?vc=${c.vcenterId}${c.balance?.imbalanced ? `&bal=${encodeURIComponent(c.key)}` : ''}`} title="컴퓨팅 › 가상화에서 보기"><b>{c.name}</b></a>),
+          : <a href={`#/compute/virtual?vc=${c.vcenterId}${c.balance?.imbalanced ? `&bal=${encodeURIComponent(c.key)}` : c.forecast ? `&trend=${encodeURIComponent(c.key)}` : ''}`} title="컴퓨팅 › 가상화에서 보기"><b>{c.name}</b></a>),
       },
       ...(showVcenter ? [{ key: 'vcenterName', title: 'vCenter', render: (c) => <><a href={`#/corps/${c.corpId}/devices/${c.vcenterId}`}>{c.vcenterName}</a> <span className="muted small">{c.corpCode}{c.datacenterCode ? ` › ${c.datacenterCode}` : ''}</span></> }] : []),
       { key: 'activeCount', title: '호스트', render: (c) => (c.activeCount === c.hostCount ? `${c.hostCount}대` : <span title="연결됨·유지보수 아님인 호스트 / 전체">{c.activeCount}/{c.hostCount}대 일함</span>) },

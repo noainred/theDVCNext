@@ -350,6 +350,8 @@ button.chip.on { background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; }
 .cmp-side-h { display: flex; align-items: center; gap: 8px; }
 .cmp-side-h h3 { min-width: 0; }
 .cmp-side-h > .link-btn { white-space: nowrap; flex-shrink: 0; }
+.cmp-side-h .grow { flex: 1; }
+.trendp .wi-kpi { margin-top: 6px; }
 .cmp-vcs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; align-items: stretch; }
 .cmp-vc { text-align: left; display: flex; flex-direction: column; gap: 2px; border-radius: 8px; padding: 7px 12px; max-width: 100%; }
 .cmp-vc b { overflow-wrap: anywhere; } .cmp-vc .small { color: #6b7280; }
@@ -542,6 +544,9 @@ a.badge { text-decoration: none; } a.badge:hover { filter: brightness(.95); }
 .cmp-host.out .cmp-sq-row { opacity: 0.45; }
 .wi { border-color: #fda29b; }
 .trendp { border-color: #b2ccff; }
+.ds-vms { list-style: none; margin: 0 0 4px; padding: 0; display: grid; gap: 3px; }
+.ds-vms li { display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; }
+.ds-vms .cmp-sq { flex-shrink: 0; }
 .wi-kpi { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
 .wi-kpi b { font-size: 22px; }
 .wi-cl { border-top: 1px solid #f2f4f7; padding: 8px 0 4px; display: grid; gap: 4px; }

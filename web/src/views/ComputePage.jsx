@@ -94,7 +94,7 @@ export default function ComputePage({ tab, corps, query }) {
               : <VmList key={`${corpId}-${query.get('q') || ''}`} corpId={corpId} showCorp={!corpId} initialQ={query.get('q') || ''} initialFlag={query.get('flag') || ''} />}
           </>
         )
-          : tab === 'virtual' ? <VirtualTab key={corpId} corpId={corpId} vcId={query.get('vc') || ''} initialOut={query.get('out') || ''} initialBal={query.get('bal') || ''} onPick={(id) => go('virtual', { vc: id })} />
+          : tab === 'virtual' ? <VirtualTab key={corpId} corpId={corpId} vcId={query.get('vc') || ''} initialOut={query.get('out') || ''} initialBal={query.get('bal') || ''} initialTrend={query.get('trend') || ''} initialDs={query.get('ds') || ''} onPick={(id) => go('virtual', { vc: id })} />
             : <ServicesTab corpId={corpId} svcId={/^\d+$/.test(query.get('svc') || '') ? query.get('svc') : null} view={query.get('view') || 'map'} onOpen={(id) => go('services', { svc: id })}
               onView={(v) => go('services', { svc: query.get('svc'), view: v })} onBack={() => go('services')} onChanged={reloadSum} />}
     </>
@@ -247,7 +247,7 @@ function DatastoreStrip({ list, pct, focus, onFocus }) {
   return (
     <div className="card cmp-ds">
       <div className="cmp-ds-h"><b>데이터스토어 {list.length}</b>
-        <span className="muted small">{known ? '칸을 누르면 그 데이터스토어를 쓰는 VM 만 밝아집니다' : 'VM 이 어느 데이터스토어를 쓰는지는 엣지 0.9.0 이상이 보냅니다'}</span>
+        <span className="muted small">{known ? '칸을 누르면 추이와 그 데이터스토어를 쓰는 VM 을 봅니다(VM 칸도 밝아짐)' : '칸을 누르면 추이를 봅니다 · VM 이 어느 데이터스토어를 쓰는지는 엣지 0.9.0 이상이 보냅니다'}</span>
         <span className="grow" />{list.length > DS_SHOW && <button type="button" className="link-btn small" onClick={() => setAll(!all)}>{all ? '접기' : `모두 보기(${list.length})`}</button>}</div>
       <div className="cmp-ds-grid">
         {shown.map((d) => {
@@ -255,7 +255,7 @@ function DatastoreStrip({ list, pct, focus, onFocus }) {
           const hot = !bad && d.usedPct !== null && d.usedPct >= pct;
           const on = focus === d.key;
           return (
-            <button key={d.key} type="button" className={`cmp-ds-tile ${on ? 'on' : ''} ${bad ? 'bad' : hot ? 'hot' : ''}`} aria-pressed={on} disabled={d.vms === null}
+            <button key={d.key} type="button" className={`cmp-ds-tile ${on ? 'on' : ''} ${bad ? 'bad' : hot ? 'hot' : ''}`} aria-pressed={on}
               onClick={() => onFocus(on ? null : d.key)} title={`${d.name}${d.type ? ` · ${d.type}` : ''}${d.provisionedPct !== null ? ` · 씬 프로비저닝 다 쓰면 ${d.provisionedPct}%` : ''}`}>
               <span className="cmp-ds-name">{d.name}</span>
               <span className="cmp-bar"><span style={{ width: `${Math.min(100, d.usedPct ?? 0)}%` }} className={hot || bad ? 'hot' : ''} /></span>
@@ -265,6 +265,56 @@ function DatastoreStrip({ list, pct, focus, onFocus }) {
           );
         })}
       </div>
+    </div>
+  );
+}
+
+const tbText = (g) => (g === null || g === undefined ? '—' : g >= 1024 ? `${Math.round(g / 102.4) / 10}TB` : `${Math.round(g)}GB`);
+const DS_VM_SHOW = 12;
+/** 데이터스토어 한 곳 — 하루 최고 사용률 추이(+ 가득 참 추정선)·용량·쓰는 VM. 추이는 서버 datastore/datastores.js datastoreTrend, VM 은 화면의 VM 칸(ds)에서. */
+function DatastorePanel({ vcId, ds, pct, vms, onClear, onPick }) {
+  const [days, setDays] = useState(30);
+  const [d, err] = useLoad(`/api/compute/vcenters/${vcId}/datastore-trend${q({ ds: ds.key, days })}`);
+  const [hover, setHover] = useState(null);
+  const [all, setAll] = useState(false);
+  const ok = d && d.days === days;
+  const f = ok ? d.forecast : null;
+  const vals = ok ? d.points.flatMap((p) => [p.usedPct, p.proj]).filter((v) => typeof v === 'number') : [];
+  const yMax = trendMax(vals);
+  const bad = ds.accessible === false && ds.maintenance !== 'inMaintenance';
+  const now = ok ? lastOf(d.points, 'usedPct') : null;
+  const shown = all ? vms : vms.slice(0, DS_VM_SHOW);
+  const on = vms.filter((x) => x.vm.power === 'on').length;
+  return (
+    <div className="card trendp">
+      <div className="cmp-side-h"><h3>{ds.name} <span className="muted small">{ds.type || '데이터스토어'}</span></h3><span className="grow" /><button type="button" className="link-btn small" onClick={onClear}>닫기</button></div>
+      <div className="wi-kpi">
+        {bad ? <b className="bad-text">접근 불가</b> : <b>{pctText(ds.usedPct)}</b>}
+        <span className="small muted">{tbText(ds.capacityGb)} 중 남은 {tbText(ds.freeGb)}{ds.provisionedPct !== null && <> · 씬 프로비저닝 다 쓰면 <span className={ds.provisionedPct > 100 ? 'warn-text-inline' : ''}>{ds.provisionedPct}%</span></>}</span>
+      </div>
+      {f && <p className="small" style={{ margin: '0 0 6px' }}>지금 추세면 <b>{f.daysToFull < 1 ? '하루 안' : `약 ${runway(f.daysToFull)} 뒤`}</b> 가득 — 하루 +{f.slopePerDay}%p(최근 30일 직선 · 추정)</p>}
+      <span className="seg" role="group" aria-label="기간" style={{ margin: '2px 0 8px' }}>
+        {TREND_SPAN.map((n) => <button key={n} type="button" className={days === n ? 'on' : ''} aria-pressed={days === n} onClick={() => { setDays(n); setHover(null); }}>{n}일</button>)}
+      </span>
+      <ErrorBox error={err} />
+      {!ok ? !err && <div className="muted small">불러오는 중…</div> : (
+        <TrendChart title="사용률 — 그날 최고" points={d.points} valueKey="usedPct" projKey={f ? 'proj' : null} threshold={pct} yMax={yMax} resolutionSec={86400}
+          hover={hover} onHover={setHover} valueLabel="그날 최고" gap={2} summary={now === null ? '—' : <>마지막 <b>{now}%</b></>} />
+      )}
+      <h4 className="wi-h4">쓰는 VM {ds.vms === null ? '' : <span className="muted small">{vms.length}대 · 켜짐 {on}</span>}</h4>
+      {ds.vms === null ? <p className="muted small" style={{ margin: 0 }}>VM 이 어느 데이터스토어를 쓰는지는 엣지 0.9.0 이상이 보냅니다.</p>
+        : !vms.length ? <p className="muted small" style={{ margin: 0 }}>이 데이터스토어를 쓰는 VM 이 없습니다.</p> : (
+          <>
+            <ul className="ds-vms small">
+              {shown.map(({ vm, host }) => (
+                <li key={vm.key}><span className={`cmp-sq t-${vm.tone}`} aria-hidden="true" /><button type="button" className="link-btn" onClick={() => onPick(vm.key)}>{vm.name}</button>
+                  <span className="muted">{host}{vm.power !== 'on' ? ' · 꺼짐' : ''}</span></li>
+              ))}
+            </ul>
+            {vms.length > DS_VM_SHOW && <button type="button" className="link-btn small" onClick={() => setAll(!all)}>{all ? '접기' : `모두 보기(${vms.length})`}</button>}
+          </>
+        )}
+      <p className="muted small" style={{ margin: '8px 0 0' }}>선 = 그날 가장 높았던 사용률(vCenter 보고), 주황 점선 = 경고 {pct}%{f && ', 옅은 파란 점선 = 지금 추세가 이어질 때(추정)'}. 정리·확장 같은 계단식 변화는 맞추지 못합니다.</p>
     </div>
   );
 }
@@ -283,6 +333,8 @@ function ShiftBar({ name, before, after, eligible }) {
 }
 
 const TREND_SPAN = [30, 90];
+// 축 상한 — 100% 선 위에 여유를 두고 20 단위로(눈금이 0·60·120 처럼 떨어지게). 넘는 값·추정선이 있으면 그만큼 늘린다.
+const trendMax = (vals) => Math.max(120, Math.ceil((Math.max(100, ...vals) * 1.05) / 20) * 20);
 const lastOf = (points, k) => { for (let i = points.length - 1; i >= 0; i -= 1) if (points[i][k] !== null && points[i][k] !== undefined) return points[i][k]; return null; };
 /** 클러스터 1대 장애 시 사용률(N+1) 하루 최고값 추이 + 바닥나는 날 추정선(점선) — 서버 cluster/forecast.js clusterTrend. 축은 그래프마다 하나(메모리·CPU 따로). */
 function TrendPanel({ vcId, cluster, onClear }) {
@@ -292,7 +344,7 @@ function TrendPanel({ vcId, cluster, onClear }) {
   const ok = d && d.days === days;
   const f = ok ? d.forecast : null;
   const vals = ok ? d.points.flatMap((p) => [p.cpuN1, p.memN1, p.cpuProj, p.memProj]).filter((v) => typeof v === 'number') : [];
-  const yMax = Math.ceil((Math.max(100, ...vals) * 1.1) / 10) * 10; // 100% 선이 늘 보이게, 넘으면 넘은 만큼 축을 늘린다
+  const yMax = trendMax(vals);
   const recorded = ok ? d.points.filter((p) => p.cpuN1 !== null || p.memN1 !== null).length : 0;
   const chart = (res, title) => {
     const now = lastOf(d.points, `${res}N1`);
@@ -397,7 +449,7 @@ function VmDetail({ vm, host, cluster, services, vcId }) {
   );
 }
 
-function VirtualTab({ corpId, vcId, initialOut, initialBal, onPick }) {
+function VirtualTab({ corpId, vcId, initialOut, initialBal, initialTrend, initialDs, onPick }) {
   const [list, listErr] = useLoad(`/api/compute/vcenters${q({ corpId })}`);
   const vcs = list?.vcenters || [];
   const cur = vcId && vcs.some((v) => String(v.id) === String(vcId)) ? vcId : vcs[0]?.id ? String(vcs[0].id) : '';
@@ -409,16 +461,20 @@ function VirtualTab({ corpId, vcId, initialOut, initialBal, onPick }) {
   const [balKey, setBalKey] = useState(null); // 쏠림 줄이기 패널을 연 클러스터 key
   const [trendKey, setTrendKey] = useState(null); // 1대 장애 시 추이 패널을 연 클러스터 key
   const [dsFocus, setDsFocus] = useState(null); // 비출 데이터스토어 key
-  const sideRef = useReveal(picked ?? (outHosts.length ? outHosts.join(',') : (trendKey ?? balKey)));
+  // 옆 패널 무엇이든 열리거나 바뀌면(모두 닫힌 처음은 빼고) 좁은 화면에서 옆 패널로 내려 준다
+  const opened = [picked, outHosts.join(','), dsFocus, trendKey, balKey];
+  const sideRef = useReveal(opened.some(Boolean) ? opened.join('|') : null);
   const [find, setFind] = useState('');
-  // VM 화면의 '이 호스트를 빼면?'(?out=)·용량 화면의 쏠린 클러스터(?bal=) 로 왔으면 그 vCenter 를 처음 열 때 한 번만 미리 고른다.
+  // VM 화면의 '이 호스트를 빼면?'(?out=)·용량 화면의 쏠린 클러스터(?bal=)·여유 추이(?trend=)·데이터스토어(?ds=) 로 왔으면 그 vCenter 를 처음 열 때 한 번만 미리 고른다.
   const usedOut = React.useRef(false);
   useEffect(() => {
-    setPicked(null); setFocus(null); setDsFocus(null); setTrendKey(null);
+    setPicked(null); setFocus(null);
     const first = !usedOut.current && cur && cur === String(vcId);
     if (cur) usedOut.current = true;
     setOutHosts(first && initialOut ? initialOut.split(',').filter(Boolean).slice(0, 32) : []);
     setBalKey(first && initialBal ? initialBal : null);
+    setTrendKey(first && initialTrend ? initialTrend : null);
+    setDsFocus(first && initialDs ? initialDs : null);
   }, [cur]); // eslint-disable-line react-hooks/exhaustive-deps
   const toggleOut = (name) => setOutHosts((xs) => (xs.includes(name) ? xs.filter((x) => x !== name) : [...xs, name].slice(0, 32)));
   const index = useMemo(() => {
@@ -445,6 +501,9 @@ function VirtualTab({ corpId, vcId, initialOut, initialBal, onPick }) {
   const services = d?.services || [];
   const balCluster = balKey ? d?.clusters.find((c) => c.key === balKey) : null;
   const trendCluster = trendKey ? d?.clusters.find((c) => c.key === trendKey) : null;
+  const dsSel = dsFocus ? d?.datastores.find((x) => x.key === dsFocus) : null;
+  const dsHi = dsSel && dsSel.vms !== null ? dsFocus : null; // VM 이 쓰는 데이터스토어를 모르면 칸은 비추지 않는다(전부 어두워지는 오해 방지)
+  const dsVms = dsHi ? [...index.values()].filter((x) => (x.vm.ds || []).includes(dsHi)).sort((a, b) => (a.vm.power === 'on' ? 0 : 1) - (b.vm.power === 'on' ? 0 : 1) || a.vm.name.localeCompare(b.vm.name)) : [];
   return (
     <>
       <div className="cmp-vcs" role="group" aria-label="vCenter 고르기">
@@ -511,12 +570,13 @@ function VirtualTab({ corpId, vcId, initialOut, initialBal, onPick }) {
                   <ClusterChips c={c} onBalance={setBalKey} balanceOn={balKey === c.key} onTrend={setTrendKey} trendOn={trendKey === c.key} />
                 </header>
                 <div className="cmp-hosts">
-                  {c.hosts.map((h) => <HostCard key={h.name} h={h} focus={focus} dsFocus={dsFocus} picked={picked} onPick={setPicked} mode={mode} services={services} isOut={outHosts.includes(h.name)} onOut={toggleOut} />)}
+                  {c.hosts.map((h) => <HostCard key={h.name} h={h} focus={focus} dsFocus={dsHi} picked={picked} onPick={setPicked} mode={mode} services={services} isOut={outHosts.includes(h.name)} onOut={toggleOut} />)}
                 </div>
               </div>
             ))}
           </section>
           <aside className="cmp-side" ref={sideRef}>
+            {dsSel && <DatastorePanel key={`${cur}|${dsSel.key}`} vcId={cur} ds={dsSel} pct={d.dsPct} vms={dsVms} onClear={() => setDsFocus(null)} onPick={setPicked} />}
             {trendCluster && <TrendPanel key={`${cur}|${trendCluster.key}`} vcId={cur} cluster={trendCluster} onClear={() => setTrendKey(null)} />}
             {balCluster && <BalancePanel key={`${cur}|${balCluster.key}`} vcId={cur} cluster={balCluster} onClear={() => setBalKey(null)} onPick={setPicked} />}
             {outHosts.length > 0 && <WhatIfPanel vcId={cur} hosts={outHosts} onClear={() => setOutHosts([])} />}
@@ -534,7 +594,7 @@ function VirtualTab({ corpId, vcId, initialOut, initialBal, onPick }) {
                 <div key={i} className="cmp-check"><span className={`cmp-dot l-${k.level}`} aria-hidden="true" />
                   <span>{k.text}{k.kind === 'balance' && <> <button type="button" className="link-btn small" onClick={() => setBalKey(k.cluster)}>이동안 보기</button></>}
                     {k.kind === 'runway' && <> <button type="button" className="link-btn small" onClick={() => setTrendKey(k.cluster)}>추이 보기</button></>}
-                    {k.kind === 'ds' && d.datastores.some((x) => x.key === k.ds && x.vms) && <> <button type="button" className="link-btn small" onClick={() => setDsFocus(k.ds)}>쓰는 VM 비추기</button></>}</span></div>
+                    {k.kind === 'ds' && d.datastores.some((x) => x.key === k.ds) && <> <button type="button" className="link-btn small" onClick={() => setDsFocus(k.ds)}>추이·쓰는 VM 보기</button></>}</span></div>
               ))
                 : <p className="good-text small" style={{ margin: 0 }}>클러스터 여유·HA·과할당·쏠림·유지보수 모두 이상 없습니다.</p>}
             </div>

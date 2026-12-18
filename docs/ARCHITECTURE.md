@@ -763,7 +763,11 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
   '이 vCenter 에서 볼 것' 에 장애·보고 끊김(문제)과 하드웨어 경고·위험(켜진 VM 수와 함께). 호스트 이름·VM 화면의 호스트 링크는 물리 서버 화면(`#/compute/server?id=`)으로 — 거기서 장비 상세로 갈 수 있습니다.
 - 가상화 데이터스토어 칸(#133): `vcenterView` 에 `datastores`(`vcenterDatastores` 그대로 — 사용률 높은 순, 예측 `daysToFull`, 그 데이터스토어를 쓰는 VM 수 `vms`·`vmsOn` — VM 목록 ds_keys, 엣지 0.9.0 미만만 있으면 null)와 `dsPct`(85),
   VM 칸마다 `ds`(key 목록·모르면 null). 볼 것 줄(kind `ds`): 접근 불가(유지보수 아님) = 문제, 85% 이상 = 주의(90일 안 가득 참 예상·켜진 VM 수). 화면은 클러스터 위 데이터스토어 칸(8개, 더 있으면 '모두 보기') —
-  누르거나 볼 것 줄의 '쓰는 VM 비추기' 로 그 데이터스토어를 쓰는 VM 만 밝게(VM 색 고르기와 함께 쓰임).
+  누르거나 볼 것 줄의 '추이·쓰는 VM 보기' 로 그 데이터스토어를 쓰는 VM 만 밝게(VM 색 고르기와 함께 쓰임, 쓰는 곳을 모르면 비추지 않음).
+- 데이터스토어 한 곳 패널(#144): 칸을 누르면 옆 패널 — 사용률·남은 양·씬 프로비저닝, `GET /api/compute/vcenters/:id/datastore-trend?ds=&days=30|90`(`datastoreTrend`
+  — `datastore_daily` 하루 최고 한 점, 기록 없는 날 null, 가득 참 예측이 있으면 추정선 `proj`), 쓰는 VM(켜진 것 먼저, 12대 + 모두 보기, 누르면 VM 칸 고름).
+  하루 한 점·추정선 만들기는 `util/dailyTrend.js` 하나(클러스터 추이 #143 과 공유). 데이터스토어 표(용량 화면·vCenter 상세·질문) 이름 → `#/compute/virtual?vc=&ds=`,
+  클러스터 표 이름은 쏠렸으면 `&bal=`, 아니고 바닥나는 날 예측이 있으면 `&trend=` 로 그 패널을 연 채로 엽니다.
 
 ## 서비스 (`server/src/service/`, 컴퓨팅 › 서비스 `#/compute/services`)
 
