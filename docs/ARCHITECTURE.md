@@ -457,3 +457,10 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
 
 - `GET /api/agents`(`edge/fleet.js`): 볼 수 있는 법인의 폐기되지 않은 엣지 전부 — 접속 상태(`agentOnline`), 버전 분포, '최신'(접속 엣지가 보고한 가장 높은 버전 — 중앙 기준값이 아니라 추정), 뒤처진 버전, 접속한 적 없음. 화면 `#/edges`(현황의 '엣지 온라인' 카드에서 들어감).
 - 알림 종류 `agent`: 1분마다 접속한 적 있는 엣지가 끊기면 한 번(`edge_agents.offline_notified`=1), 다시 붙으면 복구 한 번. 폐기된 엣지·접속한 적 없는 엣지는 알리지 않습니다.
+
+## 수집 연결 시험
+
+- 장비 화면의 '연결 시험'(그 법인 관리자·운영자, `POST /api/corps/:id/devices/:id/conn-tests`) → `conn_tests` 에 요청 → 법인 엣지가 쉬는 동안 15초(`CONNTEST_POLL_SEC`)마다 `GET /api/agent/v1/conn-tests` 로 가져가(법인당 한 번에 5건, 가져간 뒤 2분 안에 결과가 없으면 다시 가져갈 수 있음) `edge/conntest.js` 로 실행 → `POST /api/agent/v1/conn-tests/:id` 로 단계 요약만 보냅니다.
+- 단계: 주소(자격증명 파일에 url 이 있으면 그 주소) → DNS → TCP → TLS(신뢰·만료) → 수집 로그인(VCENTERS·REDFISH·STORAGE·NETWORK 파일에 그 장비가 있을 때 한 번). 원인 분류: config·dns·refused·timeout·network·tls·auth·permission·other 와 확인할 곳 안내.
+- 장비당 열린 요청 1건, 법인당 20건. 10분 안에 결과가 없으면 expired(엣지가 꺼져 있을 가능성). 엣지 결과는 아는 단계·상태·원인만 받고 문자열은 자릅니다. 인증 실패는 사람이 누른 한 번만 시도합니다.
+- 엣지 버전 0.2.0(이 기능 포함). 실장비로는 시험하지 못했습니다.

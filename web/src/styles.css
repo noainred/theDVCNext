@@ -251,3 +251,4 @@ a.badge-link { text-decoration: none; }
 .stat-link { color: inherit; text-decoration: none; display: block; min-width: 0; }
 .stat-link .stat { height: 100%; box-sizing: border-box; }
 .stat-link:hover .stat { border-color: #84adff; }
+.conn-steps li { margin: 2px 0; overflow-wrap: anywhere; }

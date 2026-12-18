@@ -1,6 +1,6 @@
 {
   "name": "thedvcnext-edge-agent",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "법인 엣지 에이전트 — 법인 안에서 장비 상태를 모아 중앙에 요약만 보낸다",

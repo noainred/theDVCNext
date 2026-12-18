@@ -6,6 +6,7 @@ import { HealthBadge, pct, ago } from '../../components/health.jsx';
 import { DeviceForm, deviceBody } from './parts.jsx';
 import EventsTable from '../../components/EventsTable.jsx';
 import { DeviceMetrics } from '../../components/MetricsPanel.jsx';
+import ConnTest from './ConnTest.jsx';
 import { TagChips } from '../../components/Tags.jsx';
 import Hardware from './Hardware.jsx';
 import { CertCard } from '../../components/Certs.jsx';
@@ -195,6 +196,7 @@ export default function DevicePage({ corpId, deviceId }) {
       <Hardware hw={d.hardware} />
       <DeviceConfig config={d.config} changes={d.configChanges} corpId={corp.id} />
       <CertCard tls={d.tls} warnDays={d.monitoring?.thresholds?.certDays ?? 30} />
+      <ConnTest corpId={corp.id} deviceId={d.id} canManage={d.canManage} />
       <Card title="추이">
         <DeviceMetrics corpId={corp.id} deviceId={d.id} />
       </Card>

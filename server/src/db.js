@@ -488,6 +488,20 @@ CREATE TABLE IF NOT EXISTS device_warranty (
   error TEXT NOT NULL DEFAULT '',
   checked_at INTEGER NOT NULL
 );
+-- 수집 연결 시험 요청·결과 — 법인 관리자·운영자가 요청, 그 법인 엣지가 가져가 실행. result = { steps:[…], cause }.
+CREATE TABLE IF NOT EXISTS conn_tests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  corp_id INTEGER NOT NULL REFERENCES corporations(id) ON DELETE CASCADE,
+  device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  requested_by INTEGER,
+  requested_at INTEGER NOT NULL,
+  picked_at INTEGER,
+  agent_id INTEGER,
+  finished_at INTEGER,
+  result TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_conn_tests_device ON conn_tests(device_id, id);
+CREATE INDEX IF NOT EXISTS idx_conn_tests_corp_open ON conn_tests(corp_id, finished_at);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL,
