@@ -324,3 +324,4 @@ button.chip.on { background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; }
 .linkish.on { text-decoration: underline; }
 .cl-hosts { margin-top: 10px; }
 .cl-hosts h4 { margin: 0 0 6px; font-size: 13px; }
+.sub-h { margin: 12px 0 6px; font-size: 13px; } .card .sub-h:first-child { margin-top: 0; }

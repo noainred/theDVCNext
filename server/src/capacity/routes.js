@@ -1,0 +1,39 @@
+// 용량 API — 조회 범위는 법인 조회 규칙과 같다(범위 밖 법인을 지정하면 404). 읽기만.
+import express from 'express';
+import { requireAuth, readableCorpIds } from '../auth/access.js';
+import { readCorpOr404 } from '../routes/corps.js';
+import { wrap, bad } from '../validate.js';
+import { capacitySummary, soonForecasts, SOON_DAYS } from './capacity.js';
+import { findDatastores } from '../datastore/datastores.js';
+
+export function capacityRouter(db) {
+  const r = express.Router();
+  r.use(requireAuth);
+  const scope = (req) => {
+    if (req.query.corpId !== undefined && req.query.corpId !== '') {
+      const c = readCorpOr404(db, req.user, req.query.corpId);
+      return [{ id: c.id, code: c.code, name: c.name }];
+    }
+    const ids = readableCorpIds(req.user);
+    const all = db.prepare('SELECT id, code, name FROM corporations ORDER BY code').all();
+    return ids === null ? all : all.filter((c) => ids.includes(c.id));
+  };
+  const days = (req) => {
+    if (req.query.days === undefined || req.query.days === '') return SOON_DAYS;
+    const n = Number(req.query.days);
+    if (!Number.isInteger(n) || n < 1 || n > 365) throw bad('days 는 1~365 정수입니다.');
+    return n;
+  };
+
+  /** 법인별 용량 요약 — ?corpId= */
+  r.get('/capacity/summary', wrap((req, res) => res.json(capacitySummary(db, scope(req)))));
+
+  /** 곧 가득 찰 것 — 장비(디스크·메모리 예측)와 데이터스토어. ?corpId= ?days=(1~365, 기본 30) */
+  r.get('/capacity/soon', wrap((req, res) => {
+    const corps = scope(req); const d = days(req);
+    const ids = corps.map((c) => c.id);
+    if (!ids.length) return res.json({ days: d, devices: [], datastores: [] });
+    res.json({ days: d, devices: soonForecasts(db, ids, d), datastores: findDatastores(db, ids, { mode: 'forecast', days: d, limit: 50 }).rows });
+  }));
+  return r;
+}
