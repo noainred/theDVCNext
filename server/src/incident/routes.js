@@ -1,17 +1,18 @@
 // 사건 조회 — 범위는 이벤트와 같다(중앙은 전 법인, 법인 사용자는 소속 법인. 범위 밖 법인은 404).
 // 사건 담당자 지정·사건 단위 확인 — 그 법인 소속 관리자·운영자만(중앙 역할은 읽기만). 담당자도 그 법인의 관리자·운영자 중에서만 고른다.
 import express from 'express';
-import { requireAuth, readableCorpIds, canManageDevices } from '../auth/access.js';
+import { requireAuth, readableCorpIds, canManageDevices, canManageCorp } from '../auth/access.js';
 import { readCorpOr404 } from '../routes/corps.js';
 import { eventOut } from '../routes/events.js';
 import { KIND_LABEL } from '../edge/events.js';
-import { wrap, notFound, forbidden, bad, intId } from '../validate.js';
+import { wrap, notFound, forbidden, bad, conflict, intId, reqStr } from '../validate.js';
 import { audit } from '../audit.js';
 import { now, tx } from '../db.js';
 import { analyzeIncident } from './incidents.js';
 import { postmortemMarkdown } from './postmortem.js';
 import { validTz } from '../monitor/schedule.js';
 import { incidentMetrics, defaultMetric, INCIDENT_METRICS } from './metrics.js';
+import { incidentTimeline, NOTE_MAX, NOTES_PER_INCIDENT } from './timeline.js';
 
 const limitOf = (q) => Math.min(Math.max(Number(q) || 100, 1), 500);
 
@@ -95,6 +96,7 @@ export function incidentsRouter(db) {
       canManage: canManageDevices(req.user, c.id),
       assignee: inc.assignee_id ? { id: inc.assignee_id, username: db.prepare('SELECT username FROM users WHERE id = ?').get(inc.assignee_id)?.username || '(삭제된 사용자)', at: inc.assigned_at } : null,
       assignable: canManageDevices(req.user, c.id) ? assignable(c.id) : [],
+      timeline: incidentTimeline(db, inc, { canDelete: (n) => canDeleteNote(req.user, c, n) }),
     });
   }));
 
@@ -108,6 +110,8 @@ export function incidentsRouter(db) {
     return inc;
   };
   const mustManage = (u, c) => { if (!canManageDevices(u, c.id)) throw forbidden('법인 소속 관리자·운영자만 사건을 처리할 수 있습니다.'); };
+  // 사건 메모 지우기 — 쓴 사람 본인(지금도 관리자·운영자일 때) 또는 그 법인 관리자.
+  const canDeleteNote = (u, c, n) => canManageDevices(u, c.id) && (n.user_id === u.id || canManageCorp(u, c.id));
 
   /** 담당자 지정·해제 — body { userId: number | null } */
   r.put('/corps/:corpId/incidents/:id(\\d+)/assignee', wrap((req, res) => {
@@ -136,6 +140,36 @@ export function incidentsRouter(db) {
     const n = tx(db, () => db.prepare('UPDATE events SET acked_by = ?, acked_at = ? WHERE incident_id = ? AND ended_at IS NULL AND acked_at IS NULL').run(req.user.id, t, inc.id).changes);
     if (n) audit(db, req.user, 'incident.ack', { corpId: c.id, target: `사건 #${inc.id}`, detail: { events: n } });
     res.json({ acked: n });
+  }));
+
+  /** 사건 메모 남기기 — body { text } (1~2000자). 닫힌 사건에도 남길 수 있다(회고 정리). */
+  r.post('/corps/:corpId/incidents/:id(\\d+)/notes', wrap((req, res) => {
+    const c = readCorpOr404(db, req.user, req.params.corpId);
+    const inc = incOr404(c, req.params.id);
+    mustManage(req.user, c);
+    const text = reqStr(req.body?.text, NOTE_MAX, 'text');
+    const id = tx(db, () => {
+      const n = db.prepare('SELECT COUNT(*) AS n FROM incident_notes WHERE incident_id = ?').get(inc.id).n;
+      if (n >= NOTES_PER_INCIDENT) throw conflict(`사건 하나에 메모는 ${NOTES_PER_INCIDENT}건까지 남길 수 있습니다.`);
+      return Number(db.prepare('INSERT INTO incident_notes (incident_id, corp_id, text, user_id, username, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(inc.id, c.id, text, req.user.id, req.user.username, now()).lastInsertRowid);
+    });
+    audit(db, req.user, 'incident.note', { corpId: c.id, target: `사건 #${inc.id}`, detail: { noteId: id } });
+    const n = db.prepare('SELECT * FROM incident_notes WHERE id = ?').get(id);
+    res.status(201).json({ id: n.id, text: n.text, username: n.username, createdAt: n.created_at });
+  }));
+
+  /** 사건 메모 지우기 — 쓴 사람 본인 또는 법인 관리자. 지운 사실은 타임라인에 남는다. */
+  r.delete('/corps/:corpId/incidents/:id(\\d+)/notes/:noteId', wrap((req, res) => {
+    const c = readCorpOr404(db, req.user, req.params.corpId);
+    const inc = incOr404(c, req.params.id);
+    const n = db.prepare('SELECT * FROM incident_notes WHERE id = ? AND incident_id = ?').get(intId(req.params.noteId, 'noteId'), inc.id);
+    if (!n) throw notFound('note');
+    mustManage(req.user, c);
+    if (!canDeleteNote(req.user, c, n)) throw forbidden('메모는 쓴 사람이나 법인 관리자만 지울 수 있습니다.');
+    db.prepare('DELETE FROM incident_notes WHERE id = ?').run(n.id);
+    audit(db, req.user, 'incident.note_delete', { corpId: c.id, target: `사건 #${inc.id}`, detail: { noteId: n.id, author: n.username } });
+    res.status(204).end();
   }));
 
   return r;
