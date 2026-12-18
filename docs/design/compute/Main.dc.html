@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>컴퓨팅 › 서비스</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#1d4ed8;text-decoration:none}a:hover{color:#1e3a8a}
+.svc:hover{border-color:#98a2b3}
+.mem:hover{border-color:#98a2b3}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #f4f6f9; color: #1f2933; font-family: system-ui, -apple-system, 'Segoe UI', 'Malgun Gothic', sans-serif; font-size: 14px">
+  <div style="background: #111827; display: flex; align-items: center; gap: 20px; padding: 10px 24px; flex-wrap: wrap">
+    <b style="color: #ffffff; font-size: 16px">The DVC Next</b>
+    <nav style="display: flex; gap: 2px; flex-wrap: wrap" aria-label="주 메뉴">
+      <a href="#" style="color: #cbd5e1; padding: 8px 12px; border-radius: 6px">현황</a>
+      <a href="Main.dc.html" style="color: #ffffff; padding: 8px 12px; border-radius: 6px; background: #1f2937; font-weight: 600">컴퓨팅</a>
+      <a href="#" style="color: #cbd5e1; padding: 8px 12px; border-radius: 6px">법인</a>
+      <a href="#" style="color: #cbd5e1; padding: 8px 12px; border-radius: 6px">정책</a>
+      <a href="#" style="color: #cbd5e1; padding: 8px 12px; border-radius: 6px">관리</a>
+    </nav>
+    <div style="flex: 1"></div>
+    <label style="display: flex; min-width: 0; flex: 0 1 300px"><span style="position: absolute; left: -9999px">찾기·질문</span><input placeholder="찾기·질문 — 장비·VM 이름 또는 '과할당 클러스터'" style="width: 100%; background: #1f2937; border: 1px solid #374151; color: #e5e7eb; border-radius: 6px; padding: 7px 10px; font: inherit; font-size: 13px"></label>
+  </div>
+
+  <main style="max-width: 1392px; margin: 0 auto; padding: 20px 24px 40px; box-sizing: border-box">
+    <div style="display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-bottom: 14px">
+      <div style="min-width: 0">
+        <h1 style="margin: 0 0 4px; font-size: 22px">컴퓨팅</h1>
+        <p style="margin: 0; color: #5b6573">vCenter · 클러스터 · 호스트 · VM · 물리 서버를 서비스 단위로 봅니다. 서비스는 VM 이름·태그·직접 지정으로 묶입니다.</p>
+      </div>
+      <div style="display: flex; gap: 0; border: 1px solid #c4ccd6; border-radius: 8px; overflow: hidden; background: #ffffff" role="group" aria-label="범위">
+        <button type="button" style="border: 0; background: #1d4ed8; color: #ffffff; padding: 7px 14px; font: inherit">전체 법인</button>
+        <button type="button" style="border: 0; border-left: 1px solid #e3e8ef; background: #ffffff; padding: 7px 14px; font: inherit">KR</button>
+        <button type="button" style="border: 0; border-left: 1px solid #e3e8ef; background: #ffffff; padding: 7px 14px; font: inherit">US</button>
+        <button type="button" style="border: 0; border-left: 1px solid #e3e8ef; background: #ffffff; padding: 7px 14px; font: inherit">PL</button>
+      </div>
+    </div>
+
+    <div style="display: flex; gap: 4px; border-bottom: 1px solid #e3e8ef; margin-bottom: 16px; flex-wrap: wrap" role="tablist">
+      <a href="Main.dc.html" role="tab" aria-selected="true" style="padding: 10px 14px; color: #1d4ed8; font-weight: 600; border-bottom: 2px solid #1d4ed8; margin-bottom: -1px">서비스 <span style="color: #5b6573; font-weight: 400">8</span></a>
+      <a href="Virtual.dc.html" role="tab" style="padding: 10px 14px; color: #344054">가상화 <span style="color: #5b6573">vCenter 6 · 호스트 48</span></a>
+      <a href="Servers.dc.html" role="tab" style="padding: 10px 14px; color: #344054">물리 서버 <span style="color: #5b6573">36</span></a>
+      <a href="#" role="tab" style="padding: 10px 14px; color: #344054">VM <span style="color: #5b6573">1,240</span></a>
+    </div>
+
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 16px">
+      <div style="background: #ffffff; border: 1px solid #e3e8ef; border-radius: 10px; padding: 12px 14px"><div style="font-size: 12px; color: #5b6573">서비스</div><div style="font-size: 24px; font-weight: 700">8 <span style="font-size: 13px; font-weight: 500; color: #b42318">장애 1</span> <span style="font-size: 13px; font-weight: 500; color: #b54708">주의 2</span></div></div>
+      <div style="background: #ffffff; border: 1px solid #e3e8ef; border-radius: 10px; padding: 12px 14px"><div style="font-size: 12px; color: #5b6573">VM</div><div style="font-size: 24px; font-weight: 700">1,240 <span style="font-size: 13px; font-weight: 500; color: #5b6573">켜짐 1,102</span></div></div>
+      <div style="background: #ffffff; border: 1px solid #e3e8ef; border-radius: 10px; padding: 12px 14px"><div style="font-size: 12px; color: #5b6573">ESXi 호스트</div><div style="font-size: 24px; font-weight: 700">48 <span style="font-size: 13px; font-weight: 500; color: #b54708">유지보수 1</span></div></div>
+      <div style="background: #ffffff; border: 1px solid #e3e8ef; border-radius: 10px; padding: 12px 14px"><div style="font-size: 12px; color: #5b6573">물리 서버</div><div style="font-size: 24px; font-weight: 700">36 <span style="font-size: 13px; font-weight: 500; color: #b42318">하드웨어 1</span></div></div>
+      <div style="background: #ffffff; border: 1px solid #e3e8ef; border-radius: 10px; padding: 12px 14px"><div style="font-size: 12px; color: #5b6573">서비스 미지정</div><div style="font-size: 24px; font-weight: 700">VM 86 <span style="font-size: 13px; font-weight: 500; color: #5b6573">물리 5</span></div></div>
+    </div>
+
+    <div style="display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start">
+      <section style="flex: 999 1 640px; min-width: 0">
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px">
+          <h2 style="margin: 0; font-size: 15px">서비스 — 나쁜 순</h2>
+          <span style="font-size: 12px; color: #5b6573"><span style="display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #17b26a; vertical-align: middle"></span> VM <span style="display: inline-block; width: 9px; height: 9px; background: #17b26a; vertical-align: middle; margin-left: 8px"></span> 물리 서버 · 색 = 정상 <b style="color: #067647">초록</b> · 주의 <b style="color: #b54708">주황</b> · 장애 <b style="color: #b42318">빨강</b> · 꺼짐 회색</span>
+        </div>
+        <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px">
+          <sc-for list="{{ services }}" as="s" hint-placeholder-count="8">
+            <button type="button" class="svc" onClick="{{ s.pick }}" style="text-align: left; background: #ffffff; border: {{ s.border }}; border-radius: 10px; padding: 12px 14px; font: inherit; color: inherit; display: flex; flex-direction: column; gap: 8px; min-width: 0; cursor: pointer">
+              <span style="display: flex; align-items: center; gap: 8px; width: 100%">
+                <span style="width: 10px; height: 10px; border-radius: 50%; background: {{ s.dot }}; flex: none"></span>
+                <b style="font-size: 15px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ s.name }}</b>
+                <span style="font-size: 11px; color: #344054; background: #f2f4f7; border-radius: 4px; padding: 2px 6px">{{ s.tierText }}</span>
+              </span>
+              <span style="display: flex; flex-wrap: wrap; gap: 3px; min-height: 22px">
+                <sc-for list="{{ s.squares }}" as="q" hint-placeholder-count="12"><span style="width: 9px; height: 9px; border-radius: {{ q.r }}; background: {{ q.c }}"></span></sc-for>
+              </span>
+              <span style="font-size: 12px; color: #5b6573">{{ s.comp }} · {{ s.where }}</span>
+              <span style="display: grid; grid-template-columns: 34px 1fr 36px; gap: 4px 6px; align-items: center; font-size: 11px; color: #5b6573">
+                <span>CPU</span><span style="height: 6px; background: #eef1f5; border-radius: 3px; overflow: hidden"><span style="display: block; height: 6px; width: {{ s.cpuW }}; background: #2f6fe4"></span></span><span style="text-align: right">{{ s.cpu }}%</span>
+                <span>메모리</span><span style="height: 6px; background: #eef1f5; border-radius: 3px; overflow: hidden"><span style="display: block; height: 6px; width: {{ s.memW }}; background: #2f6fe4"></span></span><span style="text-align: right">{{ s.mem }}%</span>
+              </span>
+              <span style="font-size: 12px; color: {{ s.noteColor }}">{{ s.note }}</span>
+            </button>
+          </sc-for>
+        </div>
+      </section>
+
+      <aside style="flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+        <div style="background: #ffffff; border: 1px solid #e3e8ef; border-radius: 10px; padding: 14px">
+          <h2 style="margin: 0 0 4px; font-size: 15px">서비스 미지정 VM 86대</h2>
+          <p style="margin: 0 0 10px; font-size: 12px; color: #5b6573">이름 앞부분이 같은 것끼리 묶었습니다. 한 번에 서비스로 만들거나 기존 서비스에 붙입니다.</p>
+          <div style="display: flex; flex-direction: column; gap: 6px">
+            <div style="display: flex; align-items: center; gap: 8px; font-size: 13px"><code style="background: #f2f4f7; padding: 2px 6px; border-radius: 4px">hr-*</code><span style="flex: 1; color: #5b6573">23대 · KR</span><button type="button" style="font: inherit; font-size: 12px; border: 1px solid #c4ccd6; background: #ffffff; border-radius: 6px; padding: 4px 8px">서비스로 만들기</button></div>
+            <div style="display: flex; align-items: center; gap: 8px; font-size: 13px"><code style="background: #f2f4f7; padding: 2px 6px; border-radius: 4px">plm-*</code><span style="flex: 1; color: #5b6573">17대 · KR</span><button type="button" style="font: inherit; font-size: 12px; border: 1px solid #c4ccd6; background: #ffffff; border-radius: 6px; padding: 4px 8px">서비스로 만들기</button></div>
+            <div style="display: flex; align-items: center; gap: 8px; font-size: 13px"><code style="background: #f2f4f7; padding: 2px 6px; border-radius: 4px">crm-*</code><span style="flex: 1; color: #5b6573">14대 · US</span><button type="button" style="font: inherit; font-size: 12px; border: 1px solid #c4ccd6; background: #ffffff; border-radius: 6px; padding: 4px 8px">서비스로 만들기</button></div>
+            <div style="display: flex; align-items: center; gap: 8px; font-size: 13px"><code style="background: #f2f4f7; padding: 2px 6px; border-radius: 4px">erp-batch-*</code><span style="flex: 1; color: #5b6573">4대 · KR</span><button type="button" style="font: inherit; font-size: 12px; border: 1px solid #c4ccd6; background: #ffffff; border-radius: 6px; padding: 4px 8px">ERP 에 붙이기</button></div>
+            <div style="font-size: 12px; color: #5b6573">그 밖에 28대 — 앞부분이 겹치지 않음 · <a href="#">목록</a></div>
+          </div>
+        </div>
+        <div style="background: #ffffff; border: 1px solid #e3e8ef; border-radius: 10px; padding: 14px">
+          <h2 style="margin: 0 0 6px; font-size: 15px">서비스에 묶는 방법</h2>
+          <ol style="margin: 0; padding-left: 18px; font-size: 13px; color: #344054; line-height: 1.7">
+            <li>VM 이름 앞부분 — <code>erp-</code></li>
+            <li>장비 태그 — <code>service:erp</code> (물리 서버)</li>
+            <li>직접 지정 — 예외 몇 대</li>
+          </ol>
+          <p style="margin: 6px 0 0; font-size: 12px; color: #5b6573">위 순서로 먼저 맞는 서비스 하나에 들어갑니다. 쓰기는 그 법인 관리자·운영자.</p>
+        </div>
+      </aside>
+    </div>
+
+    <section style="background: #ffffff; border: 1px solid #e3e8ef; border-radius: 10px; padding: 16px; margin-top: 16px">
+      <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px">
+        <span style="width: 12px; height: 12px; border-radius: 50%; background: {{ d.dot }}"></span>
+        <h2 style="margin: 0; font-size: 18px">{{ d.name }}</h2>
+        <span style="font-size: 12px; background: #f2f4f7; border-radius: 4px; padding: 2px 8px">{{ d.tierText }}</span>
+        <span style="font-size: 13px; color: #5b6573">담당 {{ d.owner }} · {{ d.where }}</span>
+        <span style="flex: 1"></span>
+        <a href="#" style="font-size: 13px; border: 1px solid #c4ccd6; border-radius: 6px; padding: 6px 10px; color: #344054">지표 탐색</a>
+        <a href="#" style="font-size: 13px; border: 1px solid #c4ccd6; border-radius: 6px; padding: 6px 10px; color: #344054">이벤트 {{ d.events }}</a>
+        <a href="#" style="font-size: 13px; border: 1px solid #c4ccd6; border-radius: 6px; padding: 6px 10px; color: #344054">소속 규칙</a>
+      </div>
+      <sc-for list="{{ d.insights }}" as="n" hint-placeholder-count="1">
+        <div style="display: flex; gap: 8px; align-items: flex-start; background: {{ n.bg }}; border: 1px solid {{ n.bd }}; color: {{ n.fg }}; border-radius: 8px; padding: 8px 12px; margin-bottom: 8px; font-size: 13px"><b style="flex: none">{{ n.head }}</b><span>{{ n.text }}</span></div>
+      </sc-for>
+      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin-top: 8px">
+        <div style="min-width: 0">
+          <h3 style="margin: 0 0 8px; font-size: 13px; color: #344054">구성원 {{ d.memberCount }} <span style="font-weight: 400; color: #5b6573">— 역할별</span></h3>
+          <sc-for list="{{ d.roles }}" as="g" hint-placeholder-count="3">
+            <div style="margin-bottom: 10px">
+              <div style="font-size: 12px; color: #5b6573; margin-bottom: 4px">{{ g.label }}</div>
+              <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 6px">
+                <sc-for list="{{ g.items }}" as="m" hint-placeholder-count="4">
+                  <div class="mem" style="border: 1px solid #e3e8ef; border-radius: 8px; padding: 6px 8px; opacity: {{ m.op }}; background: {{ m.bg }}">
+                    <div style="display: flex; align-items: center; gap: 6px"><span style="width: 8px; height: 8px; border-radius: {{ m.r }}; background: {{ m.c }}; flex: none"></span><span style="font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ m.name }}</span></div>
+                    <div style="font-size: 11px; color: #5b6573; margin-top: 2px">{{ m.sub }}</div>
+                  </div>
+                </sc-for>
+              </div>
+            </div>
+          </sc-for>
+        </div>
+        <div style="min-width: 0">
+          <h3 style="margin: 0 0 8px; font-size: 13px; color: #344054">실행 위치 <span style="font-weight: 400; color: #5b6573">— 호스트를 누르면 그 위 구성원만 밝게</span></h3>
+          <div style="display: flex; flex-direction: column; gap: 6px">
+            <sc-for list="{{ d.hosts }}" as="h" hint-placeholder-count="4">
+              <button type="button" onClick="{{ h.pick }}" style="display: flex; align-items: center; gap: 8px; text-align: left; font: inherit; color: inherit; background: {{ h.bg }}; border: 1px solid {{ h.bd }}; border-radius: 8px; padding: 8px 10px; cursor: pointer">
+                <span style="width: 8px; height: 8px; border-radius: 2px; background: {{ h.c }}; flex: none"></span>
+                <span style="flex: 1; min-width: 0"><b style="font-size: 13px">{{ h.name }}</b><br><span style="font-size: 11px; color: #5b6573">{{ h.sub }}</span></span>
+                <span style="display: flex; gap: 2px; flex-wrap: wrap; max-width: 90px; justify-content: flex-end"><sc-for list="{{ h.dots }}" as="x" hint-placeholder-count="3"><span style="width: 7px; height: 7px; border-radius: {{ x.r }}; background: {{ x.c }}"></span></sc-for></span>
+                <span style="font-size: 12px; color: #344054; width: 36px; text-align: right">{{ h.count }}대</span>
+              </button>
+            </sc-for>
+          </div>
+        </div>
+        <div style="min-width: 0">
+          <h3 style="margin: 0 0 8px; font-size: 13px; color: #344054">저장</h3>
+          <div style="display: flex; flex-direction: column; gap: 8px">
+            <sc-for list="{{ d.stores }}" as="t" hint-placeholder-count="2">
+              <div style="border: 1px solid #e3e8ef; border-radius: 8px; padding: 8px 10px">
+                <div style="display: flex; justify-content: space-between; gap: 8px; font-size: 13px"><b>{{ t.name }}</b><span style="color: {{ t.fg }}">{{ t.pct }}%</span></div>
+                <div style="height: 6px; background: #eef1f5; border-radius: 3px; overflow: hidden; margin: 6px 0 4px"><div style="height: 6px; width: {{ t.w }}; background: {{ t.bar }}"></div></div>
+                <div style="font-size: 11px; color: #5b6573">{{ t.sub }}</div>
+              </div>
+            </sc-for>
+          </div>
+          <p style="font-size: 12px; color: #5b6573; margin: 10px 0 0">소속 규칙: {{ d.rules }}</p>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1260}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { picked: 'erp', host: null }; }
+  renderVals() {
+    const C = { ok: '#17b26a', warn: '#f79009', bad: '#d92d20', off: '#d0d5dd' };
+    const pad = (n) => String(n).padStart(2, '0');
+    const mk = (prefix, role, kind, n, hostOf, st = {}) => Array.from({ length: n }, (_, i) => ({
+      name: `${prefix}-${role}-${pad(i + 1)}`, role, kind, status: st[i] || 'ok', cpu: (i * 17 + role.length * 13) % 55 + 18, host: hostOf(i),
+    }));
+    const rr = (hosts, off = 0) => (i) => hosts[(i + off) % hosts.length];
+    const icn = ['kr-icn1-esx-01', 'kr-icn1-esx-02', 'kr-icn1-esx-03', 'kr-icn1-esx-04'];
+    const pus = ['kr-pus1-esx-01', 'kr-pus1-esx-02', 'kr-pus1-esx-03'];
+    const iad = ['us-iad1-esx-05', 'us-iad1-esx-06'];
+    const S = [
+      { id: 'mes', name: 'MES 생산관리', tier: 1, owner: 'mes-ops', where: 'KR › PUS1', status: 'bad', events: 3, cpu: 38, mem: 64,
+        members: [...mk('mes', 'web', 'vm', 2, rr(pus)), ...mk('mes', 'app', 'vm', 4, rr(pus, 1)), ...mk('mes', 'db', 'pm', 2, () => null, { 1: 'bad' })],
+        stores: [['pus1-ds-prod-01', 58]], rules: 'VM 이름 mes- · 태그 service:mes(물리 2대)' },
+      { id: 'erp', name: 'ERP', tier: 1, owner: 'erp-ops', where: 'KR › ICN1', status: 'warn', events: 1, cpu: 46, mem: 71,
+        members: [...mk('erp', 'web', 'vm', 4, () => 'kr-icn1-esx-02'), ...mk('erp', 'app', 'vm', 6, rr(icn), { 2: 'warn' }), ...mk('erp', 'db', 'pm', 2, () => null)],
+        stores: [['icn1-ds-prod-01', 72], ['icn1-ds-prod-02', 88]], rules: 'VM 이름 erp- · 태그 service:erp(물리 2대) · 직접 지정 0대' },
+      { id: 'vdi', name: 'VDI', tier: 3, owner: 'desk-ops', where: 'US › IAD1', status: 'warn', events: 0, cpu: 62, mem: 80,
+        members: mk('vdi', 'desk', 'vm', 36, rr(iad), { 4: 'off', 9: 'off', 21: 'off' }), stores: [['iad1-ds-vdi-01', 67]], rules: 'VM 이름 vdi-' },
+      { id: 'gw', name: '그룹웨어', tier: 2, owner: 'it-collab', where: 'KR › ICN1', status: 'ok', events: 0, cpu: 22, mem: 55,
+        members: [...mk('gw', 'web', 'vm', 3, rr(icn)), ...mk('gw', 'app', 'vm', 4, rr(icn, 2)), ...mk('gw', 'db', 'vm', 2, rr(icn, 1))], stores: [['icn1-ds-prod-02', 88]], rules: 'VM 이름 gw-' },
+      { id: 'pay', name: '결제 게이트웨이', tier: 1, owner: 'pay-ops', where: 'KR › ICN1', status: 'ok', events: 0, cpu: 31, mem: 48,
+        members: [...mk('pay', 'web', 'vm', 2, rr(icn)), ...mk('pay', 'app', 'vm', 4, rr(icn, 1))], stores: [['icn1-ds-prod-01', 72]], rules: 'VM 이름 pay-' },
+      { id: 'dw', name: '데이터 웨어하우스', tier: 2, owner: 'data-eng', where: 'KR › ICN1', status: 'ok', events: 0, cpu: 54, mem: 69,
+        members: [...mk('dw', 'node', 'pm', 4, () => null), ...mk('dw', 'etl', 'vm', 2, rr(icn, 3))], stores: [['icn1-ds-prod-01', 72]], rules: '태그 service:dw(물리 4대) · VM 이름 dw-' },
+      { id: 'mon', name: '모니터링·로그', tier: 3, owner: 'infra', where: 'KR › ICN1', status: 'ok', events: 0, cpu: 27, mem: 41,
+        members: mk('mon', 'node', 'vm', 5, rr(icn, 2)), stores: [['icn1-ds-mgmt-01', 44]], rules: 'VM 이름 mon-' },
+      { id: 'ci', name: '빌드·CI', tier: 3, owner: 'dev-platform', where: 'PL › WAW1', status: 'ok', events: 0, cpu: 19, mem: 33,
+        members: mk('ci', 'runner', 'vm', 6, rr(['pl-waw1-esx-01', 'pl-waw1-esx-02']), { 4: 'off', 5: 'off' }), stores: [['waw1-ds-01', 51]], rules: 'VM 이름 ci-' },
+    ];
+    const ROLE = { web: '웹', app: '애플리케이션', db: 'DB', desk: '데스크톱', node: '노드', etl: 'ETL', runner: '러너' };
+    const shape = (m) => (m.kind === 'pm' ? '1px' : '50%');
+    const services = S.map((s) => {
+      const vm = s.members.filter((m) => m.kind === 'vm').length;
+      const pm = s.members.length - vm;
+      const bad = s.members.filter((m) => m.status === 'bad').length;
+      const warn = s.members.filter((m) => m.status === 'warn').length;
+      return {
+        name: s.name, tierText: `${s.tier}등급`, dot: C[s.status], where: s.where,
+        border: this.state.picked === s.id ? '2px solid #1d4ed8' : '1px solid #e3e8ef',
+        squares: s.members.map((m) => ({ c: C[m.status], r: shape(m) })),
+        comp: [vm ? `VM ${vm}` : '', pm ? `물리 ${pm}` : ''].filter(Boolean).join(' · '),
+        cpu: s.cpu, mem: s.mem, cpuW: `${s.cpu}%`, memW: `${s.mem}%`,
+        note: bad ? `장애 ${bad}대 · 열린 이벤트 ${s.events}` : warn ? `주의 ${warn}대 · 열린 이벤트 ${s.events}` : s.id === 'vdi' ? '클러스터 과할당 vCPU 5.1:1' : '열린 이벤트 없음',
+        noteColor: bad ? '#b42318' : warn || s.id === 'vdi' ? '#b54708' : '#5b6573',
+        pick: () => this.setState({ picked: s.id, host: null }),
+      };
+    });
+    const s = S.find((x) => x.id === this.state.picked) || S[0];
+    const host = this.state.host;
+    const byRole = [];
+    for (const m of s.members) { let g = byRole.find((x) => x.role === m.role && x.kind === m.kind); if (!g) { g = { role: m.role, kind: m.kind, items: [] }; byRole.push(g); } g.items.push(m); }
+    const roles = byRole.map((g) => ({
+      label: `${ROLE[g.role] || g.role} · ${g.kind === 'pm' ? '물리 서버' : 'VM'} ${g.items.length}`,
+      items: g.items.map((m) => ({
+        name: m.name, c: C[m.status], r: shape(m), bg: m.status === 'bad' ? '#fef3f2' : '#ffffff',
+        op: host && m.host !== host ? 0.3 : 1,
+        sub: m.status === 'off' ? '꺼짐' : m.status === 'bad' ? '장애 · 응답 없음' : `CPU ${m.cpu}%${m.kind === 'pm' ? ' · 랙 A1' + (m.cpu % 9) : ''}`,
+      })),
+    }));
+    const hostNames = [...new Set(s.members.filter((m) => m.host).map((m) => m.host))];
+    const hosts = hostNames.map((h) => {
+      const on = s.members.filter((m) => m.host === h);
+      return {
+        name: h, count: on.length, c: h === 'kr-pus1-esx-03' ? C.warn : C.ok,
+        sub: h === 'kr-pus1-esx-03' ? '유지보수 모드 2일째 · prod' : `${h.includes('iad1') ? 'vdi' : 'prod'} 클러스터 · CPU ${(Number(h.slice(-2)) * 13) % 40 + 30}% · 메모리 ${(Number(h.slice(-2)) * 17) % 30 + 52}%`,
+        dots: on.map((m) => ({ c: C[m.status], r: shape(m) })),
+        bg: host === h ? '#eff4ff' : '#ffffff', bd: host === h ? '#1d4ed8' : '#e3e8ef',
+        pick: () => this.setState({ host: host === h ? null : h }),
+      };
+    });
+    const pms = s.members.filter((m) => m.kind === 'pm');
+    if (pms.length) hosts.push({ name: `물리 서버 ${pms.length}대`, count: pms.length, c: pms.some((m) => m.status === 'bad') ? C.bad : C.ok, sub: '베어메탈 — 하이퍼바이저 없음', dots: pms.map((m) => ({ c: C[m.status], r: '1px' })), bg: '#ffffff', bd: '#e3e8ef', pick: () => this.setState({ host: null }) });
+    const insights = [];
+    for (const g of byRole) {
+      const hs = new Set(g.items.filter((m) => m.host && m.status !== 'off').map((m) => m.host));
+      if (g.kind === 'vm' && g.items.length >= 2 && hs.size === 1) insights.push({ head: '한 호스트에 몰림', text: `${ROLE[g.role]} VM ${g.items.length}대가 모두 ${[...hs][0]} 에 있습니다 — 이 호스트 1대가 멈추면 ${ROLE[g.role]} 전체가 멈춥니다. DRS 분리 규칙(VM anti-affinity)을 권장합니다.`, bg: '#fffaeb', bd: '#fedf89', fg: '#93370d' });
+    }
+    const down = s.members.filter((m) => m.status === 'bad');
+    if (down.length) insights.unshift({ head: '장애', text: `${down.map((m) => m.name).join(', ')} — 응답 없음 2시간째. 같은 역할 남은 ${s.members.filter((m) => m.role === down[0].role && m.status !== 'bad').length}대로 운영 중.`, bg: '#fef3f2', bd: '#fecdca', fg: '#b42318' });
+    if (hostNames.includes('kr-pus1-esx-03')) insights.push({ head: '유지보수', text: 'kr-pus1-esx-03 이 유지보수 모드 2일째인데 이 서비스 VM 2대가 아직 올라가 있습니다.', bg: '#eff8ff', bd: '#b2ddff', fg: '#175cd3' });
+    for (const [n, p] of s.stores) if (p >= 85) insights.push({ head: '저장 공간', text: `${n} 사용률 ${p}% — 30일 안에 가득 찰 예상.`, bg: '#fffaeb', bd: '#fedf89', fg: '#93370d' });
+    if (!insights.length) insights.push({ head: '이상 없음', text: '구성원 모두 정상이고 같은 역할 VM 이 여러 호스트에 나뉘어 있습니다.', bg: '#ecfdf3', bd: '#abefc6', fg: '#067647' });
+    const d = {
+      name: s.name, dot: C[s.status], tierText: `${s.tier}등급`, owner: s.owner, where: s.where, events: s.events, rules: s.rules,
+      memberCount: s.members.length, roles, hosts, insights,
+      stores: s.stores.map(([n, p]) => ({ name: n, pct: p, w: `${p}%`, bar: p >= 85 ? '#f79009' : '#2f6fe4', fg: p >= 85 ? '#b54708' : '#344054', sub: `VMFS · 이 서비스 VM ${s.members.filter((m) => m.kind === 'vm').length}대 중 일부` })),
+    };
+    return { services, d };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,40 @@
+// 컴퓨팅 API — 조회만(쓰기 없음). 범위는 장비와 같다: 조회 범위 밖 법인·장비는 404.
+import express from 'express';
+import { requireAuth, readableCorpIds, canReadCorp } from '../auth/access.js';
+import { readCorpOr404 } from '../routes/corps.js';
+import { wrap, intId, notFound } from '../validate.js';
+import { vcenterList, vcenterView, serversView, computeSummary } from './compute.js';
+
+/** ?corpId= 가 있으면 그 법인 하나(범위 밖 404), 없으면 볼 수 있는 법인 전부. */
+function scopeCorps(db, user, corpIdRaw) {
+  if (corpIdRaw !== undefined && corpIdRaw !== '') {
+    const c = readCorpOr404(db, user, corpIdRaw);
+    return [{ id: c.id, code: c.code, name: c.name }];
+  }
+  const ids = readableCorpIds(user);
+  return db.prepare('SELECT id, code, name FROM corporations ORDER BY code').all().filter((c) => ids === null || ids.includes(c.id));
+}
+
+export function computeRouter(db) {
+  const r = express.Router();
+  r.use(requireAuth);
+  r.get('/compute/summary', wrap((req, res) => {
+    res.json(computeSummary(db, scopeCorps(db, req.user, req.query.corpId)));
+  }));
+  r.get('/compute/vcenters', wrap((req, res) => {
+    res.json({ vcenters: vcenterList(db, scopeCorps(db, req.user, req.query.corpId)) });
+  }));
+  r.get('/compute/vcenters/:id', wrap((req, res) => {
+    const id = intId(req.params.id, 'id');
+    const vc = db.prepare(`SELECT v.id, v.name, v.corp_id, v.status, k.code AS corp_code, d.code AS dc_code FROM devices v JOIN corporations k ON k.id = v.corp_id
+      JOIN datacenters d ON d.id = v.datacenter_id WHERE v.id = ? AND v.type = 'vcenter'`).get(id);
+    if (!vc || !canReadCorp(req.user, vc.corp_id)) throw notFound('vcenter');
+    res.json({ vcenter: { id: vc.id, name: vc.name, corpId: vc.corp_id, corpCode: vc.corp_code, datacenterCode: vc.dc_code, retired: vc.status === 'retired' }, ...vcenterView(db, vc) });
+  }));
+  r.get('/compute/servers', wrap((req, res) => {
+    const corps = scopeCorps(db, req.user, req.query.corpId);
+    const datacenterId = req.query.datacenterId ? intId(req.query.datacenterId, 'datacenterId') : null;
+    res.json(serversView(db, corps, Date.now(), { datacenterId }));
+  }));
+  return r;
+}

@@ -1,0 +1,89 @@
+// 컴퓨팅 — vCenter 목록·상세(클러스터 → 호스트 → VM, 클러스터 밖, 볼 것), 물리 서버(소속 클러스터·하드웨어 다섯 부분·보증), 요약, 범위(404).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { startServer, seed } from './_helpers.js';
+import { partsOf, vmCell } from '../src/compute/compute.js';
+
+const DAY = 86400000;
+const ymd = (ms) => new Date(ms).toISOString().slice(0, 10);
+
+test('하드웨어 다섯 부분 · VM 칸 색', () => {
+  assert.deepEqual(partsOf({ components: [{ kind: 'psu', health: 'ok' }, { kind: 'psu', health: 'critical' }, { kind: 'drive', health: 'warning' }, { kind: 'fan', health: 'ok' }, { kind: 'cpu', health: 'critical' }] }),
+    { psu: 'bad', temp: null, fan: 'ok', disk: 'warn', memory: null });
+  assert.deepEqual(partsOf(null), { psu: null, temp: null, fan: null, disk: null, memory: null });
+  const at = Date.now();
+  const base = { vm_key: 'k', name: 'a', power: 'on', status: 'green', snapshots: 0, tools: 'guestToolsRunning', tools_version: 'guestToolsCurrent', first_seen_at: at };
+  assert.equal(vmCell(base, at).tone, 'ok');
+  assert.equal(vmCell({ ...base, power: 'off' }, at).tone, 'off');
+  assert.equal(vmCell({ ...base, status: 'red' }, at).tone, 'bad');
+  assert.equal(vmCell({ ...base, snapshots: 1, oldest_snapshot_at: at - 10 * DAY }, at).tone, 'warn');
+});
+
+test('API — 요약 · vCenter 목록·상세 · 물리 서버 · 범위', async () => {
+  const t = await startServer(); const s = await seed(t);
+  try {
+    const { kr, tok, krDc1 } = s;
+    const mk = async (type, name, extra = {}) => (await t.call(tok.kradmin, 'POST', `/api/corps/${kr.id}/devices`, { datacenterId: krDc1.id, type, name, ...extra })).body.id;
+    const vc = await mk('vcenter', 'kr-vc-01');
+    const esxA = await mk('esxi_host', 'esx-a', { warrantyUntil: ymd(Date.now() + 30 * DAY) });
+    await mk('esxi_host', 'esx-b');
+    const srv = await mk('server', 'db-01');
+    const token = (await t.call(tok.admin, 'POST', `/api/corps/${kr.id}/agents`, { name: 'e1' })).body.token;
+    const post = (path, body) => fetch(`${t.base}/api/agent/v1/${path}`, { method: 'POST', headers: { authorization: `Agent ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.status);
+    const host = (name, o = {}) => ({ name, connection: 'connected', maintenance: false, cores: 16, cpuTotal: 40000, cpuUsed: 10000, memTotalMb: 131072, memUsedMb: 65536, ...o });
+    assert.equal(await post('report', { collectedAt: Date.now(), devices: [
+      { name: 'kr-vc-01', state: 'up', clusters: [{ key: 'domain-c1', name: 'prod', ha: false, hosts: [host('esx-a'), host('esx-b', { maintenance: true })] }] },
+      { name: 'esx-a', state: 'up', cpu: 25, memory: 50 },
+      { name: 'esx-b', state: 'up', vcMaintenance: true },
+      { name: 'db-01', state: 'up', cpu: 40, hardware: { health: 'critical', model: 'R760', components: [{ kind: 'psu', name: 'PSU1', health: 'critical' }, { kind: 'temp', name: 'Inlet', health: 'ok', reading: 24 }] } },
+    ] }), 200);
+
+    // VM 목록 전 — 칸은 비고 '볼 것' 에 안내
+    let d = (await t.call(tok.krview, 'GET', `/api/compute/vcenters/${vc}`)).body;
+    assert.deepEqual(d.clusters.map((c) => [c.name, c.hosts.map((h) => [h.name, h.vms.length, h.maintenance, h.cpuPct, h.memPct])]), [['prod', [['esx-a', 0, false, 25, 50], ['esx-b', 0, true, 25, 50]]]]);
+    assert.ok(d.checks.some((c) => c.level === 'info' && /VM 목록을 아직/.test(c.text)));
+    assert.ok(d.checks.some((c) => c.level === 'warn' && /HA 가 꺼져/.test(c.text)));
+
+    const vm = (i, h, power = 'on', o = {}) => ({ key: `vm-${i}`, name: `vm${i}`, power, host: h, cpu: 4, memMb: 8192, ...o });
+    assert.equal(await post('vms', { vcenter: 'kr-vc-01', vms: [vm(1, 'esx-a'), vm(2, 'esx-a', 'off'), vm(3, 'esx-b'), vm(4, 'esx-z', 'on', { status: 'red' })] }), 200);
+    d = (await t.call(tok.krview, 'GET', `/api/compute/vcenters/${vc}`)).body;
+    assert.deepEqual(d.clusters.map((c) => [c.key, c.name, c.hosts.map((h) => [h.name, h.vms.map((m) => `${m.name}:${m.tone}`), h.vmsOn, h.vcpuOn])]), [
+      ['domain-c1', 'prod', [['esx-a', ['vm1:ok', 'vm2:off'], 1, 4], ['esx-b', ['vm3:ok'], 1, 4]]],
+      [null, '클러스터 밖', [['esx-z', ['vm4:bad'], 1, 4]]],
+    ]);
+    assert.deepEqual(d.totals, { vms: 4, vmsOn: 3, hosts: 3 });
+    assert.ok(d.checks.some((c) => /esx-b: 유지보수 모드인데 켜진 VM 1대/.test(c.text)));
+    assert.ok(d.checks.some((c) => /VM 점검: 경보 1대/.test(c.text)));
+    assert.equal(d.clusters[0].overcommit.vcpuRatio, 0.5); // 켜진 VM vCPU 8(유지보수 호스트 VM 포함) ÷ 일하는 호스트 코어 16
+
+    // vCenter 목록
+    const list = (await t.call(tok.krview, 'GET', '/api/compute/vcenters')).body.vcenters;
+    assert.deepEqual(list.map((v) => [v.name, v.clusters, v.hosts, v.hostsActive, v.vms, v.vmsOn, v.state]), [['kr-vc-01', 1, 2, 1, 4, 3, 'up']]);
+
+    // 물리 서버 — ESXi 소속 클러스터·유지보수, 서버 하드웨어 부분, 보증 곧
+    const sv = (await t.call(tok.krview, 'GET', '/api/compute/servers')).body;
+    const all = sv.datacenters.flatMap((x) => x.servers);
+    const by = Object.fromEntries(all.map((x) => [x.name, x]));
+    assert.deepEqual([by['esx-a'].role, by['esx-a'].soon, by['esx-a'].warrantyDays >= 29, by['esx-a'].cpu], [{ kind: 'esxi', cluster: 'prod', vcenterId: vc, vcenter: 'kr-vc-01' }, true, true, 25]);
+    assert.equal(by['esx-b'].maint.days, 0);
+    assert.deepEqual([by['db-01'].role, by['db-01'].hwIssue, by['db-01'].hw.parts.psu, by['db-01'].hw.parts.temp, by['db-01'].hw.parts.fan], [{ kind: 'server' }, true, 'bad', 'ok', null]);
+    // 등록부 모델이 비어 있으면 BMC 가 알려 준 모델을 쓰고 출처를 밝힌다
+    assert.deepEqual([by['db-01'].model, by['db-01'].modelFrom], ['R760', 'bmc']);
+    assert.deepEqual(sv.counts, { all: 3, esxi: 2, server: 1, hw: 1, down: 0, soon: 1 });
+    assert.equal(all.find((x) => x.id === srv).corpCode, 'KR');
+    assert.ok(esxA);
+
+    // 요약
+    assert.deepEqual((await t.call(tok.krview, 'GET', '/api/compute/summary')).body,
+      { vcenters: 1, clusters: 1, clusterIssues: 1, hosts: 2, maintHosts: 1, vms: 4, vmsOn: 3, servers: 3, esxi: 2, hwIssues: 1 });
+
+    // 범위 — 다른 법인 사용자는 목록이 비고 상세·법인 지정은 404
+    assert.deepEqual((await t.call(tok.usadmin, 'GET', '/api/compute/vcenters')).body.vcenters, []);
+    assert.equal((await t.call(tok.usadmin, 'GET', `/api/compute/vcenters/${vc}`)).status, 404);
+    assert.equal((await t.call(tok.usadmin, 'GET', `/api/compute/servers?corpId=${kr.id}`)).status, 404);
+    assert.equal((await t.call(tok.usadmin, 'GET', '/api/compute/servers')).body.counts.all, 0);
+    assert.equal((await t.call(tok.krview, 'GET', `/api/compute/vcenters/${srv}`)).status, 404); // vCenter 가 아닌 장비
+    // 중앙 조회자는 전 법인
+    assert.equal((await t.call(tok.cview, 'GET', '/api/compute/summary')).body.vcenters, 1);
+  } finally { await t.close(); }
+});

@@ -1,0 +1,226 @@
+// 컴퓨팅 — vCenter · 클러스터 · 호스트 · VM 과 물리 서버를 한 화면에서 보기 위한 모음 조회.
+// 새로 수집하지 않는다: clusters(엣지 vCenter 보고) · vms(VM 목록) · devices · device_status · device_hardware(Redfish) ·
+// host_maintenance · 보증을 읽는 시점에 맞춘다. 판정은 각 모듈의 것을 그대로 쓴다(N+1·과할당 = cluster/clusters.js, VM 점검 = vms/vms.js).
+import { vcenterClusters } from '../cluster/clusters.js';
+import { flagsOf } from '../vms/vms.js';
+import { getAlerting } from '../settings.js';
+import { MAINT_FRESH_MS, maintCountsByCorp } from '../hostmaint/hostmaint.js';
+import { loadStatusMap } from '../edge/status.js';
+import { deviceHealth } from '../edge/health.js';
+import { monitoringFor } from '../policy/engine.js';
+import { policiesForCorp, listPolicies } from '../policy/store.js';
+import { effectiveWarrantySql } from '../warranty/warranty.js';
+import { colToTags } from '../tags.js';
+
+const DAY = 86400000;
+export const SOON_DAYS = 90; // 보증·EOL '곧' 기준
+export const SERVER_TYPES = Object.freeze(['esxi_host', 'server']);
+// 하드웨어 다섯 부분(Redfish 구성 요소 kind → 화면 칸). cpu 는 칸을 따로 두지 않는다.
+export const PARTS = Object.freeze({ psu: ['psu'], temp: ['temp'], fan: ['fan'], disk: ['drive', 'controller'], memory: ['memory'] });
+const HEALTH_RANK = { ok: 0, warning: 1, critical: 2 };
+const TONE = ['ok', 'warn', 'bad'];
+
+const r1 = (v) => Math.round(v * 10) / 10;
+const pct = (used, total) => (typeof used === 'number' && typeof total === 'number' && total > 0 ? r1((used / total) * 100) : null);
+const ids = (corps) => JSON.stringify(corps.map((c) => c.id));
+const daysUntil = (ymd, at) => {
+  if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return null;
+  const t = Date.parse(`${ymd}T00:00:00Z`);
+  return Number.isNaN(t) ? null : Math.floor((t - at) / DAY);
+};
+
+/** 법인마다 '장비 상태 판정기' — 감시 정책(태그 범위 포함)의 보고 끊김 기준으로 up/down/stale/unreported. */
+function healthOf(db, corps, at) {
+  const all = listPolicies(db);
+  const byCorp = new Map(corps.map((c) => [c.id, { resolve: monitoringFor(policiesForCorp(db, c.id, all)), statuses: loadStatusMap(db, c.id) }]));
+  return (corpId, deviceId, tagsCol) => {
+    const x = byCorp.get(corpId);
+    if (!x) return { state: 'unreported', status: null };
+    const st = x.statuses.get(deviceId) || null;
+    return { state: deviceHealth(st, x.resolve(colToTags(tagsCol)), at).state, status: st };
+  };
+}
+
+/** VM 한 대 — 화면 칸에 필요한 것만. tone: on·off·warn(노랑 경보 또는 점검 항목)·bad(빨강 경보). */
+export function vmCell(r, at) {
+  const flags = flagsOf(r, at);
+  const tone = r.status === 'red' ? 'bad' : r.power !== 'on' ? 'off' : r.status === 'yellow' || flags.length ? 'warn' : 'ok';
+  return {
+    key: r.vm_key, name: r.name, power: r.power, tone, flags, cpu: r.cpu, memMb: r.mem_mb, guestOs: r.guest_os, ip: r.ip,
+    snapshots: r.snapshots, oldestSnapshotAt: r.oldest_snapshot_at, tools: r.tools, status: r.status, powerSince: r.power_since ?? r.first_seen_at,
+  };
+}
+
+/** 볼 수 있는 법인의 vCenter 목록 — 칩·요약용. 나쁜 것(클러스터 문제·꺼짐) 먼저, 그다음 법인·이름 순. */
+export function vcenterList(db, corps, at = Date.now()) {
+  if (!corps.length) return [];
+  const health = healthOf(db, corps, at);
+  const cl = new Map(db.prepare(`SELECT c.vcenter_id, COUNT(*) AS n, SUM(c.host_count) AS hosts, SUM(c.active_count) AS active,
+      SUM(c.status IN ('over', 'tight', 'single')) AS issues FROM clusters c WHERE c.corp_id IN (SELECT value FROM json_each(?)) GROUP BY c.vcenter_id`)
+    .all(ids(corps)).map((r) => [r.vcenter_id, r]));
+  const vm = new Map(db.prepare(`SELECT vcenter_id, COUNT(*) AS n, SUM(power = 'on') AS on_n FROM vms WHERE corp_id IN (SELECT value FROM json_each(?)) GROUP BY vcenter_id`)
+    .all(ids(corps)).map((r) => [r.vcenter_id, r]));
+  const rows = db.prepare(`SELECT v.id, v.name, v.corp_id, v.tags, k.code AS corp_code, d.id AS dc_id, d.code AS dc_code FROM devices v
+      JOIN corporations k ON k.id = v.corp_id JOIN datacenters d ON d.id = v.datacenter_id
+      WHERE v.type = 'vcenter' AND v.status != 'retired' AND v.corp_id IN (SELECT value FROM json_each(?))`).all(ids(corps));
+  const out = rows.map((v) => {
+    const c = cl.get(v.id); const m = vm.get(v.id);
+    return {
+      id: v.id, name: v.name, corpId: v.corp_id, corpCode: v.corp_code, datacenterId: v.dc_id, datacenterCode: v.dc_code, state: health(v.corp_id, v.id, v.tags).state,
+      clusters: c?.n || 0, hosts: c?.hosts || 0, hostsActive: c?.active || 0, clusterIssues: c?.issues || 0, vms: m?.n || 0, vmsOn: m?.on_n || 0, vmListed: !!m,
+    };
+  });
+  const bad = (x) => (x.state === 'down' || x.state === 'stale' ? 2 : x.clusterIssues ? 1 : 0);
+  return out.sort((a, b) => bad(b) - bad(a) || a.corpCode.localeCompare(b.corpCode) || a.name.localeCompare(b.name));
+}
+
+/**
+ * vCenter 하나 — 클러스터 → 호스트 → VM. 클러스터에 없는 호스트에 놓인 VM 은 '클러스터 밖' 묶음(key null)으로.
+ * 반환 { clusters, vmSync, checks, totals }
+ */
+export function vcenterView(db, vc, at = Date.now()) {
+  const clusters = vcenterClusters(db, vc.id);
+  const rows = db.prepare('SELECT * FROM vms WHERE vcenter_id = ? ORDER BY name').all(vc.id);
+  const sync = db.prepare('SELECT reported_at, count FROM vm_sync WHERE vcenter_id = ?').get(vc.id) || null;
+  const byHost = new Map();
+  for (const r of rows) {
+    const k = r.host_name || '';
+    if (!byHost.has(k)) byHost.set(k, []);
+    byHost.get(k).push(vmCell(r, at));
+  }
+  const placed = new Set();
+  const hostOut = (h) => {
+    placed.add(h.name);
+    const vms = byHost.get(h.name) || [];
+    const on = vms.filter((m) => m.power === 'on');
+    return {
+      name: h.name, deviceId: h.deviceId ?? null, connection: h.connection ?? null, maintenance: h.maintenance === true, cores: h.cores ?? null,
+      cpuPct: pct(h.cpuUsed, h.cpuTotal), memPct: pct(h.memUsedMb, h.memTotalMb), memTotalMb: h.memTotalMb ?? null,
+      vmsOn: on.length, vcpuOn: on.reduce((a, m) => a + (m.cpu || 0), 0), vms,
+    };
+  };
+  const out = clusters.map((c) => ({
+    key: c.key, name: c.name, ha: c.ha, admission: c.admission, drs: c.drs, drsMode: c.drsMode, status: c.status,
+    cpuPct: c.cpuPct, cpuN1: c.cpuN1, memPct: c.memPct, memN1: c.memN1, hostCount: c.hostCount, activeCount: c.activeCount, overcommit: c.overcommit,
+    hosts: c.hosts.map(hostOut),
+  }));
+  const loose = [...byHost.keys()].filter((h) => !placed.has(h)).sort();
+  if (loose.length) {
+    out.push({ key: null, name: '클러스터 밖', status: null, hostCount: loose.length, activeCount: null, overcommit: null,
+      hosts: loose.map((h) => ({ ...hostOut({ name: h || '(호스트 모름)' }), vms: byHost.get(h) })) });
+  }
+  const vmsOn = rows.filter((r) => r.power === 'on').length;
+  return { clusters: out, vmSync: sync ? { reportedAt: sync.reported_at, count: sync.count } : null, checks: vcenterChecks(out, rows, sync, at), totals: { vms: rows.length, vmsOn, hosts: placed.size } };
+}
+
+/** '이 vCenter 에서 볼 것' — 나쁜 것 먼저. 판정은 클러스터·VM 모듈 결과를 그대로 모은다. */
+function vcenterChecks(clusters, rows, sync, at) {
+  const out = [];
+  for (const c of clusters) {
+    if (c.key === null) continue;
+    if (c.status === 'over') out.push({ level: 'bad', text: `${c.name}: 호스트 1대 장애 시 메모리 ${c.memN1}% — 남은 호스트가 받지 못합니다${c.admission === false ? ' · 승인 제어 꺼짐' : ''}.` });
+    else if (c.status === 'tight') out.push({ level: 'warn', text: `${c.name}: 호스트 1대 장애 시 메모리 ${c.memN1}% — 빠듯합니다.` });
+    else if (c.status === 'single') out.push({ level: 'warn', text: `${c.name}: 일하는 호스트가 1대뿐입니다(${c.activeCount}/${c.hostCount}대).` });
+    if (c.ha === false) out.push({ level: 'warn', text: `${c.name}: vSphere HA 가 꺼져 있습니다 — 호스트가 멈추면 VM 이 다른 호스트에서 다시 켜지지 않습니다.` });
+    if (c.overcommit?.known && c.overcommit.high) out.push({ level: 'warn', text: `${c.name}: 과할당 vCPU ${c.overcommit.vcpuRatio ?? '—'}:1 · 메모리 ${c.overcommit.vramPct ?? '—'}% (참고 기준 4:1 · 100%).` });
+    for (const h of c.hosts) if (h.maintenance && h.vmsOn) out.push({ level: 'warn', text: `${h.name}: 유지보수 모드인데 켜진 VM ${h.vmsOn}대가 남아 있습니다.` });
+  }
+  if (!sync) out.push({ level: 'info', text: 'VM 목록을 아직 받지 못했습니다 — 엣지 0.4.0 이상이 VM 목록을 보내면 호스트마다 VM 칸이 채워집니다.' });
+  else {
+    const count = (flag) => rows.filter((r) => flagsOf(r, at).includes(flag)).length;
+    const parts = [['alarm', '경보'], ['snapshot', '오래된 스냅숏'], ['tools', 'Tools 꺼짐·없음'], ['offLong', '오래 꺼짐']].map(([f, l]) => [l, count(f)]).filter(([, n]) => n);
+    if (parts.length) out.push({ level: 'info', text: `VM 점검: ${parts.map(([l, n]) => `${l} ${n}대`).join(' · ')}.` });
+  }
+  const rank = { bad: 0, warn: 1, info: 2 };
+  return out.sort((a, b) => rank[a.level] - rank[b.level]);
+}
+
+/** Redfish 구성 요소 → 다섯 부분의 가장 나쁜 상태(ok·warn·bad, 보고 없음 null). */
+export function partsOf(data) {
+  const comps = Array.isArray(data?.components) ? data.components : [];
+  const out = {};
+  for (const [part, kinds] of Object.entries(PARTS)) {
+    let worst = -1;
+    for (const c of comps) if (kinds.includes(c.kind) && c.health in HEALTH_RANK) worst = Math.max(worst, HEALTH_RANK[c.health]);
+    out[part] = worst < 0 ? null : TONE[worst];
+  }
+  return out;
+}
+
+/**
+ * 물리 서버(ESXi 호스트 · 서버 장비) — 데이터센터별. ESXi 는 소속 클러스터(같은 법인, 호스트 이름)와 유지보수 모드를 붙인다.
+ * 반환 { datacenters: [{ id, code, name, corpId, corpCode, servers }], counts }
+ */
+export function serversView(db, corps, at = Date.now(), { datacenterId = null } = {}) {
+  const empty = { datacenters: [], counts: { all: 0, esxi: 0, server: 0, hw: 0, down: 0, soon: 0 }, soonDays: SOON_DAYS };
+  if (!corps.length) return empty;
+  const health = healthOf(db, corps, at);
+  const where = ["d.status != 'retired'", `d.type IN ('esxi_host', 'server')`, 'd.corp_id IN (SELECT value FROM json_each(?))'];
+  const args = [ids(corps)];
+  if (datacenterId) { where.push('d.datacenter_id = ?'); args.push(datacenterId); }
+  const rows = db.prepare(`SELECT d.id, d.corp_id, d.datacenter_id, d.type, d.name, d.vendor, d.model, d.serial, d.tags, d.eol_date, ${effectiveWarrantySql('d')} AS warranty_until,
+      k.code AS corp_code, dc.code AS dc_code, dc.name AS dc_name, h.health AS hw_health, h.data AS hw_data, h.observed_at AS hw_at, m.since AS maint_since, m.seen_at AS maint_seen
+      FROM devices d JOIN corporations k ON k.id = d.corp_id JOIN datacenters dc ON dc.id = d.datacenter_id
+      LEFT JOIN device_hardware h ON h.device_id = d.id LEFT JOIN host_maintenance m ON m.device_id = d.id
+      WHERE ${where.join(' AND ')} ORDER BY k.code, dc.code, d.type, d.name`).all(...args);
+  // ESXi 호스트 → 소속 클러스터(같은 법인 · 은퇴하지 않은 vCenter)
+  const clusterOf = new Map();
+  for (const c of db.prepare(`SELECT c.corp_id, c.name, c.vcenter_id, v.name AS vcenter_name, c.hosts_json FROM clusters c JOIN devices v ON v.id = c.vcenter_id
+      WHERE v.status != 'retired' AND c.corp_id IN (SELECT value FROM json_each(?))`).all(ids(corps))) {
+    for (const h of JSON.parse(c.hosts_json)) clusterOf.set(`${c.corp_id}|${h.name}`, { cluster: c.name, vcenterId: c.vcenter_id, vcenter: c.vcenter_name });
+  }
+  const dcs = new Map();
+  const counts = { ...empty.counts };
+  for (const r of rows) {
+    const { state, status } = health(r.corp_id, r.id, r.tags);
+    let hw = null;
+    let data = null;
+    if (r.hw_data) {
+      try { data = JSON.parse(r.hw_data); } catch { data = null; }
+      if (data) {
+        hw = { health: r.hw_health, parts: partsOf(data), maxTempC: data.maxTempC ?? null, powerWatts: data.powerWatts ?? null, bios: data.bios ?? null, bmcFirmware: data.bmcFirmware ?? null,
+          cpuCount: data.cpuCount ?? null, memoryGiB: data.memoryGiB ?? null, powerState: data.powerState ?? null, observedAt: r.hw_at };
+      }
+    }
+    const maint = r.maint_since != null && r.maint_seen >= at - MAINT_FRESH_MS ? { since: r.maint_since, days: Math.max(0, Math.floor((at - r.maint_since) / DAY)) } : null;
+    const wd = daysUntil(r.warranty_until, at); const ed = daysUntil(r.eol_date, at);
+    const s = {
+      id: r.id, corpId: r.corp_id, corpCode: r.corp_code, datacenterId: r.datacenter_id, name: r.name, type: r.type, vendor: r.vendor,
+      // 등록부에 모델·시리얼이 비어 있으면 BMC(Redfish)가 알려 준 값을 쓴다 — modelFrom 으로 어느 쪽인지 밝힌다.
+      model: r.model || (typeof data?.model === 'string' ? data.model : ''), serial: r.serial || (typeof data?.serial === 'string' ? data.serial : ''),
+      modelFrom: r.model ? 'registry' : data?.model ? 'bmc' : null,
+      state, cpu: status && (state === 'up' || state === 'unknown') ? status.cpu : null, memory: status && (state === 'up' || state === 'unknown') ? status.memory : null,
+      role: r.type === 'esxi_host' ? { kind: 'esxi', ...(clusterOf.get(`${r.corp_id}|${r.name}`) || { cluster: null, vcenterId: null, vcenter: null }) } : { kind: 'server' },
+      maint, hw, warrantyUntil: r.warranty_until || null, warrantyDays: wd, eolDate: r.eol_date || null, eolDays: ed,
+    };
+    s.hwIssue = !!hw && (hw.health === 'warning' || hw.health === 'critical' || Object.values(hw.parts).some((p) => p === 'warn' || p === 'bad'));
+    s.soon = (wd !== null && wd <= SOON_DAYS) || (ed !== null && ed <= SOON_DAYS);
+    counts.all += 1; counts[r.type === 'esxi_host' ? 'esxi' : 'server'] += 1;
+    if (s.hwIssue) counts.hw += 1;
+    if (state === 'down' || state === 'stale') counts.down += 1;
+    if (s.soon) counts.soon += 1;
+    if (!dcs.has(r.datacenter_id)) dcs.set(r.datacenter_id, { id: r.datacenter_id, code: r.dc_code, name: r.dc_name, corpId: r.corp_id, corpCode: r.corp_code, servers: [] });
+    dcs.get(r.datacenter_id).servers.push(s);
+  }
+  return { datacenters: [...dcs.values()], counts, soonDays: SOON_DAYS };
+}
+
+/** 머리 요약 — 탭 수와 숫자 칸. */
+export function computeSummary(db, corps, at = Date.now()) {
+  if (!corps.length) return { vcenters: 0, clusters: 0, clusterIssues: 0, hosts: 0, maintHosts: 0, vms: 0, vmsOn: 0, servers: 0, esxi: 0, hwIssues: 0 };
+  const q = (sql) => db.prepare(sql).get(ids(corps));
+  const dev = q(`SELECT SUM(type = 'vcenter') AS vc, SUM(type = 'esxi_host') AS esxi, SUM(type IN ('esxi_host', 'server')) AS servers FROM devices
+    WHERE status != 'retired' AND corp_id IN (SELECT value FROM json_each(?))`);
+  const vm = q(`SELECT COUNT(*) AS n, SUM(m.power = 'on') AS on_n FROM vms m JOIN devices v ON v.id = m.vcenter_id
+    WHERE v.status != 'retired' AND m.corp_id IN (SELECT value FROM json_each(?))`);
+  const cl = q(`SELECT COUNT(*) AS n, SUM(c.status IN ('over', 'tight', 'single')) AS issues, SUM(c.host_count) AS hosts FROM clusters c JOIN devices v ON v.id = c.vcenter_id
+    WHERE v.status != 'retired' AND c.corp_id IN (SELECT value FROM json_each(?))`);
+  const hw = q(`SELECT COUNT(*) AS n FROM device_hardware h JOIN devices d ON d.id = h.device_id
+    WHERE d.status != 'retired' AND d.type IN ('esxi_host', 'server') AND h.health IN ('warning', 'critical') AND d.corp_id IN (SELECT value FROM json_each(?))`);
+  let maint = 0;
+  for (const m of maintCountsByCorp(db, corps.map((c) => c.id), at, getAlerting(db)).values()) maint += m.hosts;
+  return {
+    vcenters: dev.vc || 0, clusters: cl.n || 0, clusterIssues: cl.issues || 0, hosts: cl.hosts || 0, maintHosts: maint,
+    vms: vm.n || 0, vmsOn: vm.on_n || 0, servers: dev.servers || 0, esxi: dev.esxi || 0, hwIssues: hw.n || 0,
+  };
+}

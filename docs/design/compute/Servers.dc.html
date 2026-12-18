@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>컴퓨팅 › 물리 서버</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#1d4ed8;text-decoration:none}a:hover{color:#1e3a8a}
+.srv:hover{border-color:#98a2b3}
+.t{border-collapse:separate;border-spacing:0;overflow:clip;width:100%;font-size:13px}
+.t th{background:#f8fafc;color:#4b5563;font-size:12px;text-align:left;padding:8px 10px;border-bottom:1px solid #e3e8ef;font-weight:600}
+.t td{padding:8px 10px;border-bottom:1px solid #eef1f5}
+.t tbody tr:last-child td{border-bottom:0}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #f4f6f9; color: #1f2933; font-family: system-ui, -apple-system, 'Segoe UI', 'Malgun Gothic', sans-serif; font-size: 14px">
+  <div style="background: #111827; display: flex; align-items: center; gap: 20px; padding: 10px 24px; flex-wrap: wrap">
+    <b style="color: #ffffff; font-size: 16px">The DVC Next</b>
+    <nav style="display: flex; gap: 2px; flex-wrap: wrap" aria-label="주 메뉴">
+      <a href="#" style="color: #cbd5e1; padding: 8px 12px; border-radius: 6px">현황</a>
+      <a href="Main.dc.html" style="color: #ffffff; padding: 8px 12px; border-radius: 6px; background: #1f2937; font-weight: 600">컴퓨팅</a>
+      <a href="#" style="color: #cbd5e1; padding: 8px 12px; border-radius: 6px">법인</a>
+      <a href="#" style="color: #cbd5e1; padding: 8px 12px; border-radius: 6px">정책</a>
+      <a href="#" style="color: #cbd5e1; padding: 8px 12px; border-radius: 6px">관리</a>
+    </nav>
+  </div>
+
+  <main style="max-width: 1392px; margin: 0 auto; padding: 20px 24px 40px; box-sizing: border-box">
+    <h1 style="margin: 0 0 4px; font-size: 22px">컴퓨팅</h1>
+    <p style="margin: 0 0 14px; color: #5b6573">물리 서버를 데이터센터별로 봅니다. 칸마다 하드웨어 다섯 부분(Redfish)과 쓰임새(ESXi 호스트 · 서비스)가 보입니다.</p>
+    <div style="display: flex; gap: 4px; border-bottom: 1px solid #e3e8ef; margin-bottom: 16px; flex-wrap: wrap" role="tablist">
+      <a href="Main.dc.html" role="tab" style="padding: 10px 14px; color: #344054">서비스 <span style="color: #5b6573">8</span></a>
+      <a href="Virtual.dc.html" role="tab" style="padding: 10px 14px; color: #344054">가상화 <span style="color: #5b6573">vCenter 6 · 호스트 48</span></a>
+      <a href="Servers.dc.html" role="tab" aria-selected="true" style="padding: 10px 14px; color: #1d4ed8; font-weight: 600; border-bottom: 2px solid #1d4ed8; margin-bottom: -1px">물리 서버 <span style="color: #5b6573; font-weight: 400">36</span></a>
+      <a href="#" role="tab" style="padding: 10px 14px; color: #344054">VM <span style="color: #5b6573">1,240</span></a>
+    </div>
+
+    <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px">
+      <sc-for list="{{ filters }}" as="f" hint-placeholder-count="5">
+        <button type="button" onClick="{{ f.pick }}" style="font: inherit; font-size: 13px; background: {{ f.bg }}; color: {{ f.fg }}; border: 1px solid {{ f.bd }}; border-radius: 999px; padding: 6px 12px; cursor: pointer">{{ f.label }} <b>{{ f.n }}</b></button>
+      </sc-for>
+    </div>
+
+    <div style="display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start">
+      <section style="flex: 999 1 640px; min-width: 0; display: flex; flex-direction: column; gap: 14px">
+        <sc-for list="{{ dcs }}" as="dc" hint-placeholder-count="3">
+          <div style="background: #ffffff; border: 1px solid #e3e8ef; border-radius: 10px; padding: 14px">
+            <div style="display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 10px"><h2 style="margin: 0; font-size: 16px">{{ dc.name }}</h2><span style="font-size: 12px; color: #5b6573">{{ dc.sub }}</span></div>
+            <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px">
+              <sc-for list="{{ dc.items }}" as="s" hint-placeholder-count="6">
+                <button type="button" class="srv" onClick="{{ s.pick }}" style="text-align: left; font: inherit; color: inherit; background: {{ s.bg }}; border: {{ s.bd }}; border-radius: 8px; padding: 9px 10px; display: flex; flex-direction: column; gap: 6px; cursor: pointer; min-width: 0; opacity: {{ s.op }}">
+                  <span style="display: flex; align-items: center; gap: 6px; width: 100%"><span style="width: 9px; height: 9px; border-radius: 2px; background: {{ s.dot }}; flex: none"></span><b style="font-size: 13px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ s.name }}</b><span style="font-size: 11px; color: #5b6573">{{ s.model }}</span></span>
+                  <span style="display: flex; gap: 3px">
+                    <sc-for list="{{ s.parts }}" as="p" hint-placeholder-count="5"><span style="font-size: 10px; line-height: 16px; padding: 0 5px; border-radius: 3px; background: {{ p.bg }}; color: {{ p.fg }}">{{ p.l }}</span></sc-for>
+                  </span>
+                  <span style="display: flex; align-items: center; gap: 6px; font-size: 11px; color: #5b6573"><span style="background: {{ s.roleBg }}; color: {{ s.roleFg }}; border-radius: 4px; padding: 1px 6px">{{ s.role }}</span><span style="flex: 1"></span>{{ s.load }}</span>
+                </button>
+              </sc-for>
+            </div>
+          </div>
+        </sc-for>
+
+        <div style="background: #ffffff; border: 1px solid #e3e8ef; border-radius: 10px; padding: 14px">
+          <h2 style="margin: 0 0 10px; font-size: 15px">보증·EOL 90일 안</h2>
+          <div style="overflow-x: auto">
+            <table class="t">
+              <thead><tr><th scope="col" style="width: 26%">서버</th><th scope="col" style="width: 18%">모델</th><th scope="col" style="width: 20%">쓰임새</th><th scope="col" style="width: 16%">보증 끝</th><th scope="col" style="width: 20%">남은 기간</th></tr></thead>
+              <tbody>
+                <tr><th scope="row" style="font-weight: 600">kr-icn1-esx-05</th><td>Dell R650</td><td>ESXi · kr-icn1-mgmt</td><td>2027-01-20</td><td style="color: #b42318">33일</td></tr>
+                <tr><th scope="row" style="font-weight: 600">kr-pus1-mes-db-01</th><td>Dell R740xd</td><td>서비스 MES 생산관리</td><td>2027-02-14</td><td style="color: #b54708">58일</td></tr>
+                <tr><th scope="row" style="font-weight: 600">us-iad1-srv-11</th><td>HPE DL380 Gen10</td><td>미지정</td><td>2027-03-02</td><td style="color: #b54708">74일</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <aside style="flex: 1 1 300px; min-width: 0">
+        <div style="background: #ffffff; border: 1px solid #e3e8ef; border-radius: 10px; padding: 14px">
+          <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 2px"><span style="width: 12px; height: 12px; border-radius: 3px; background: {{ d.dot }}"></span><h2 style="margin: 0; font-size: 16px; overflow-wrap: anywhere">{{ d.name }}</h2></div>
+          <p style="margin: 0 0 10px; font-size: 12px; color: #5b6573">{{ d.where }}</p>
+          <sc-if value="{{ d.hasAlert }}" hint-placeholder-val="{{ false }}"><div style="background: #fef3f2; border: 1px solid #fecdca; color: #b42318; border-radius: 8px; padding: 8px 10px; font-size: 13px; margin-bottom: 10px">{{ d.alert }}</div></sc-if>
+          <div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; margin-bottom: 12px">
+            <sc-for list="{{ d.parts }}" as="p" hint-placeholder-count="5"><div style="text-align: center; border-radius: 6px; padding: 6px 2px; background: {{ p.bg }}; color: {{ p.fg }}"><div style="font-size: 11px">{{ p.l }}</div><div style="font-size: 12px; font-weight: 600">{{ p.v }}</div></div></sc-for>
+          </div>
+          <dl style="display: grid; grid-template-columns: 84px 1fr; gap: 6px 10px; margin: 0; font-size: 13px">
+            <dt style="color: #5b6573">쓰임새</dt><dd style="margin: 0">{{ d.role }}</dd>
+            <dt style="color: #5b6573">모델</dt><dd style="margin: 0">{{ d.model }}</dd>
+            <dt style="color: #5b6573">시리얼</dt><dd style="margin: 0">{{ d.serial }}</dd>
+            <dt style="color: #5b6573">BIOS·BMC</dt><dd style="margin: 0">{{ d.fw }}</dd>
+            <dt style="color: #5b6573">CPU·메모리</dt><dd style="margin: 0">{{ d.size }}</dd>
+            <dt style="color: #5b6573">보증</dt><dd style="margin: 0">{{ d.warranty }}</dd>
+          </dl>
+          <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px">
+            <a href="#" style="font-size: 13px; border: 1px solid #c4ccd6; border-radius: 6px; padding: 6px 10px; color: #344054">장비 상세</a>
+            <a href="#" style="font-size: 13px; border: 1px solid #c4ccd6; border-radius: 6px; padding: 6px 10px; color: #344054">하드웨어 기록</a>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1660}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { pick: 'kr-pus1-mes-db-02', filter: 'all' }; }
+  renderVals() {
+    const pad = (n) => String(n).padStart(2, '0');
+    const S = [];
+    const add = (dc, name, model, role, o = {}) => S.push({ dc, name, model, role, hw: {}, cpu: (name.length * 7 + S.length * 11) % 50 + 15, ...o });
+    for (let i = 1; i <= 6; i += 1) add('ICN1', `kr-icn1-esx-${pad(i)}`, i <= 4 ? 'Dell R760' : 'Dell R650', `ESXi · kr-icn1-${i <= 4 ? 'prod' : 'mgmt'}`, i === 5 ? { warranty: 33 } : {});
+    add('ICN1', 'kr-icn1-erp-db-01', 'Dell R760', '서비스 ERP'); add('ICN1', 'kr-icn1-erp-db-02', 'Dell R760', '서비스 ERP');
+    for (let i = 1; i <= 4; i += 1) add('ICN1', `kr-icn1-dw-node-${pad(i)}`, 'Lenovo SR650 V3', '서비스 데이터 웨어하우스', i === 3 ? { hw: { disk: 'warn' } } : {});
+    for (let i = 1; i <= 3; i += 1) add('PUS1', `kr-pus1-esx-${pad(i)}`, 'Dell R750', 'ESXi · kr-pus1-prod', i === 3 ? { maint: true } : {});
+    add('PUS1', 'kr-pus1-mes-db-01', 'Dell R740xd', '서비스 MES 생산관리', { warranty: 58 });
+    add('PUS1', 'kr-pus1-mes-db-02', 'Dell R740xd', '서비스 MES 생산관리', { down: true, hw: { psu: 'bad' } });
+    add('PUS1', 'kr-pus1-srv-09', 'Dell R640', '미지정');
+    for (let i = 1; i <= 6; i += 1) add('IAD1', `us-iad1-esx-${pad(i)}`, i <= 4 ? 'HPE DL380 Gen11' : 'HPE DL360 Gen11', `ESXi · us-iad1-${i <= 4 ? 'prod' : 'vdi'}`, i === 2 ? { hw: { temp: 'warn' } } : {});
+    for (let i = 10; i <= 13; i += 1) add('IAD1', `us-iad1-srv-${i}`, 'HPE DL380 Gen10', i === 13 ? '서비스 빌드·CI' : '미지정', i === 11 ? { warranty: 74 } : {});
+    for (let i = 1; i <= 6; i += 1) add('WAW1', `pl-waw1-esx-${pad(i)}`, 'Dell R760', 'ESXi · pl-waw1-prod');
+    add('WAW1', 'pl-waw1-srv-07', 'Dell R650', '미지정'); add('WAW1', 'pl-waw1-srv-08', 'Dell R650', '미지정');
+    const PARTS = [['psu', '전원'], ['temp', '온도'], ['fan', '팬'], ['disk', '디스크'], ['mem', 'DIMM']];
+    const TONE = { ok: ['#ecfdf3', '#067647'], warn: ['#fffaeb', '#b54708'], bad: ['#fef3f2', '#b42318'] };
+    const stateOf = (s) => (s.down || Object.values(s.hw).includes('bad') ? 'bad' : s.maint || Object.values(s.hw).includes('warn') || s.warranty ? 'warn' : 'ok');
+    const DOT = { ok: '#17b26a', warn: '#f79009', bad: '#d92d20' };
+    const F = this.state.filter;
+    const match = (s) => F === 'all' || (F === 'hw' && Object.keys(s.hw).length) || (F === 'warranty' && s.warranty) || (F === 'none' && s.role === '미지정') || (F === 'esxi' && s.role.startsWith('ESXi'));
+    const roleTone = (r) => (r.startsWith('ESXi') ? ['#eff4ff', '#1d4ed8'] : r === '미지정' ? ['#f2f4f7', '#5b6573'] : ['#f4f3ff', '#5925dc']);
+    const DCN = { ICN1: 'KR › ICN1 인천', PUS1: 'KR › PUS1 부산', IAD1: 'US › IAD1 애슈번', WAW1: 'PL › WAW1 바르샤바' };
+    const dcs = Object.keys(DCN).map((k) => {
+      const list = S.filter((s) => s.dc === k);
+      return {
+        name: DCN[k], sub: `${list.length}대 · ESXi ${list.filter((s) => s.role.startsWith('ESXi')).length} · 서비스 ${list.filter((s) => s.role.startsWith('서비스')).length} · 미지정 ${list.filter((s) => s.role === '미지정').length}`,
+        items: list.map((s) => {
+          const st = stateOf(s);
+          return {
+            name: s.name, model: s.model, dot: DOT[st], role: s.maint ? 'ESXi · 유지보수' : s.role, roleBg: roleTone(s.role)[0], roleFg: roleTone(s.role)[1],
+            load: s.down ? '응답 없음' : s.maint ? '—' : `CPU ${s.cpu}%`,
+            parts: PARTS.map(([k2, l]) => { const t = TONE[s.hw[k2] || 'ok']; return { l, bg: t[0], fg: t[1] }; }),
+            bg: this.state.pick === s.name ? '#eff4ff' : '#ffffff', bd: this.state.pick === s.name ? '2px solid #1d4ed8' : '1px solid #e3e8ef', op: match(s) ? 1 : 0.25,
+            pick: () => this.setState({ pick: s.name }),
+          };
+        }),
+      };
+    });
+    const count = (f) => S.filter((s) => (f === 'all' ? true : f === 'hw' ? Object.keys(s.hw).length : f === 'warranty' ? s.warranty : f === 'none' ? s.role === '미지정' : s.role.startsWith('ESXi'))).length;
+    const filters = [['all', '전체'], ['hw', '하드웨어 이상'], ['warranty', '보증 90일 안'], ['none', '서비스 미지정'], ['esxi', 'ESXi 호스트']].map(([k, l]) => ({ label: l, n: count(k), bg: F === k ? '#1d4ed8' : '#ffffff', fg: F === k ? '#ffffff' : '#344054', bd: F === k ? '#1d4ed8' : '#c4ccd6', pick: () => this.setState({ filter: k }) }));
+    const s = S.find((x) => x.name === this.state.pick) || S[0];
+    const st = stateOf(s);
+    const VAL = { psu: s.hw.psu === 'bad' ? '1/2' : '2/2', temp: s.hw.temp ? '78°C' : '41°C', fan: '6/6', disk: s.hw.disk ? '1 경고' : '8/8', mem: '16/16' };
+    const d = {
+      name: s.name, dot: DOT[st], where: `${DCN[s.dc]} · ${s.model}`, role: s.role, model: s.model, serial: `${s.model.startsWith('HPE') ? 'CZ' : '7'}${(s.name.length * 7919).toString(36).toUpperCase()}`,
+      fw: s.model.startsWith('HPE') ? 'U46 2.10 · iLO 6 1.59' : 'BIOS 2.3.5 · iDRAC 7.10.50', size: s.model.includes('R650') || s.model.includes('R640') ? '2 × 24코어 · 256GB' : '2 × 32코어 · 512GB',
+      warranty: s.warranty ? `${s.warranty}일 남음` : '2028-06-30 까지',
+      hasAlert: st === 'bad', alert: s.down ? '응답 없음 2시간째 · 전원 공급 장치 1/2 고장(Redfish PowerSupplies Health=Critical)' : '',
+      parts: PARTS.map(([k2, l]) => { const t = TONE[s.hw[k2] || 'ok']; return { l, v: VAL[k2], bg: t[0], fg: t[1] }; }),
+    };
+    return { dcs, filters, d };
+  }
+}
+</script>
+</body>
+</html>

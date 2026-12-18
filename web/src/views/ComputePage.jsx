@@ -1,0 +1,356 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { get, fmtTime } from '../api.js';
+import { ErrorBox } from '../components/ui.jsx';
+import Table from '../components/Table.jsx';
+import VmList from '../components/VmList.jsx';
+
+// 컴퓨팅 — vCenter · 클러스터 · 호스트 · VM 과 물리 서버를 한 메뉴에서. 탭: 가상화 · 물리 서버 · VM.
+// 가상화는 vCenter 를 고르면 클러스터 → 호스트 → VM 칸(한 칸 = VM 한 대)이 펼쳐진다. 물리 서버는 데이터센터별 칸에 하드웨어 다섯 부분.
+// 판정은 서버(compute.js)가 각 모듈 결과로 낸 것을 그대로 보인다.
+
+const TONE_LABEL = { ok: '정상', warn: '주의', bad: '경보(빨강)', off: '꺼짐' };
+const FLAG_LABEL = { snapshot: '오래된 스냅숏', tools: 'Tools 꺼짐·없음', toolsOld: 'Tools 업그레이드 필요', offLong: '오래 꺼짐', alarm: 'vCenter 경보' };
+const PART_LABEL = [['psu', '전원'], ['temp', '온도'], ['fan', '팬'], ['disk', '디스크'], ['memory', 'DIMM']];
+const STATE_LABEL = { up: '응답', down: '장애', stale: '보고 끊김', unknown: '알 수 없음', unreported: '미보고' };
+const DAY = 86400000;
+const n0 = (v) => (v === null || v === undefined ? '—' : v.toLocaleString('ko-KR'));
+const pctText = (v) => (v === null || v === undefined ? '—' : `${v}%`);
+const gb = (mb) => (mb === null || mb === undefined ? '—' : `${Math.round(mb / 1024)}GB`);
+
+/** 늦게 온 이전 응답은 버린다. */
+function useLoad(url) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState(null);
+  const seq = useRef(0);
+  useEffect(() => {
+    if (!url) { setData(null); return; }
+    const my = ++seq.current;
+    setError(null);
+    get(url).then((d) => { if (my === seq.current) setData(d); }, (e) => { if (my === seq.current) setError(e); });
+  }, [url]);
+  return [data, error];
+}
+
+const q = (o) => {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(o)) if (v !== '' && v !== null && v !== undefined) p.set(k, v);
+  const s = p.toString();
+  return s ? `?${s}` : '';
+};
+
+export default function ComputePage({ tab, corps, query }) {
+  const corpId = query.get('corpId') || '';
+  const [sum] = useLoad(`/api/compute/summary${q({ corpId })}`);
+  const go = (t, extra = {}) => { window.location.hash = `#/compute/${t}${q({ corpId, ...extra })}`; };
+  const setCorp = (v) => { window.location.hash = `#/compute/${tab}${q({ corpId: v })}`; };
+  const TABS = [
+    ['virtual', '가상화', sum ? `vCenter ${n0(sum.vcenters)} · 호스트 ${n0(sum.hosts)}` : ''],
+    ['servers', '물리 서버', sum ? n0(sum.servers) : ''],
+    ['vms', 'VM', sum ? n0(sum.vms) : ''],
+  ];
+  return (
+    <>
+      <div className="head">
+        <div>
+          <h2>컴퓨팅</h2>
+          <p className="sub">vCenter · 클러스터 · 호스트 · VM · 물리 서버를 한 곳에서 봅니다. 칸 하나가 VM 한 대 · 서버 한 대입니다.</p>
+        </div>
+        <div className="actions">
+          {corps.length > 1 && corps.length <= 6 ? (
+            <div className="seg cmp-scope" role="group" aria-label="법인">
+              <button type="button" className={corpId ? '' : 'on'} aria-pressed={!corpId} onClick={() => setCorp('')}>전체 법인</button>
+              {corps.map((c) => <button type="button" key={c.id} className={String(c.id) === corpId ? 'on' : ''} aria-pressed={String(c.id) === corpId} onClick={() => setCorp(String(c.id))}>{c.code}</button>)}
+            </div>
+          ) : corps.length > 6 && (
+            <select value={corpId} onChange={(e) => setCorp(e.target.value)} aria-label="법인">
+              <option value="">모든 법인</option>
+              {corps.map((c) => <option key={c.id} value={c.id}>{c.code} · {c.name}</option>)}
+            </select>
+          )}
+        </div>
+      </div>
+      <div className="tabs" role="tablist">
+        {TABS.map(([k, t, n]) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => go(k)}>{t}{n && <span className="count">{n}</span>}</button>)}
+      </div>
+      {sum && (
+        <div className="stats cmp-stats">
+          <div className="stat"><div className="l">vCenter</div><div className="v">{n0(sum.vcenters)}</div></div>
+          <div className={`stat ${sum.clusterIssues ? 'warn' : ''}`}><div className="l">클러스터</div><div className="v">{n0(sum.clusters)}{sum.clusterIssues > 0 && <small> N+1 문제 {sum.clusterIssues}</small>}</div></div>
+          <div className="stat"><div className="l">ESXi 호스트</div><div className="v">{n0(sum.hosts)}{sum.maintHosts > 0 && <small className="warn-text-inline"> 유지보수 {sum.maintHosts}</small>}</div></div>
+          <div className="stat"><div className="l">VM</div><div className="v">{n0(sum.vms)}<small> 켜짐 {n0(sum.vmsOn)}</small></div></div>
+          <div className={`stat ${sum.hwIssues ? 'warn' : ''}`}><div className="l">물리 서버</div><div className="v">{n0(sum.servers)}{sum.hwIssues > 0 && <small> 하드웨어 {sum.hwIssues}</small>}</div></div>
+        </div>
+      )}
+      {tab === 'servers' ? <ServersTab key={corpId} corpId={corpId} filter={query.get('f') || 'all'} onFilter={(f) => go('servers', { f: f === 'all' ? '' : f })} />
+        : tab === 'vms' ? <VmList key={`${corpId}-${query.get('q') || ''}`} corpId={corpId} showCorp={!corpId} initialQ={query.get('q') || ''} initialFlag={query.get('flag') || ''} />
+          : <VirtualTab key={corpId} corpId={corpId} vcId={query.get('vc') || ''} onPick={(id) => go('virtual', { vc: id })} />}
+    </>
+  );
+}
+
+/* ───────────── 가상화 ───────────── */
+
+function Bar({ label, v, warnAt = 85 }) {
+  const w = v === null || v === undefined ? 0 : Math.min(Math.max(v, 0), 100);
+  return (
+    <>
+      <span>{label}</span>
+      <span className="cmp-bar"><span style={{ width: `${w}%` }} className={v !== null && v !== undefined && v >= warnAt ? 'hot' : ''} /></span>
+      <span className="cmp-num">{pctText(v)}</span>
+    </>
+  );
+}
+
+function ClusterChips({ c }) {
+  if (c.key === null) return <span className="muted small">vCenter 클러스터 목록에 없는 호스트에 놓인 VM</span>;
+  const n1 = c.memN1 === null || c.memN1 === undefined
+    ? <span className="badge warn" title="일하는 호스트가 1대라 1대 장애 시를 계산할 수 없습니다">메모리 {pctText(c.memPct)} · 1대만 일함</span>
+    : <span className={`badge ${c.memN1 > 100 ? 'bad' : c.memN1 > 90 ? 'warn' : ''}`} title="일하는 호스트 메모리 사용량 합 ÷ 가장 큰 호스트를 뺀 용량(추정)">메모리 {pctText(c.memPct)} → 1대 장애 시 {pctText(c.memN1)}</span>;
+  const oc = c.overcommit?.known && c.overcommit.vcpuRatio !== null
+    ? <span className={`badge ${c.overcommit.high ? 'warn' : ''}`} title="켜진 VM vCPU 합 ÷ 일하는 호스트 물리 코어 합">vCPU {c.overcommit.vcpuRatio}:1{c.overcommit.vcpuRatioN1 !== null && ` → ${c.overcommit.vcpuRatioN1}:1`}</span> : null;
+  return (
+    <span className="chips">
+      {c.ha === false && <span className="badge warn">HA 꺼짐</span>}
+      {c.ha === true && c.admission === false && <span className="badge">승인 제어 꺼짐</span>}
+      {c.drs === false && <span className="badge">DRS 꺼짐</span>}
+      {n1}{oc}
+    </span>
+  );
+}
+
+// 좁은 화면에서는 옆 패널이 맨 아래로 내려가므로, 칸을 누르면 패널이 보이게 내려 준다(넓은 화면은 패널이 따라 내려온다 — sticky).
+function useReveal(key) {
+  const ref = useRef(null);
+  useEffect(() => {
+    if (key === null || key === undefined || !ref.current) return;
+    const r = ref.current.getBoundingClientRect();
+    if (r.top > window.innerHeight - 80 || r.bottom < 0) ref.current.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }, [key]);
+  return ref;
+}
+
+function HostCard({ h, corpId, focus, picked, onPick }) {
+  const tag = h.maintenance ? <span className="badge warn">유지보수</span> : h.connection && h.connection !== 'connected' ? <span className="badge bad">{h.connection}</span>
+    : h.cores ? <span className="muted small">{h.cores}코어 · {gb(h.memTotalMb)}</span> : null;
+  return (
+    <div className={`cmp-host ${h.maintenance ? 'maint' : ''}`}>
+      <div className="cmp-host-h">
+        {h.deviceId ? <a href={`#/corps/${corpId}/devices/${h.deviceId}`} title="장비 상세"><b>{h.name}</b></a> : <b>{h.name}</b>}
+        {tag}
+      </div>
+      {(h.cpuPct !== null || h.memPct !== null) && <div className="cmp-bars"><Bar label="CPU" v={h.cpuPct} /><Bar label="메모리" v={h.memPct} /></div>}
+      <div className="cmp-sq-row">
+        {h.vms.map((m) => (
+          <button key={m.key} type="button" className={`cmp-sq t-${m.tone} ${picked === m.key ? 'picked' : ''} ${focus && focus !== m.tone ? 'dim' : ''}`}
+            aria-label={`${m.name} · ${TONE_LABEL[m.tone]}`} title={m.name} onClick={() => onPick(picked === m.key ? null : m.key)} />
+        ))}
+      </div>
+      <div className="muted small">{h.maintenance && h.vmsOn ? <span className="warn-text-inline">유지보수인데 켜진 VM {h.vmsOn}대</span> : `VM ${h.vms.length}대 · 켜짐 ${h.vmsOn} · vCPU ${h.vcpuOn}`}</div>
+    </div>
+  );
+}
+
+function VmDetail({ vm, host, cluster }) {
+  const snapDays = vm.oldestSnapshotAt ? Math.floor((Date.now() - vm.oldestSnapshotAt) / DAY) : null;
+  return (
+    <>
+      <div className="cmp-side-h"><span className={`cmp-sq t-${vm.tone}`} aria-hidden="true" /><h3>{vm.name}</h3></div>
+      <p className="muted small">{cluster} › {host}</p>
+      <dl className="cmp-dl">
+        <dt>상태</dt><dd>{vm.power === 'on' ? '켜짐' : vm.power === 'off' ? `꺼짐${vm.powerSince ? ` · ${Math.floor((Date.now() - vm.powerSince) / DAY)}일째(본 때부터)` : ''}` : vm.power || '—'}{vm.status === 'red' ? ' · 빨강 경보' : vm.status === 'yellow' ? ' · 노랑 경보' : ''}</dd>
+        <dt>vCPU·메모리</dt><dd>{vm.cpu ?? '—'} vCPU · {gb(vm.memMb)}</dd>
+        <dt>게스트 OS</dt><dd>{vm.guestOs || '—'}</dd>
+        <dt>IP</dt><dd>{vm.ip || '—'}</dd>
+        <dt>스냅숏</dt><dd>{vm.snapshots ? `${vm.snapshots}개${snapDays !== null ? ` · 가장 오래된 것 ${snapDays}일` : ''}` : '없음'}</dd>
+        <dt>점검</dt><dd>{vm.flags.length ? <span className="chips">{vm.flags.map((f) => <span key={f} className="badge warn">{FLAG_LABEL[f] || f}</span>)}</span> : <span className="good-text">이상 없음</span>}</dd>
+      </dl>
+      <div className="actions" style={{ marginTop: 10 }}><a className="btn" href={`#/compute/vms${q({ q: vm.name })}`}>VM 목록에서 보기</a></div>
+    </>
+  );
+}
+
+function VirtualTab({ corpId, vcId, onPick }) {
+  const [list, listErr] = useLoad(`/api/compute/vcenters${q({ corpId })}`);
+  const vcs = list?.vcenters || [];
+  const cur = vcId && vcs.some((v) => String(v.id) === String(vcId)) ? vcId : vcs[0]?.id ? String(vcs[0].id) : '';
+  const [d, err] = useLoad(cur ? `/api/compute/vcenters/${cur}` : null);
+  const [focus, setFocus] = useState(null);
+  const [picked, setPicked] = useState(null);
+  const sideRef = useReveal(picked);
+  const [find, setFind] = useState('');
+  useEffect(() => { setPicked(null); setFocus(null); }, [cur]);
+  const index = useMemo(() => {
+    const m = new Map();
+    for (const c of d?.clusters || []) for (const h of c.hosts) for (const v of h.vms) m.set(v.key, { vm: v, host: h.name, cluster: c.name });
+    return m;
+  }, [d]);
+  const counts = useMemo(() => {
+    const o = { ok: 0, warn: 0, bad: 0, off: 0 };
+    for (const { vm } of index.values()) o[vm.tone] += 1;
+    return o;
+  }, [index]);
+  if (listErr) return <ErrorBox error={listErr} />;
+  if (!list) return <div className="muted">불러오는 중…</div>;
+  if (!vcs.length) return <div className="card muted">볼 수 있는 vCenter 가 없습니다. 법인 › 장비에서 vCenter 를 등록하고 엣지가 보고하면 여기 나옵니다.</div>;
+  const shown = find ? vcs.filter((v) => v.name.toLowerCase().includes(find.toLowerCase()) || v.corpCode.toLowerCase().includes(find.toLowerCase())) : vcs;
+  const sel = picked ? index.get(picked) : null;
+  return (
+    <>
+      <div className="cmp-vcs" role="group" aria-label="vCenter 고르기">
+        {vcs.length > 12 && <input className="cmp-find" placeholder="vCenter 찾기" value={find} onChange={(e) => setFind(e.target.value)} aria-label="vCenter 찾기" />}
+        {shown.map((v) => (
+          <button key={v.id} type="button" className={`cmp-vc ${String(v.id) === cur ? 'on' : ''}`} aria-pressed={String(v.id) === cur} onClick={() => onPick(String(v.id))}>
+            <b>{v.name}</b>
+            <span className="small">{v.corpCode} › {v.datacenterCode} · 호스트 {v.hostsActive === v.hosts ? v.hosts : `${v.hostsActive}/${v.hosts}`} · VM {v.vmListed ? n0(v.vms) : '—'}
+              {(v.state === 'down' || v.state === 'stale') && <span className="cmp-flag"> · {STATE_LABEL[v.state]}</span>}
+              {v.clusterIssues > 0 && <span className="cmp-flag"> · N+1 문제 {v.clusterIssues}</span>}</span>
+          </button>
+        ))}
+      </div>
+      <ErrorBox error={err} />
+      {!d ? !err && <div className="muted">불러오는 중…</div> : (
+        <div className="cmp-split">
+          <section className="cmp-main">
+            <div className="card cmp-legend">
+              <span className="muted small">VM 색</span>
+              {['ok', 'warn', 'bad', 'off'].map((k) => (
+                <button key={k} type="button" className={`cmp-chip ${focus === k ? 'on' : ''}`} aria-pressed={focus === k} onClick={() => setFocus(focus === k ? null : k)}>
+                  <span className={`cmp-sq t-${k}`} aria-hidden="true" />{TONE_LABEL[k]} <span className="muted">{counts[k]}</span>
+                </button>
+              ))}
+              <span className="grow" />
+              <span className="muted small">{d.vmSync ? `VM 목록 ${fmtTime(d.vmSync.reportedAt)}` : 'VM 목록 없음'}</span>
+            </div>
+            {!d.clusters.length && <div className="card muted">이 vCenter 에서 클러스터·VM 정보를 아직 받지 못했습니다(엣지 0.5.0 이상이 클러스터를, 0.4.0 이상이 VM 목록을 보냅니다).</div>}
+            {d.clusters.map((c) => (
+              <div key={c.key ?? 'loose'} className="card cmp-cluster">
+                <header>
+                  <h3>{c.name} <span className="muted small">{c.key === null ? `호스트 ${c.hostCount}대` : c.activeCount === c.hostCount ? `호스트 ${c.hostCount}대` : `호스트 ${c.activeCount}/${c.hostCount}대 일함`}</span></h3>
+                  <ClusterChips c={c} />
+                </header>
+                <div className="cmp-hosts">
+                  {c.hosts.map((h) => <HostCard key={h.name} h={h} corpId={d.vcenter.corpId} focus={focus} picked={picked} onPick={setPicked} />)}
+                </div>
+              </div>
+            ))}
+          </section>
+          <aside className="cmp-side" ref={sideRef}>
+            <div className="card">
+              {sel ? <VmDetail {...sel} /> : (
+                <>
+                  <h3 style={{ marginTop: 0 }}>VM 칸을 눌러 보세요</h3>
+                  <p className="muted small" style={{ marginBottom: 0 }}>색 칩을 누르면 그 색 VM 만 밝아져 어느 호스트에 몰려 있는지 바로 보입니다. 호스트 이름을 누르면 장비 상세로 갑니다.</p>
+                </>
+              )}
+            </div>
+            <div className="card">
+              <h3 style={{ marginTop: 0 }}>이 vCenter 에서 볼 것</h3>
+              {d.checks.length ? d.checks.map((k, i) => <div key={i} className="cmp-check"><span className={`cmp-dot l-${k.level}`} aria-hidden="true" /><span>{k.text}</span></div>)
+                : <p className="good-text small" style={{ margin: 0 }}>클러스터 여유·HA·과할당·유지보수 모두 이상 없습니다.</p>}
+            </div>
+          </aside>
+        </div>
+      )}
+    </>
+  );
+}
+
+/* ───────────── 물리 서버 ───────────── */
+
+const SERVER_FILTERS = [['all', '전체'], ['hw', '하드웨어 이상'], ['down', '장애·보고 끊김'], ['soon', '보증·EOL 임박'], ['esxi', 'ESXi 호스트'], ['server', '서버']];
+const matchFilter = (s, f) => f === 'all' || (f === 'hw' && s.hwIssue) || (f === 'down' && (s.state === 'down' || s.state === 'stale')) || (f === 'soon' && s.soon)
+  || (f === 'esxi' && s.type === 'esxi_host') || (f === 'server' && s.type === 'server');
+const toneOf = (s) => (s.state === 'down' || s.hw?.health === 'critical' || Object.values(s.hw?.parts || {}).includes('bad') ? 'bad'
+  : s.state === 'stale' || s.maint || s.hwIssue || s.soon ? 'warn' : s.state === 'up' ? 'ok' : 'off');
+
+function roleText(s) {
+  if (s.type !== 'esxi_host') return '서버';
+  if (s.maint) return `ESXi · 유지보수 ${s.maint.days}일째`;
+  return s.role.cluster ? `ESXi · ${s.role.cluster}` : 'ESXi · 클러스터 모름';
+}
+
+function ServerTile({ s, on, dim, onPick }) {
+  return (
+    <button type="button" className={`cmp-srv ${on ? 'on' : ''} ${dim ? 'dim' : ''}`} onClick={onPick} aria-pressed={on}>
+      <span className="cmp-srv-h"><span className={`cmp-sq t-${toneOf(s)}`} aria-hidden="true" /><b>{s.name}</b><span className="muted small">{s.model || s.vendor}</span></span>
+      <span className="cmp-parts">
+        {PART_LABEL.map(([k, l]) => <span key={k} className={`cmp-part p-${s.hw?.parts?.[k] || 'none'}`} title={s.hw?.parts?.[k] ? `${l}: ${s.hw.parts[k]}` : `${l}: 보고 없음`}>{l}</span>)}
+      </span>
+      <span className="cmp-srv-f"><span className={`badge ${s.type === 'esxi_host' ? 'cmp-esxi' : ''}`}>{roleText(s)}</span><span className="grow" />
+        <span className="small">{s.state === 'down' ? <span className="bad-text">장애</span> : s.state === 'stale' ? <span className="warn-text-inline">보고 끊김</span> : s.cpu !== null ? `CPU ${Math.round(s.cpu)}%` : STATE_LABEL[s.state]}</span></span>
+    </button>
+  );
+}
+
+function ServerDetail({ s }) {
+  const hw = s.hw;
+  return (
+    <>
+      <div className="cmp-side-h"><span className={`cmp-sq t-${toneOf(s)}`} aria-hidden="true" /><h3>{s.name}</h3></div>
+      <p className="muted small">{s.corpCode} · {[s.vendor, s.model].filter(Boolean).join(' ') || '모델 모름'}{s.modelFrom === 'bmc' ? ' (BMC 보고)' : ''}</p>
+      {(s.state === 'down' || hw?.health === 'critical') && <div className="error small">{s.state === 'down' ? '장애로 보고됨. ' : ''}{hw?.health === 'critical' ? '하드웨어 위험(Redfish Health=Critical).' : ''}</div>}
+      {hw ? (
+        <div className="cmp-parts big">
+          {PART_LABEL.map(([k, l]) => <span key={k} className={`cmp-part p-${hw.parts[k] || 'none'}`}><span>{l}</span><b>{hw.parts[k] === 'ok' ? '정상' : hw.parts[k] === 'warn' ? '경고' : hw.parts[k] === 'bad' ? '위험' : '—'}</b></span>)}
+        </div>
+      ) : <p className="muted small">하드웨어(Redfish) 보고가 없습니다 — 엣지 REDFISH 설정에 BMC 를 넣으면 채워집니다.</p>}
+      <dl className="cmp-dl">
+        <dt>쓰임새</dt><dd>{s.type === 'esxi_host' && s.role.vcenterId ? <>{roleText(s)} <span className="muted">({s.role.vcenter})</span></> : roleText(s)}</dd>
+        <dt>상태</dt><dd>{STATE_LABEL[s.state] || s.state}{s.cpu !== null ? ` · CPU ${Math.round(s.cpu)}%` : ''}{s.memory !== null ? ` · 메모리 ${Math.round(s.memory)}%` : ''}</dd>
+        <dt>시리얼</dt><dd>{s.serial || '—'}</dd>
+        {hw && <><dt>BIOS·BMC</dt><dd>{[hw.bios, hw.bmcFirmware].filter(Boolean).join(' · ') || '—'}</dd></>}
+        {hw && <><dt>온도·전력</dt><dd>{hw.maxTempC !== null ? `최고 ${hw.maxTempC}°C` : '—'}{hw.powerWatts !== null ? ` · ${hw.powerWatts}W` : ''}</dd></>}
+        <dt>보증</dt><dd className={s.warrantyDays !== null && s.warrantyDays <= 90 ? 'warn-text-inline' : ''}>{s.warrantyUntil ? `${s.warrantyUntil}${s.warrantyDays !== null ? ` (${s.warrantyDays < 0 ? `${-s.warrantyDays}일 지남` : `${s.warrantyDays}일 남음`})` : ''}` : '—'}</dd>
+        <dt>EOL</dt><dd className={s.eolDays !== null && s.eolDays <= 90 ? 'warn-text-inline' : ''}>{s.eolDate ? `${s.eolDate}${s.eolDays !== null ? ` (${s.eolDays < 0 ? `${-s.eolDays}일 지남` : `${s.eolDays}일 남음`})` : ''}` : '—'}</dd>
+      </dl>
+      <div className="actions" style={{ marginTop: 10 }}><a className="btn" href={`#/corps/${s.corpId}/devices/${s.id}`}>장비 상세</a></div>
+    </>
+  );
+}
+
+function ServersTab({ corpId, filter, onFilter }) {
+  const [d, err] = useLoad(`/api/compute/servers${q({ corpId })}`);
+  const [picked, setPicked] = useState(null);
+  const sideRef = useReveal(picked);
+  if (err) return <ErrorBox error={err} />;
+  if (!d) return <div className="muted">불러오는 중…</div>;
+  const all = d.datacenters.flatMap((x) => x.servers);
+  if (!all.length) return <div className="card muted">볼 수 있는 물리 서버(ESXi 호스트·서버 장비)가 없습니다.</div>;
+  const sel = all.find((s) => s.id === picked) || all.find((s) => toneOf(s) === 'bad') || all[0];
+  const soon = all.filter((s) => s.soon).sort((a, b) => Math.min(a.warrantyDays ?? 1e9, a.eolDays ?? 1e9) - Math.min(b.warrantyDays ?? 1e9, b.eolDays ?? 1e9));
+  return (
+    <>
+      <div className="chips cmp-filters">
+        {SERVER_FILTERS.map(([k, l]) => <button key={k} type="button" className={`cmp-chip ${filter === k ? 'on' : ''}`} aria-pressed={filter === k} onClick={() => onFilter(k)}>{l} <b>{d.counts[k]}</b></button>)}
+      </div>
+      <div className="cmp-split">
+        <section className="cmp-main">
+          {d.datacenters.map((dc) => {
+            const esxi = dc.servers.filter((s) => s.type === 'esxi_host').length;
+            return (
+              <div key={dc.id} className="card">
+                <header><h3>{dc.corpCode} › {dc.code}{dc.name && dc.name !== dc.code ? ` ${dc.name}` : ''} <span className="muted small">{dc.servers.length}대 · ESXi {esxi} · 서버 {dc.servers.length - esxi}</span></h3></header>
+                <div className="cmp-srvs">
+                  {dc.servers.map((s) => <ServerTile key={s.id} s={s} on={sel?.id === s.id} dim={!matchFilter(s, filter)} onPick={() => setPicked(s.id)} />)}
+                </div>
+              </div>
+            );
+          })}
+          {soon.length > 0 && (
+            <div className="card">
+              <header><h3>보증·EOL 끝남·{d.soonDays}일 안 <span className="muted small">{soon.length}대</span></h3></header>
+              <Table rows={soon} rowKey={(s) => s.id} columns={[
+                { key: 'name', title: '서버', render: (s) => <a href={`#/corps/${s.corpId}/devices/${s.id}`}><b>{s.name}</b></a> },
+                { key: 'model', title: '모델', render: (s) => s.model || '—' },
+                { key: 'role', title: '쓰임새', sort: (s) => roleText(s), render: (s) => roleText(s) },
+                { key: 'warrantyDays', title: '보증 끝', render: (s) => (s.warrantyUntil ? <span className={s.warrantyDays !== null && s.warrantyDays <= 90 ? 'warn-text-inline' : ''}>{s.warrantyUntil} ({s.warrantyDays}일)</span> : <span className="muted">—</span>) },
+                { key: 'eolDays', title: 'EOL', render: (s) => (s.eolDate ? <span className={s.eolDays !== null && s.eolDays <= 90 ? 'warn-text-inline' : ''}>{s.eolDate} ({s.eolDays}일)</span> : <span className="muted">—</span>) },
+              ]} />
+            </div>
+          )}
+        </section>
+        <aside className="cmp-side" ref={sideRef}><div className="card">{sel && <ServerDetail s={sel} />}</div></aside>
+      </div>
+    </>
+  );
+}

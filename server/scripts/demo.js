@@ -40,6 +40,14 @@ const CORPS = [
   { code: 'PL', name: '폴란드 법인', country: 'PL', region: 'EMEA', dcs: [['WAW1', 'Warsaw 1'], ['KRK1', 'Krakow 1']] },
 ];
 const LAYOUT = [['vcenter', 'vc', 1], ['esxi_host', 'esx', 6], ['server', 'srv', 2], ['storage', 'stor', 1], ['network', 'sw', 2]];
+// 수명 주기(합성) — 법인마다 서버 한 대는 보증이 곧 끝나고(40일 뒤), 한 대는 이미 끝났다. ESXi 호스트 몇 대는 단종(EOL)이 다가온다.
+const DAY = 86400000;
+const ymdAfter = (days) => new Date(Date.now() + days * DAY).toISOString().slice(0, 10);
+function lifecycleOf(type, ci, di, i) {
+  if (type === 'server') return di === 0 && i === 1 ? { warrantyUntil: ymdAfter(40 + ci * 9) } : di === 1 && i === 2 ? { warrantyUntil: ymdAfter(-20 - ci * 5) } : { warrantyUntil: ymdAfter(500 + ci * 30 + i) };
+  if (type === 'esxi_host') return { warrantyUntil: ymdAfter(300 + ci * 40 + i * 11), ...(di === 1 && i === 6 ? { eolDate: ymdAfter(70 + ci * 3) } : {}) };
+  return {};
+}
 const agents = [];
 for (const c of CORPS) {
   const corp = await call(admin, 'POST', '/api/corps', { code: c.code, name: c.name, country: c.country, region: c.region });
@@ -56,6 +64,7 @@ for (const c of CORPS) {
         await call(tok, 'POST', `/api/corps/${corp.id}/devices`, {
           datacenterId: dc.id, type, name, mgmtAddress: `10.${CORPS.indexOf(c) + 1}.${di}.${names.length + 10}`,
           vendor: type === 'network' ? 'Arista' : type === 'storage' ? 'Dell EMC' : 'Dell', tags: [`env:${i % 3 ? 'prod' : 'dev'}`, `dc:${dc.code.toLowerCase()}`],
+          ...lifecycleOf(type, CORPS.indexOf(c), di, i),
         });
         names.push(name);
       }

@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>컴퓨팅 › 가상화</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#1d4ed8;text-decoration:none}a:hover{color:#1e3a8a}
+.vmsq:hover{outline:2px solid #111827;outline-offset:1px}
+</style>
+</helmet>
+<div style="min-height: 100vh; background: #f4f6f9; color: #1f2933; font-family: system-ui, -apple-system, 'Segoe UI', 'Malgun Gothic', sans-serif; font-size: 14px">
+  <div style="background: #111827; display: flex; align-items: center; gap: 20px; padding: 10px 24px; flex-wrap: wrap">
+    <b style="color: #ffffff; font-size: 16px">The DVC Next</b>
+    <nav style="display: flex; gap: 2px; flex-wrap: wrap" aria-label="주 메뉴">
+      <a href="#" style="color: #cbd5e1; padding: 8px 12px; border-radius: 6px">현황</a>
+      <a href="Main.dc.html" style="color: #ffffff; padding: 8px 12px; border-radius: 6px; background: #1f2937; font-weight: 600">컴퓨팅</a>
+      <a href="#" style="color: #cbd5e1; padding: 8px 12px; border-radius: 6px">법인</a>
+      <a href="#" style="color: #cbd5e1; padding: 8px 12px; border-radius: 6px">정책</a>
+      <a href="#" style="color: #cbd5e1; padding: 8px 12px; border-radius: 6px">관리</a>
+    </nav>
+  </div>
+
+  <main style="max-width: 1392px; margin: 0 auto; padding: 20px 24px 40px; box-sizing: border-box">
+    <h1 style="margin: 0 0 4px; font-size: 22px">컴퓨팅</h1>
+    <p style="margin: 0 0 14px; color: #5b6573">vCenter 를 고르면 클러스터 → 호스트 → VM 이 한 화면에 펼쳐집니다. 칸 하나가 VM 한 대입니다.</p>
+    <div style="display: flex; gap: 4px; border-bottom: 1px solid #e3e8ef; margin-bottom: 16px; flex-wrap: wrap" role="tablist">
+      <a href="Main.dc.html" role="tab" style="padding: 10px 14px; color: #344054">서비스 <span style="color: #5b6573">8</span></a>
+      <a href="Virtual.dc.html" role="tab" aria-selected="true" style="padding: 10px 14px; color: #1d4ed8; font-weight: 600; border-bottom: 2px solid #1d4ed8; margin-bottom: -1px">가상화 <span style="color: #5b6573; font-weight: 400">vCenter 6 · 호스트 48</span></a>
+      <a href="Servers.dc.html" role="tab" style="padding: 10px 14px; color: #344054">물리 서버 <span style="color: #5b6573">36</span></a>
+      <a href="#" role="tab" style="padding: 10px 14px; color: #344054">VM <span style="color: #5b6573">1,240</span></a>
+    </div>
+
+    <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px">
+      <sc-for list="{{ vcs }}" as="v" hint-placeholder-count="3">
+        <button type="button" onClick="{{ v.pick }}" style="font: inherit; text-align: left; background: {{ v.bg }}; color: {{ v.fg }}; border: 1px solid {{ v.bd }}; border-radius: 8px; padding: 8px 12px; cursor: pointer"><b>{{ v.name }}</b><br><span style="font-size: 12px; opacity: .85">{{ v.sub }}</span></button>
+      </sc-for>
+    </div>
+
+    <div style="display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start">
+      <section style="flex: 999 1 640px; min-width: 0; display: flex; flex-direction: column; gap: 14px">
+        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: #ffffff; border: 1px solid #e3e8ef; border-radius: 10px; padding: 10px 14px">
+          <span style="font-size: 13px; color: #344054">VM 색</span>
+          <div style="display: flex; border: 1px solid #c4ccd6; border-radius: 8px; overflow: hidden" role="group" aria-label="VM 색 기준">
+            <button type="button" onClick="{{ modeSvc }}" style="font: inherit; font-size: 13px; border: 0; padding: 6px 12px; background: {{ svcBtnBg }}; color: {{ svcBtnFg }}">서비스</button>
+            <button type="button" onClick="{{ modeState }}" style="font: inherit; font-size: 13px; border: 0; border-left: 1px solid #c4ccd6; padding: 6px 12px; background: {{ stBtnBg }}; color: {{ stBtnFg }}">상태</button>
+          </div>
+          <span style="flex: 1"></span>
+          <sc-for list="{{ legend }}" as="l" hint-placeholder-count="5">
+            <button type="button" onClick="{{ l.pick }}" style="font: inherit; font-size: 12px; display: inline-flex; align-items: center; gap: 6px; background: {{ l.bg }}; border: 1px solid {{ l.bd }}; border-radius: 999px; padding: 4px 10px; cursor: pointer"><span style="width: 10px; height: 10px; border-radius: 2px; background: {{ l.c }}"></span>{{ l.label }} <span style="color: #5b6573">{{ l.n }}</span></button>
+          </sc-for>
+        </div>
+
+        <sc-for list="{{ clusters }}" as="c" hint-placeholder-count="2">
+          <div style="background: #ffffff; border: 1px solid #e3e8ef; border-radius: 10px; padding: 14px">
+            <div style="display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 10px">
+              <h2 style="margin: 0; font-size: 16px">{{ c.name }}</h2>
+              <span style="font-size: 12px; color: #5b6573">{{ c.sub }}</span>
+              <span style="flex: 1"></span>
+              <span style="font-size: 12px; background: {{ c.n1Bg }}; color: {{ c.n1Fg }}; border-radius: 4px; padding: 3px 8px">{{ c.n1 }}</span>
+              <span style="font-size: 12px; background: {{ c.ocBg }}; color: {{ c.ocFg }}; border-radius: 4px; padding: 3px 8px">{{ c.oc }}</span>
+            </div>
+            <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px">
+              <sc-for list="{{ c.hosts }}" as="h" hint-placeholder-count="4">
+                <div style="border: 1px solid {{ h.bd }}; background: {{ h.bg }}; border-radius: 8px; padding: 10px; min-width: 0">
+                  <div style="display: flex; align-items: center; gap: 6px; margin-bottom: 6px"><b style="font-size: 13px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ h.name }}</b><span style="font-size: 11px; color: {{ h.tagFg }}; background: {{ h.tagBg }}; border-radius: 4px; padding: 1px 6px">{{ h.tag }}</span></div>
+                  <div style="display: grid; grid-template-columns: 40px 1fr 34px; gap: 3px 6px; align-items: center; font-size: 11px; color: #5b6573; margin-bottom: 8px">
+                    <span>CPU</span><span style="height: 5px; background: #eef1f5; border-radius: 3px; overflow: hidden"><span style="display: block; height: 5px; width: {{ h.cpuW }}; background: #2f6fe4"></span></span><span style="text-align: right">{{ h.cpu }}</span>
+                    <span>메모리</span><span style="height: 5px; background: #eef1f5; border-radius: 3px; overflow: hidden"><span style="display: block; height: 5px; width: {{ h.memW }}; background: {{ h.memBar }}"></span></span><span style="text-align: right">{{ h.mem }}</span>
+                  </div>
+                  <div style="display: flex; flex-wrap: wrap; gap: 3px; min-height: 14px">
+                    <sc-for list="{{ h.vms }}" as="m" hint-placeholder-count="8">
+                      <button type="button" class="vmsq" aria-label="{{ m.name }}" title="{{ m.name }}" onClick="{{ m.pick }}" style="width: 14px; height: 14px; padding: 0; border: {{ m.bd }}; border-radius: 3px; background: {{ m.c }}; opacity: {{ m.op }}; cursor: pointer"></button>
+                    </sc-for>
+                  </div>
+                  <div style="font-size: 11px; color: #5b6573; margin-top: 6px">{{ h.foot }}</div>
+                </div>
+              </sc-for>
+            </div>
+          </div>
+        </sc-for>
+      </section>
+
+      <aside style="flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+        <div style="background: #ffffff; border: 1px solid #e3e8ef; border-radius: 10px; padding: 14px">
+          <sc-if value="{{ hasVm }}" hint-placeholder-val="{{ true }}">
+            <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 4px"><span style="width: 12px; height: 12px; border-radius: 3px; background: {{ vm.c }}"></span><h2 style="margin: 0; font-size: 16px; overflow-wrap: anywhere">{{ vm.name }}</h2></div>
+            <p style="margin: 0 0 10px; font-size: 12px; color: #5b6573">{{ vm.where }}</p>
+            <dl style="display: grid; grid-template-columns: 84px 1fr; gap: 6px 10px; margin: 0; font-size: 13px">
+              <dt style="color: #5b6573">서비스</dt><dd style="margin: 0"><a href="Main.dc.html">{{ vm.svc }}</a></dd>
+              <dt style="color: #5b6573">전원</dt><dd style="margin: 0">{{ vm.power }}</dd>
+              <dt style="color: #5b6573">vCPU·메모리</dt><dd style="margin: 0">{{ vm.size }}</dd>
+              <dt style="color: #5b6573">게스트 OS</dt><dd style="margin: 0">{{ vm.os }}</dd>
+              <dt style="color: #5b6573">IP</dt><dd style="margin: 0">{{ vm.ip }}</dd>
+              <dt style="color: #5b6573">점검</dt><dd style="margin: 0; color: {{ vm.checkFg }}">{{ vm.check }}</dd>
+            </dl>
+            <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px">
+              <a href="#" style="font-size: 13px; border: 1px solid #c4ccd6; border-radius: 6px; padding: 6px 10px; color: #344054">같은 서비스 VM 보기</a>
+              <a href="#" style="font-size: 13px; border: 1px solid #c4ccd6; border-radius: 6px; padding: 6px 10px; color: #344054">호스트 상세</a>
+            </div>
+          </sc-if>
+          <sc-if value="{{ noVm }}" hint-placeholder-val="{{ false }}">
+            <h2 style="margin: 0 0 6px; font-size: 15px">VM 칸을 눌러 보세요</h2>
+            <p style="margin: 0; font-size: 13px; color: #5b6573">서비스 칩을 누르면 그 서비스 VM 만 밝아져 어느 호스트에 몰려 있는지 바로 보입니다.</p>
+          </sc-if>
+        </div>
+        <div style="background: #ffffff; border: 1px solid #e3e8ef; border-radius: 10px; padding: 14px">
+          <h2 style="margin: 0 0 8px; font-size: 15px">이 vCenter 에서 볼 것</h2>
+          <sc-for list="{{ checks }}" as="k" hint-placeholder-count="3">
+            <div style="display: flex; gap: 8px; align-items: flex-start; font-size: 13px; padding: 6px 0; border-top: 1px solid #eef1f5"><span style="width: 8px; height: 8px; border-radius: 50%; background: {{ k.c }}; margin-top: 5px; flex: none"></span><span>{{ k.text }}</span></div>
+          </sc-for>
+        </div>
+      </aside>
+    </div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":760}}'>
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { vc: 'icn', mode: 'svc', svc: null, vm: null }; }
+  renderVals() {
+    const PAL = { erp: '#257de0', gw: '#f47230', pay: '#00b894', dw: '#f2a600', mon: '#ee7fac', mes: '#008a17', vdi: '#6a4ce2', ci: '#ec4647', none: '#d0d5dd' };
+    const NAME = { erp: 'ERP', gw: '그룹웨어', pay: '결제 게이트웨이', dw: '데이터 웨어하우스', mon: '모니터링·로그', mes: 'MES 생산관리', vdi: 'VDI', ci: '빌드·CI', none: '미지정' };
+    const ST = { ok: '#17b26a', warn: '#f79009', bad: '#d92d20', off: '#d0d5dd' };
+    const pad = (n) => String(n).padStart(2, '0');
+    const H = (name, cores, memGb, o = {}) => ({ name, cores, memGb, maint: false, ...o });
+    const V = {
+      icn: { name: 'kr-icn1-vc-01', sub: 'KR › ICN1 · vCenter 8.0.3', clusters: [
+        { name: 'kr-icn1-prod', ha: 'HA · DRS 자동', hosts: ['01', '02', '03', '04'].map((x) => H(`kr-icn1-esx-${x}`, 64, 512)) },
+        { name: 'kr-icn1-mgmt', ha: 'HA · DRS 자동', hosts: ['05', '06'].map((x) => H(`kr-icn1-esx-${x}`, 32, 256)) },
+      ], groups: [['erp', 'erp-web', 4, () => 'kr-icn1-esx-02', 4, 8], ['erp', 'erp-app', 6, (i) => i % 4, 8, 32, { 2: 'warn' }], ['gw', 'gw', 9, (i) => (i + 1) % 4, 4, 16], ['pay', 'pay', 6, (i) => (i + 2) % 4, 4, 8], ['dw', 'dw-etl', 2, (i) => i + 2, 8, 32], ['mon', 'mon', 5, (i) => 4 + (i % 2), 4, 16], ['none', 'hr', 9, (i) => i % 6, 2, 8, { 3: 'off', 7: 'off' }]] },
+      pus: { name: 'kr-pus1-vc-01', sub: 'KR › PUS1 · vCenter 8.0.2', clusters: [
+        { name: 'kr-pus1-prod', ha: 'HA · DRS 수동', hosts: [H('kr-pus1-esx-01', 32, 384), H('kr-pus1-esx-02', 32, 384), H('kr-pus1-esx-03', 32, 384, { maint: true })] },
+      ], groups: [['mes', 'mes-web', 2, (i) => i, 4, 8], ['mes', 'mes-app', 4, (i) => (i + 1) % 3, 8, 16], ['none', 'plm', 8, (i) => i % 2, 4, 16, { 5: 'off' }]] },
+      iad: { name: 'us-iad1-vc-01', sub: 'US › IAD1 · vCenter 8.0.3', clusters: [
+        { name: 'us-iad1-prod', ha: 'HA · DRS 자동', hosts: ['01', '02', '03', '04'].map((x) => H(`us-iad1-esx-${x}`, 64, 512)) },
+        { name: 'us-iad1-vdi', ha: 'HA · DRS 수동', hosts: ['05', '06'].map((x) => H(`us-iad1-esx-${x}`, 32, 256)) },
+      ], groups: [['vdi', 'vdi', 36, (i) => 4 + (i % 2), 8, 8, { 4: 'off', 9: 'off', 21: 'off' }], ['none', 'crm', 14, (i) => i % 4, 4, 16, { 6: 'warn' }], ['ci', 'ci', 0, () => 0, 4, 8]] },
+    };
+    const cur = V[this.state.vc] || V.icn;
+    const hostsFlat = cur.clusters.flatMap((c) => c.hosts);
+    const vms = [];
+    for (const [svc, prefix, n, at, vcpu, mem, st = {}] of cur.groups) {
+      for (let i = 0; i < n; i += 1) {
+        const h = typeof at(i) === 'number' ? hostsFlat[at(i) % hostsFlat.length].name : at(i);
+        const dest = hostsFlat.find((x) => x.name === h && x.maint) ? hostsFlat[0].name : h;
+        vms.push({ svc, name: `${prefix}-${pad(i + 1)}`, host: svc === 'mes' && i < 1 ? 'kr-pus1-esx-03' : (svc === 'none' && prefix === 'plm' && i === 0 ? 'kr-pus1-esx-03' : dest), status: st[i] || 'ok', vcpu, mem });
+      }
+    }
+    const { mode, svc: focus } = this.state;
+    const colorOf = (m) => (mode === 'svc' ? PAL[m.svc] : ST[m.status]);
+    const clusters = cur.clusters.map((c) => {
+      const active = c.hosts.filter((h) => !h.maint);
+      const onC = vms.filter((m) => c.hosts.some((h) => h.name === m.host) && m.status !== 'off');
+      const vcpu = onC.reduce((a, m) => a + m.vcpu, 0);
+      const cores = active.reduce((a, h) => a + h.cores, 0);
+      const big = Math.max(...active.map((h) => h.cores));
+      const r = (x) => Math.round(x * 100) / 100;
+      const ratio = r(vcpu / cores); const ratioN1 = active.length > 1 ? r(vcpu / (cores - big)) : null;
+      const memUse = c.name.includes('icn1-prod') ? [79.7, 106.3] : c.name.includes('iad1-prod') ? [69.6, 92.8] : c.name.includes('pus1') ? [41.8, null] : [35.1, 70.2];
+      const n1Bad = memUse[1] !== null && memUse[1] > 100; const n1Warn = memUse[1] === null || memUse[1] > 90;
+      return {
+        name: c.name, sub: `${c.hosts.length === active.length ? `호스트 ${c.hosts.length}대` : `호스트 ${active.length}/${c.hosts.length}대 일함`} · ${c.ha} · 켜진 VM ${onC.length}대`,
+        n1: memUse[1] === null ? `메모리 ${memUse[0]}% · 1대만 일함` : `메모리 ${memUse[0]}% → 1대 장애 시 ${memUse[1]}%`,
+        n1Bg: n1Bad ? '#fef3f2' : n1Warn ? '#fffaeb' : '#f2f4f7', n1Fg: n1Bad ? '#b42318' : n1Warn ? '#b54708' : '#344054',
+        oc: `vCPU ${ratio}:1${ratioN1 ? ` → ${ratioN1}:1` : ''}`, ocBg: ratio > 4 ? '#fffaeb' : '#f2f4f7', ocFg: ratio > 4 ? '#b54708' : '#344054',
+        hosts: c.hosts.map((h, k) => {
+          const mine = vms.filter((m) => m.host === h.name);
+          const cpu = h.maint ? 0 : (k * 11 + h.cores) % 35 + 30; const mem = h.maint ? 0 : Math.round(memUse[0] + (k % 2 ? 6 : -4));
+          return {
+            name: h.name, tag: h.maint ? '유지보수 2일째' : `${h.cores}코어 · ${h.memGb}GB`,
+            tagBg: h.maint ? '#fffaeb' : '#f2f4f7', tagFg: h.maint ? '#b54708' : '#5b6573',
+            bd: h.maint ? '#fedf89' : '#e3e8ef', bg: h.maint ? '#fffcf5' : '#ffffff',
+            cpu: h.maint ? '—' : `${cpu}%`, cpuW: `${cpu}%`, mem: h.maint ? '—' : `${mem}%`, memW: `${Math.min(mem, 100)}%`, memBar: mem > 85 ? '#f79009' : '#2f6fe4',
+            foot: h.maint && mine.length ? `유지보수인데 VM ${mine.length}대가 남아 있음` : `VM ${mine.length}대 · vCPU ${mine.reduce((a, m) => a + m.vcpu, 0)}`,
+            vms: mine.map((m) => ({
+              name: m.name, c: colorOf(m), op: focus && m.svc !== focus ? 0.18 : (m.status === 'off' && mode === 'svc' ? 0.45 : 1),
+              bd: this.state.vm === m.name ? '2px solid #111827' : '1px solid rgba(17,24,39,.08)',
+              pick: () => this.setState({ vm: this.state.vm === m.name ? null : m.name }),
+            })),
+          };
+        }),
+      };
+    });
+    const counts = {};
+    for (const m of vms) counts[m.svc] = (counts[m.svc] || 0) + 1;
+    const legend = mode === 'svc'
+      ? Object.keys(PAL).filter((k) => counts[k]).map((k) => ({ label: NAME[k], n: counts[k], c: PAL[k], bg: focus === k ? '#eff4ff' : '#ffffff', bd: focus === k ? '#1d4ed8' : '#e3e8ef', pick: () => this.setState({ svc: focus === k ? null : k }) }))
+      : [['ok', '정상'], ['warn', '주의'], ['bad', '장애'], ['off', '꺼짐']].map(([k, l]) => ({ label: l, n: vms.filter((m) => m.status === k).length, c: ST[k], bg: '#ffffff', bd: '#e3e8ef', pick: () => {} }));
+    const sel = vms.find((m) => m.name === this.state.vm);
+    const vm = sel ? {
+      name: sel.name, c: colorOf(sel), where: `${cur.name} › ${cur.clusters.find((c) => c.hosts.some((h) => h.name === sel.host)).name} › ${sel.host}`,
+      svc: NAME[sel.svc], power: sel.status === 'off' ? '꺼짐(9일째)' : '켜짐', size: `${sel.vcpu} vCPU · ${sel.mem}GB`,
+      os: sel.vcpu >= 8 ? 'Red Hat Enterprise Linux 9' : 'Ubuntu Linux 22.04', ip: sel.status === 'off' ? '—' : `10.1.${sel.vcpu * 10}.${(sel.name.length * 7) % 200 + 20}`,
+      check: sel.status === 'warn' ? 'CPU 임계 초과(91%) · 스냅숏 12일째' : sel.status === 'off' ? '오래 꺼짐 — 정리 후보' : '이상 없음', checkFg: sel.status === 'ok' ? '#067647' : '#b54708',
+    } : {};
+    const checks = this.state.vc === 'icn'
+      ? [{ c: '#d92d20', text: 'kr-icn1-prod: 호스트 1대 장애 시 메모리 106.3% — 승인 제어 꺼짐.' }, { c: '#f79009', text: 'ERP 웹 VM 4대가 모두 kr-icn1-esx-02 에 있습니다(서비스 칩 ERP 를 눌러 보세요).' }, { c: '#98a2b3', text: '미지정 VM 9대(hr-*) — 서비스 탭에서 한 번에 묶을 수 있습니다.' }]
+      : this.state.vc === 'pus'
+        ? [{ c: '#f79009', text: 'kr-pus1-esx-03 유지보수 2일째인데 VM 2대가 남아 있습니다.' }, { c: '#f79009', text: '호스트 2대만 일함 — 1대 더 빠지면 1대만 남습니다.' }]
+        : [{ c: '#f79009', text: 'us-iad1-vdi: vCPU 과할당 — 참고 기준 4:1 을 넘었습니다.' }, { c: '#98a2b3', text: '미지정 VM 14대(crm-*).' }];
+    const btn = (on) => ({ bg: on ? '#1d4ed8' : '#ffffff', fg: on ? '#ffffff' : '#344054' });
+    return {
+      vcs: Object.entries(V).map(([k, v]) => ({ name: v.name, sub: v.sub, bg: this.state.vc === k ? '#1d4ed8' : '#ffffff', fg: this.state.vc === k ? '#ffffff' : '#1f2933', bd: this.state.vc === k ? '#1d4ed8' : '#e3e8ef', pick: () => this.setState({ vc: k, vm: null, svc: null }) })),
+      clusters, legend, vm, hasVm: !!sel, noVm: !sel, checks,
+      modeSvc: () => this.setState({ mode: 'svc' }), modeState: () => this.setState({ mode: 'state', svc: null }),
+      svcBtnBg: btn(mode === 'svc').bg, svcBtnFg: btn(mode === 'svc').fg, stBtnBg: btn(mode === 'state').bg, stBtnFg: btn(mode === 'state').fg,
+    };
+  }
+}
+</script>
+</body>
+</html>
