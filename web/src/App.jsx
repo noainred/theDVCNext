@@ -12,6 +12,7 @@ import IncidentPage from './views/corp/IncidentPage.jsx';
 import EventGuide from './views/corp/EventGuide.jsx';
 import ReportPage from './views/ReportPage.jsx';
 import AskPage, { AskBox } from './views/AskPage.jsx';
+import AccountPage from './views/AccountPage.jsx';
 
 const useHash = () => {
   const read = () => window.location.hash.replace(/^#/, '') || '/';
@@ -73,6 +74,9 @@ export default function App() {
   } else if (seg[0] === 'reports') {
     section = 'home';
     view = <ReportPage week={query.get('week') || ''} corpId={query.get('corpId') || ''} />;
+  } else if (seg[0] === 'account') {
+    section = 'account';
+    view = <AccountPage me={me} onLoggedOut={() => setMe(null)} />;
   } else if (seg[0] === 'ask') {
     section = 'ask';
     view = <AskPage q={query.get('q') || ''} />;
@@ -92,7 +96,7 @@ export default function App() {
         <span className="grow" />
         {section !== 'ask' && <AskBox />}
         <span className="me">
-          <span>{me.username} · {label(me.globalRole)}</span>
+          <a href="#/account" title="내 계정 — 비밀번호·2단계 인증">{me.username} · {label(me.globalRole)}</a>
           <a href="#/" onClick={(e) => { e.preventDefault(); logout(); }}>로그아웃</a>
         </span>
       </header>

@@ -335,6 +335,11 @@ function migrate(db) {
   if (!has('events', 'muted')) db.exec('ALTER TABLE events ADD COLUMN muted INTEGER NOT NULL DEFAULT 0');
   if (!has('events', 'incident_id')) db.exec('ALTER TABLE events ADD COLUMN incident_id INTEGER');
   db.exec('CREATE INDEX IF NOT EXISTS idx_events_incident ON events(incident_id)');
+  if (!has('users', 'totp_enabled')) {
+    // OTP 비밀은 secretBox 로 암호화해 둔다. pending = 등록 중(아직 코드 확인 전) 비밀. last_step = 마지막으로 받은 시간 단계(재사용 차단).
+    db.exec(`ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0; ALTER TABLE users ADD COLUMN totp_secret_enc TEXT;
+      ALTER TABLE users ADD COLUMN totp_pending_enc TEXT; ALTER TABLE users ADD COLUMN totp_last_step INTEGER;`);
+  }
   if (!has('notify_channels', 'group_incidents')) db.exec('ALTER TABLE notify_channels ADD COLUMN group_incidents INTEGER NOT NULL DEFAULT 1');
 }
 

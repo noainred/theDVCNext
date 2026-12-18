@@ -43,14 +43,14 @@ function readToken(req) {
 
 /** 요청 문맥 사용자 — 매 요청 DB 에서 다시 읽는다(역할·소속 변경이 즉시 반영되게). */
 export function loadUser(db, userId) {
-  const u = db.prepare('SELECT id, username, display_name, global_role, disabled FROM users WHERE id = ?').get(userId);
+  const u = db.prepare('SELECT id, username, display_name, global_role, disabled, totp_enabled FROM users WHERE id = ?').get(userId);
   if (!u || u.disabled) return null;
   const memberships = db.prepare(
     `SELECT m.corp_id AS corpId, m.role, c.code AS corpCode, c.name AS corpName
        FROM memberships m JOIN corporations c ON c.id = m.corp_id
       WHERE m.user_id = ? ORDER BY c.code`,
   ).all(userId).map((m) => ({ ...m }));
-  return { id: u.id, username: u.username, displayName: u.display_name, globalRole: u.global_role, memberships };
+  return { id: u.id, username: u.username, displayName: u.display_name, globalRole: u.global_role, otpEnabled: !!u.totp_enabled, memberships };
 }
 
 export function sessionMiddleware(db) {
