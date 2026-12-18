@@ -8,6 +8,7 @@ import VmList, { TOOLS_RUN, TOOLS_VER } from '../components/VmList.jsx';
 import VmChangesView, { ChangeList } from '../components/VmChanges.jsx';
 import { VmUsage } from '../components/Rightsize.jsx';
 import { runway } from '../components/Clusters.jsx';
+import { DeviceMetrics } from '../components/MetricsPanel.jsx';
 
 // 컴퓨팅 — 서비스 · vCenter · 클러스터 · 호스트 · VM 과 물리 서버를 한 메뉴에서. 탭: 서비스 · 가상화 · 물리 서버 · VM.
 // 가상화는 vCenter 를 고르면 클러스터 → 호스트 → VM 칸(한 칸 = VM 한 대)이 펼쳐진다. 물리 서버는 데이터센터별 칸에 하드웨어 다섯 부분.
@@ -686,7 +687,7 @@ function ServerPage({ id }) {
           ) : <p className="muted small">보고 상태 {STATE_LABEL[s.state] || s.state}</p>}
           <div className="actions" style={{ marginTop: 10 }}>
             {host?.vcenterId && <a className="btn" href={`#/compute/virtual${q({ vc: host.vcenterId, out: s.name })}`}>이 호스트를 빼면?</a>}
-            <a className="btn" href={`#/corps/${s.corpId}/devices/${s.id}`}>장비 상세(지표·변경)</a>
+            <a className="btn" href={`#/corps/${s.corpId}/devices/${s.id}`}>장비 상세(설정·변경)</a>
           </div>
         </section>
       </div>
@@ -706,6 +707,10 @@ function ServerPage({ id }) {
           ) : <p className="muted small" style={{ margin: 0 }}>이 호스트에 놓인 VM 이 없습니다{host.vcenterId ? '' : '(VM 목록이 이 장비와 맞지 않았거나 아직 오지 않음)'}.</p>}
         </section>
       )}
+      <section className="card">
+        <h3 style={{ marginTop: 0 }}>추이 <span className="muted small">— CPU·메모리·디스크{hw ? '·온도·전력' : ''}·가용률, 이벤트·변경 표시</span></h3>
+        <DeviceMetrics corpId={s.corpId} deviceId={s.id} />
+      </section>
       <section className="card">
         <h3 style={{ marginTop: 0 }}>최근 이벤트 <span className="muted small">— 열린 것과 최근 14일</span></h3>
         {d.events.length ? (
