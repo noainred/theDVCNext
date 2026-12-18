@@ -94,7 +94,7 @@ export default function ComputePage({ tab, corps, query }) {
               : <VmList key={`${corpId}-${query.get('q') || ''}`} corpId={corpId} showCorp={!corpId} initialQ={query.get('q') || ''} initialFlag={query.get('flag') || ''} />}
           </>
         )
-          : tab === 'virtual' ? <VirtualTab key={corpId} corpId={corpId} vcId={query.get('vc') || ''} initialOut={query.get('out') || ''} initialBal={query.get('bal') || ''} initialTrend={query.get('trend') || ''} initialDs={query.get('ds') || ''} onPick={(id) => go('virtual', { vc: id })} />
+          : tab === 'virtual' ? <VirtualTab key={corpId} corpId={corpId} vcId={query.get('vc') || ''} initialOut={query.get('out') || ''} initialBal={query.get('bal') || ''} initialTrend={query.get('trend') || ''} initialDs={query.get('ds') || ''} onPick={(id) => go('virtual', { vc: id })} onGo={(p) => go('virtual', p)} />
             : <ServicesTab corpId={corpId} svcId={/^\d+$/.test(query.get('svc') || '') ? query.get('svc') : null} view={query.get('view') || 'map'} onOpen={(id) => go('services', { svc: id })}
               onView={(v) => go('services', { svc: query.get('svc'), view: v })} onBack={() => go('services')} onChanged={reloadSum} />}
     </>
@@ -449,7 +449,42 @@ function VmDetail({ vm, host, cluster, services, vcId }) {
   );
 }
 
-function VirtualTab({ corpId, vcId, initialOut, initialBal, initialTrend, initialDs, onPick }) {
+const FLEET_SHOW = 4;
+const FLEET_ACT = { balance: '이동안', runway: '추이', n1: '추이', ds: '데이터스토어', hw: '물리 서버', host: '물리 서버' };
+/** vCenter 전체에서 볼 것 — 문제·주의만(서버 compute.js fleetChecks, '이 vCenter 에서 볼 것' 과 같은 판정). 줄을 누르면 그 vCenter 의 그 자리(패널)로. */
+function FleetChecks({ corpId, cur, vcCount, onOpen }) {
+  const [d, err] = useLoad(`/api/compute/checks${q({ corpId })}`);
+  const [open, setOpen] = useState(false);
+  if (err || !d) return null; // 보조 정보 — 못 불러와도 아래 vCenter 화면은 그대로
+  if (!d.total) return <div className="card cmp-fleet ok"><span className="cmp-dot l-ok" aria-hidden="true" /><span className="small">vCenter {vcCount}곳 모두 클러스터 여유·HA·과할당·쏠림·데이터스토어·호스트 상태에 문제·주의가 없습니다.</span></div>;
+  const shown = open ? d.items : d.items.slice(0, FLEET_SHOW);
+  return (
+    <div className="card cmp-fleet">
+      <div className="cmp-fleet-h"><b>vCenter 전체에서 볼 것</b>
+        {d.counts.bad > 0 && <span className="badge bad">문제 {d.counts.bad}</span>}
+        {d.counts.warn > 0 && <span className="badge warn">주의 {d.counts.warn}</span>}
+        <span className="muted small">vCenter {d.vcenters.length}/{vcCount}곳 · 나쁜 것 먼저</span>
+        <span className="grow" />
+        {d.items.length > FLEET_SHOW && <button type="button" className="link-btn small" onClick={() => setOpen(!open)}>{open ? '접기' : `모두 보기(${d.total})`}</button>}
+      </div>
+      <ul className="cmp-fleet-list">
+        {shown.map((k, i) => (
+          <li key={i}>
+            <button type="button" className={`cmp-fleet-row ${String(k.vcenterId) === cur ? 'here' : ''}`} onClick={() => onOpen(k)}>
+              <span className={`cmp-dot l-${k.level}`} aria-hidden="true" />
+              <span className="cmp-fleet-vc">{k.corpCode} › {k.vcenterName}</span>
+              <span className="cmp-fleet-t small">{k.text}</span>
+              <span className="cmp-fleet-go small">{FLEET_ACT[k.kind] && (k.kind !== 'hw' && k.kind !== 'host' || k.deviceId) ? `${FLEET_ACT[k.kind]} ›` : '열기 ›'}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {open && d.truncated && <p className="muted small" style={{ margin: '4px 0 0' }}>앞 {d.items.length}줄만 보입니다(전체 {d.total}).</p>}
+    </div>
+  );
+}
+
+function VirtualTab({ corpId, vcId, initialOut, initialBal, initialTrend, initialDs, onPick, onGo }) {
   const [list, listErr] = useLoad(`/api/compute/vcenters${q({ corpId })}`);
   const vcs = list?.vcenters || [];
   const cur = vcId && vcs.some((v) => String(v.id) === String(vcId)) ? vcId : vcs[0]?.id ? String(vcs[0].id) : '';
@@ -465,17 +500,25 @@ function VirtualTab({ corpId, vcId, initialOut, initialBal, initialTrend, initia
   const opened = [picked, outHosts.join(','), dsFocus, trendKey, balKey];
   const sideRef = useReveal(opened.some(Boolean) ? opened.join('|') : null);
   const [find, setFind] = useState('');
-  // VM 화면의 '이 호스트를 빼면?'(?out=)·용량 화면의 쏠린 클러스터(?bal=)·여유 추이(?trend=)·데이터스토어(?ds=) 로 왔으면 그 vCenter 를 처음 열 때 한 번만 미리 고른다.
-  const usedOut = React.useRef(false);
+  // VM 화면의 '이 호스트를 빼면?'(?out=)·용량 화면의 쏠린 클러스터(?bal=)·여유 추이(?trend=)·데이터스토어(?ds=)·전체 볼 것으로 왔으면
+  // 그 vCenter 를 열 때 미리 고른다. vCenter 칩을 누르면 주소에서 이 값들이 빠지므로 다른 vCenter 로 옮겨 붙지 않는다.
   useEffect(() => {
     setPicked(null); setFocus(null);
-    const first = !usedOut.current && cur && cur === String(vcId);
-    if (cur) usedOut.current = true;
+    const first = cur && cur === String(vcId);
     setOutHosts(first && initialOut ? initialOut.split(',').filter(Boolean).slice(0, 32) : []);
     setBalKey(first && initialBal ? initialBal : null);
     setTrendKey(first && initialTrend ? initialTrend : null);
     setDsFocus(first && initialDs ? initialDs : null);
   }, [cur]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 전체 볼 것 한 줄 → 하드웨어·호스트 장애는 물리 서버 화면, 나머지는 그 vCenter 의 그 패널(지금 vCenter 면 주소를 바꾸지 않고 바로)
+  const openCheck = (k) => {
+    if ((k.kind === 'hw' || k.kind === 'host') && k.deviceId) { window.location.hash = `#/compute/server${q({ id: k.deviceId })}`; return; }
+    const extra = k.kind === 'balance' ? { bal: k.cluster } : k.kind === 'runway' || k.kind === 'n1' ? { trend: k.cluster } : k.kind === 'ds' ? { ds: k.ds } : {};
+    if (String(k.vcenterId) !== cur) { onGo({ vc: String(k.vcenterId), ...extra }); return; }
+    if (extra.bal) setBalKey(extra.bal);
+    if (extra.trend) setTrendKey(extra.trend);
+    if (extra.ds) setDsFocus(extra.ds);
+  };
   const toggleOut = (name) => setOutHosts((xs) => (xs.includes(name) ? xs.filter((x) => x !== name) : [...xs, name].slice(0, 32)));
   const index = useMemo(() => {
     const m = new Map();
@@ -506,6 +549,7 @@ function VirtualTab({ corpId, vcId, initialOut, initialBal, initialTrend, initia
   const dsVms = dsHi ? [...index.values()].filter((x) => (x.vm.ds || []).includes(dsHi)).sort((a, b) => (a.vm.power === 'on' ? 0 : 1) - (b.vm.power === 'on' ? 0 : 1) || a.vm.name.localeCompare(b.vm.name)) : [];
   return (
     <>
+      {vcs.length > 1 && <FleetChecks corpId={corpId} cur={cur} vcCount={vcs.length} onOpen={openCheck} />}
       <div className="cmp-vcs" role="group" aria-label="vCenter 고르기">
         {vcs.length > 12 && <input className="cmp-find" placeholder="vCenter 찾기" value={find} onChange={(e) => setFind(e.target.value)} aria-label="vCenter 찾기" />}
         {shown.map((v) => (
@@ -593,7 +637,7 @@ function VirtualTab({ corpId, vcId, initialOut, initialBal, initialTrend, initia
               {d.checks.length ? d.checks.map((k, i) => (
                 <div key={i} className="cmp-check"><span className={`cmp-dot l-${k.level}`} aria-hidden="true" />
                   <span>{k.text}{k.kind === 'balance' && <> <button type="button" className="link-btn small" onClick={() => setBalKey(k.cluster)}>이동안 보기</button></>}
-                    {k.kind === 'runway' && <> <button type="button" className="link-btn small" onClick={() => setTrendKey(k.cluster)}>추이 보기</button></>}
+                    {(k.kind === 'runway' || k.kind === 'n1') && <> <button type="button" className="link-btn small" onClick={() => setTrendKey(k.cluster)}>추이 보기</button></>}
                     {k.kind === 'ds' && d.datastores.some((x) => x.key === k.ds) && <> <button type="button" className="link-btn small" onClick={() => setDsFocus(k.ds)}>추이·쓰는 VM 보기</button></>}</span></div>
               ))
                 : <p className="good-text small" style={{ margin: 0 }}>클러스터 여유·HA·과할당·쏠림·유지보수 모두 이상 없습니다.</p>}

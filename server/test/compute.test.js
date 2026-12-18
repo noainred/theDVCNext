@@ -85,6 +85,26 @@ test('API — 요약 · vCenter 목록·상세 · 물리 서버 · 범위', asyn
     assert.equal((await t.call(tok.krview, 'GET', `/api/compute/vcenters/${srv}`)).status, 404); // vCenter 가 아닌 장비
     // 중앙 조회자는 전 법인
     assert.equal((await t.call(tok.cview, 'GET', '/api/compute/summary')).body.vcenters, 1);
+
+    // vCenter 전체에서 볼 것 — 문제·주의만(참고는 수만), vCenter 장애가 맨 앞, 화면이 데려갈 자리(kind·cluster·host·deviceId)
+    const esxB = t.db.prepare("SELECT id FROM devices WHERE name = 'esx-b'").get().id;
+    let f = (await t.call(tok.krview, 'GET', '/api/compute/checks')).body;
+    assert.deepEqual(f.items.map((k) => [k.vcenterName, k.corpCode, k.level, k.kind]).sort(), [
+      ['kr-vc-01', 'KR', 'warn', 'ha'], ['kr-vc-01', 'KR', 'warn', 'hostMaint'], ['kr-vc-01', 'KR', 'warn', 'single'],
+    ]);
+    assert.deepEqual([f.counts, f.total, f.truncated], [{ bad: 0, warn: 3, info: 1 }, 3, false]);
+    assert.deepEqual(f.items.find((k) => k.kind === 'hostMaint'), { ...f.items.find((k) => k.kind === 'hostMaint'), host: 'esx-b', deviceId: esxB, vcenterId: vc });
+    assert.equal(f.items.find((k) => k.kind === 'single').cluster, 'domain-c1');
+    assert.deepEqual(f.vcenters.map((v) => [v.name, v.bad, v.warn]), [['kr-vc-01', 0, 3]]);
+    await mk('vcenter', 'kr-vc-02');
+    assert.equal(await post('report', { collectedAt: Date.now(), devices: [{ name: 'kr-vc-02', state: 'down' }] }), 200);
+    f = (await t.call(tok.krview, 'GET', '/api/compute/checks')).body;
+    assert.deepEqual([f.items[0].vcenterName, f.items[0].level, f.items[0].kind], ['kr-vc-02', 'bad', 'vcenter']); // 나쁜 것 먼저
+    assert.deepEqual(f.vcenters.map((v) => [v.name, v.bad, v.warn]), [['kr-vc-02', 1, 0], ['kr-vc-01', 0, 3]]);
+    // 범위 — 다른 법인은 비고, 남의 법인 지정은 404, 중앙 조회자는 본다
+    assert.deepEqual((await t.call(tok.usadmin, 'GET', '/api/compute/checks')).body, { items: [], vcenters: [], counts: { bad: 0, warn: 0, info: 0 }, total: 0, truncated: false });
+    assert.equal((await t.call(tok.usadmin, 'GET', `/api/compute/checks?corpId=${kr.id}`)).status, 404);
+    assert.equal((await t.call(tok.cview, 'GET', `/api/compute/checks?corpId=${kr.id}`)).body.total, 4);
   } finally { await t.close(); }
 });
 

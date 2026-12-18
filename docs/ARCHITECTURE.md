@@ -768,6 +768,11 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
   — `datastore_daily` 하루 최고 한 점, 기록 없는 날 null, 가득 참 예측이 있으면 추정선 `proj`), 쓰는 VM(켜진 것 먼저, 12대 + 모두 보기, 누르면 VM 칸 고름).
   하루 한 점·추정선 만들기는 `util/dailyTrend.js` 하나(클러스터 추이 #143 과 공유). 데이터스토어 표(용량 화면·vCenter 상세·질문) 이름 → `#/compute/virtual?vc=&ds=`,
   클러스터 표 이름은 쏠렸으면 `&bal=`, 아니고 바닥나는 날 예측이 있으면 `&trend=` 로 그 패널을 연 채로 엽니다.
+- vCenter 전체에서 볼 것(#145, `fleetChecks`, `GET /api/compute/checks?corpId=`): 볼 수 있는 vCenter 마다 '이 vCenter 에서 볼 것'(`vcenterView` 판정 그대로) 중
+  문제·주의만 모으고(참고는 `counts.info` 수만), vCenter 자체가 장애·보고 끊김이면 그 줄(kind `vcenter`)을 앞에. 나쁜 것 먼저 → 같은 수준은 vCenter 목록 순, 300줄 상한(`truncated`).
+  볼 것 줄마다 kind(`n1`·`single`·`runway`·`ha`·`overcommit`·`balance`·`hostMaint`·`host`·`hw`·`ds`)와 `cluster`·`ds`·`host`·`deviceId` 가 붙어, 가상화 화면 위 카드의 줄을 누르면
+  하드웨어·호스트 장애는 물리 서버 화면, 나머지는 그 vCenter 의 추이·이동안·데이터스토어 패널을 연 채로 갑니다(같은 vCenter 면 주소를 바꾸지 않고 바로). vCenter 가 1곳이면 카드를 숨깁니다.
+  조회 때 계산(저장 없음, VM 수에 비례) — 데모 DB 의 VM 을 28배로 늘린 5,796대(vCenter 6곳)에서 한 번에 약 57ms(이 컨테이너 실측, vCenter 수가 많으면 더 걸림). 화면이 열 때 한 번만 부릅니다.
 
 ## 서비스 (`server/src/service/`, 컴퓨팅 › 서비스 `#/compute/services`)
 
