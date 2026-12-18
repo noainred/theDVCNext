@@ -161,6 +161,27 @@ db.prepare("UPDATE vms SET first_seen_at = ?, power_since = NULL WHERE power = '
     }
   }
 }
+// VM 변경 기록 지난 7일(합성) — 처음 받은 VM 목록은 기준이라 기록이 없으므로, 지금 상태와 맞게 몇 줄 만든다(호스트 이동·vCPU·메모리·켜짐·새로 보임·빠짐).
+{
+  const ins = db.prepare('INSERT INTO vm_changes (corp_id, vcenter_id, vm_key, name, kind, before, after, at, since) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  const H = 3600000;
+  for (const vc of db.prepare("SELECT id, corp_id FROM devices WHERE type = 'vcenter' ORDER BY id").all()) {
+    const on = db.prepare("SELECT * FROM vms WHERE vcenter_id = ? AND power = 'on' AND host_name IS NOT NULL ORDER BY name").all(vc.id);
+    if (on.length < 8) continue;
+    const hosts = [...new Set(on.map((v) => v.host_name))];
+    const other = (h, i) => hosts.filter((x) => x !== h)[i % Math.max(1, hosts.length - 1)] || h;
+    const row = (v, kind, before, after, ago) => ins.run(vc.corp_id, vc.id, v.vm_key, v.name, kind, before, after, end - ago, end - ago - H);
+    [[on[1], 2 * H], [on[4], 26 * H], [on[7], 75 * H]].forEach(([v, ago], i) => row(v, 'host', other(v.host_name, i), v.host_name, ago));
+    if (on[2].cpu >= 2) row(on[2], 'cpu', String(on[2].cpu / 2), String(on[2].cpu), 50 * H);
+    if (on[5].mem_mb >= 2048) row(on[5], 'mem', String(on[5].mem_mb / 2), String(on[5].mem_mb), 98 * H);
+    row(on[3], 'power', 'off', 'on', 6 * H);
+    const fresh = on[on.length - 1];
+    row(fresh, 'added', null, fresh.host_name, 22 * H);
+    db.prepare('UPDATE vms SET first_seen_at = ? WHERE vcenter_id = ? AND vm_key = ?').run(end - 22 * H, vc.id, fresh.vm_key);
+    const gone = on[0].name.replace(/-\d+$/, '-old');
+    ins.run(vc.corp_id, vc.id, `vm-gone-${vc.id}`, gone, 'removed', on[0].host_name, null, end - 52 * H, end - 53 * H);
+  }
+}
 // 서비스 크기 지난 90일(합성) — 크기 추이 그래프를 바로 볼 수 있게. 지금 크기의 약 75% 에서 계단식으로 늘어 온 것으로(오늘 줄은 서버가 5분마다 적는다).
 {
   const ins = db.prepare(`INSERT OR REPLACE INTO service_daily (service_id, day, corp_id, vms, vms_on, vcpu_on, mem_gb_on, devices, hosts, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);

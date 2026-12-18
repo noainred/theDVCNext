@@ -26,6 +26,7 @@ import { backupIfDue } from './backup/backup.js';
 import { refreshAgentAlerts } from './edge/fleet.js';
 import { pruneLogs } from './logs/logs.js';
 import { refreshServiceStates, pruneServiceHistory } from './service/history.js';
+import { pruneVmChanges } from './vms/changes.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dbFile = process.env.DB_FILE || path.resolve(here, '../data/dvc.db');
@@ -67,7 +68,7 @@ setInterval(() => {
     if (tick % 10 === 7) { try { backupIfDue(db); } catch (e) { console.error('[backup] 점검 실패:', e.message); } }
     // 벤더 보증 조회 1시간마다 — 설정에서 켜지 않았으면 아무것도 보내지 않는다. 주기가 지난 장비만.
     if (tick % 60 === 30) runWarrantyLookups(db).catch((e) => console.error('[warranty] 조회 실패:', e.message));
-    if ((++tick % 60) === 0) { pruneEvents(db); pruneOutbox(db); pruneMetrics(db); pruneDowntimes(db); pruneConfigChanges(db); pruneCheckHourly(db); pruneLogs(db); pruneServiceHistory(db); }
+    if ((++tick % 60) === 0) { pruneEvents(db); pruneOutbox(db); pruneMetrics(db); pruneDowntimes(db); pruneConfigChanges(db); pruneCheckHourly(db); pruneLogs(db); pruneServiceHistory(db); pruneVmChanges(db); }
   } catch (e) { console.error('[events] 점검 실패:', e.message); }
 }, 60 * 1000).unref();
 // 알림 발송 5초마다(재진입 가드는 deliverDue 안에).

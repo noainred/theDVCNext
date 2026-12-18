@@ -357,6 +357,22 @@ CREATE TABLE IF NOT EXISTS vms (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_vms_corp ON vms(corp_id, name);
 CREATE INDEX IF NOT EXISTS idx_vms_host ON vms(host_id);
+-- VM 변경 기록(vms/changes.js) — VM 목록을 받을 때 앞 목록과 비교. at = 안 때, since = 앞 목록을 받은 때. 90일 보관.
+CREATE TABLE IF NOT EXISTS vm_changes (
+  id INTEGER PRIMARY KEY,
+  corp_id INTEGER NOT NULL,
+  vcenter_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  vm_key TEXT NOT NULL,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  before TEXT,
+  after TEXT,
+  at INTEGER NOT NULL,
+  since INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_vm_changes_vm ON vm_changes(vcenter_id, vm_key, at);
+CREATE INDEX IF NOT EXISTS idx_vm_changes_corp ON vm_changes(corp_id, at);
+CREATE INDEX IF NOT EXISTS idx_vm_changes_at ON vm_changes(at);
 CREATE TABLE IF NOT EXISTS vm_sync (
   vcenter_id INTEGER PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
   corp_id INTEGER NOT NULL,

@@ -571,3 +571,20 @@ a.badge { text-decoration: none; } a.badge:hover { filter: brightness(.95); }
 .reclaim-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 16px; margin-bottom: 8px; }
 .reclaim-kpis > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 10px 12px; border: 1px solid #eaecf0; border-radius: 8px; }
 .reclaim-kpis b { font-size: 20px; }
+
+/* VM 변경 기록 — 목록 줄(시각 · VM · 종류 칩 + 설명), VM 탭 '최근 변경' 막대 */
+.chg-list { list-style: none; padding: 0; margin: 4px 0 0; display: grid; gap: 4px; }
+.chg-list li { display: grid; grid-template-columns: 8.5em minmax(8em, 16em) minmax(0, 1fr); gap: 8px; align-items: baseline; }
+.chg-list.no-vm li { grid-template-columns: 8.5em minmax(0, 1fr); }
+.chg-vm { min-width: 0; overflow-wrap: anywhere; display: inline-flex; gap: 6px; align-items: baseline; }
+.chg-what { min-width: 0; overflow-wrap: anywhere; color: #344054; }
+.chg-tag { display: inline-block; font-size: 11px; border-radius: 4px; padding: 0 6px; margin-right: 6px; background: #f2f4f7; color: #344054; white-space: nowrap; }
+.chg-tag.k-added { background: #ecfdf3; color: #067647; } .chg-tag.k-removed { background: #fef3f2; color: #b42318; }
+.chg-tag.k-host, .chg-tag.k-storage { background: #eff4ff; color: #175cd3; } .chg-tag.k-power { background: #fffaeb; color: #b54708; }
+.svc-hist-pct .chg-tag { margin-right: 2px; }
+.chg-bar { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 10px; }
+.chg-bar h3 { margin: 0; font-size: 15px; }
+.chg-search { display: inline-flex; gap: 6px; margin-left: auto; min-width: 0; } .chg-search input { width: 14em; min-width: 0; }
+.chg-kinds { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.cmp-vmview { margin: 0 0 10px; }
+@media (max-width: 760px) { .chg-list li, .chg-list.no-vm li { grid-template-columns: 1fr; gap: 0; padding-bottom: 4px; border-bottom: 1px solid #f2f4f7; } .chg-search { margin-left: 0; } }

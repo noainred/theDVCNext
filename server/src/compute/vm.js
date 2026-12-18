@@ -5,6 +5,7 @@ import { vcenterClusters } from '../cluster/clusters.js';
 import { MAINT_FRESH_MS } from '../hostmaint/hostmaint.js';
 import { membership, roleStem, roleLabel, DS_WARN, TIERS } from '../service/services.js';
 import { vmCell, healthOf } from './compute.js';
+import { vmChanges } from '../vms/changes.js';
 
 const DAY = 86400000;
 const r1 = (v) => Math.round(v * 10) / 10;
@@ -81,5 +82,6 @@ export function vmDetail(db, vc, key, at = Date.now()) {
     host: hostOut, cluster: clusterOut, datastores, dsKnown: dsKeys !== null,
     service: svc ? { id: svc.id, name: svc.name, key: svc.key, tier: svc.tier, tierText: TIERS[svc.tier] || '', pinned: !!me?.pinned } : null,
     role: { stem, label: roleLabel(stem) }, siblings, moreSiblings: Math.max(0, sibRows.length - MAX_SIBLINGS), checks,
+    changes: vmChanges(db, vc.id, key, at, { limit: 30 }),
   };
 }

@@ -91,6 +91,41 @@ export const parsePatterns = (col) => {
 const inCorps = 'IN (SELECT value FROM json_each(?))';
 
 /**
+ * VM → 서비스 판정기 — 소속 규칙 그대로(1. 직접 지정 2. 이름 패턴 — 긴 패턴 먼저, 같으면 먼저 만든 서비스, 새 서비스 -1 은 맨 뒤).
+ * services: Map(id → 행+patterns). 반환 (v: { corp_id, vcenter_id, vm_key, name }) → { sid|null, pinned }.
+ * 지금 VM 목록에 없는 VM(변경 기록의 '빠짐')도 같은 규칙으로 판정할 수 있다.
+ */
+function vmMatcher(db, corpIds, services) {
+  const arg = JSON.stringify(corpIds);
+  const globs = new Map(); // corp → [{ sid, g }]
+  for (const s of services.values()) {
+    for (const p of s.patterns) {
+      if (!globs.has(s.corp_id)) globs.set(s.corp_id, []);
+      globs.get(s.corp_id).push({ sid: s.id, g: compileGlob(p) });
+    }
+  }
+  const order = (x) => (x.sid < 0 ? Number.MAX_SAFE_INTEGER : x.sid);
+  for (const list of globs.values()) list.sort((a, b) => b.g.lit - a.g.lit || order(a) - order(b));
+  const pins = new Map(db.prepare(`SELECT vcenter_id, vm_key, service_id FROM service_pins WHERE corp_id ${inCorps}`).all(arg).map((r) => [`${r.vcenter_id}|${r.vm_key}`, r.service_id]));
+  return (v) => {
+    const pin = pins.get(`${v.vcenter_id}|${v.vm_key}`);
+    if (pin !== undefined && services.has(pin)) return { sid: pin, pinned: true };
+    const list = globs.get(v.corp_id);
+    if (list) {
+      const n = v.name.toLowerCase();
+      for (const x of list) if (globMatch(x.g, n)) return { sid: x.sid, pinned: false };
+    }
+    return { sid: null, pinned: false };
+  };
+}
+/** 저장된 서비스로 만든 VM → 서비스 판정기(변경 기록 등 조회용). */
+export function vmServiceMatcher(db, corpIds) {
+  const services = new Map(db.prepare(`SELECT id, corp_id, vm_patterns FROM services WHERE corp_id ${inCorps} ORDER BY id`).all(JSON.stringify(corpIds))
+    .map((s) => [s.id, { ...s, patterns: parsePatterns(s.vm_patterns) }]));
+  return vmMatcher(db, corpIds, services);
+}
+
+/**
  * 소속 계산. override = { corpId, id, patterns } 를 주면 그 서비스(id 가 없으면 새 서비스 -1)의 패턴을 바꿔 계산한다(미리보기).
  * 반환 { services: Map(id → 행+patterns), vms: [행+sid+pinned], devices: [{ 행, sids }] }
  */
@@ -103,29 +138,13 @@ export function membership(db, corpIds, override = null) {
     const cur = services.get(id);
     services.set(id, { ...(cur || { id, corp_id: override.corpId, name: '' }), key: override.key || cur?.key || '', patterns: override.patterns });
   }
-  const globs = new Map(); // corp → [{ sid, g }] 긴 패턴 먼저, 같으면 먼저 만든 서비스(-1 새 서비스는 맨 뒤)
-  for (const s of services.values()) {
-    for (const p of s.patterns) {
-      if (!globs.has(s.corp_id)) globs.set(s.corp_id, []);
-      globs.get(s.corp_id).push({ sid: s.id, g: compileGlob(p) });
-    }
-  }
-  const order = (x) => (x.sid < 0 ? Number.MAX_SAFE_INTEGER : x.sid);
-  for (const list of globs.values()) list.sort((a, b) => b.g.lit - a.g.lit || order(a) - order(b));
-  const pins = new Map(db.prepare(`SELECT vcenter_id, vm_key, service_id FROM service_pins WHERE corp_id ${inCorps}`).all(arg).map((r) => [`${r.vcenter_id}|${r.vm_key}`, r.service_id]));
+  const match = vmMatcher(db, corpIds, services);
   const vms = db.prepare(`SELECT v.*, d.name AS vcenter_name, dc.code AS dc_code FROM vms v JOIN devices d ON d.id = v.vcenter_id JOIN datacenters dc ON dc.id = d.datacenter_id
     WHERE v.corp_id ${inCorps} AND d.status != 'retired' ORDER BY v.name`).all(arg);
   for (const v of vms) {
-    const pin = pins.get(`${v.vcenter_id}|${v.vm_key}`);
-    v.pinned = pin !== undefined && services.has(pin);
-    v.sid = v.pinned ? pin : null;
-    if (v.sid === null) {
-      const list = globs.get(v.corp_id);
-      if (list) {
-        const n = v.name.toLowerCase();
-        for (const x of list) if (globMatch(x.g, n)) { v.sid = x.sid; break; }
-      }
-    }
+    const m = match(v);
+    v.pinned = m.pinned;
+    v.sid = m.sid;
   }
   const byKey = new Map([...services.values()].map((s) => [`${s.corp_id}|${s.key}`, s.id]));
   const devices = [];
