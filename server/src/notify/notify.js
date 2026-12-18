@@ -8,6 +8,7 @@ import { KIND_LABEL } from '../edge/events.js';
 import { GROWTH_MILESTONES } from '../incident/incidents.js';
 import { tx } from '../db.js';
 import { seal, open, keyFor } from '../auth/secretBox.js';
+import { parseTagFilter, matchTags, colToTags } from '../tags.js';
 
 const urlAad = (id) => `notify:${id}`;
 export const sealUrl = (db, id, url) => seal(keyFor(db), Buffer.from(url), urlAad(id));
@@ -57,7 +58,7 @@ export function channelOut(row, targets, plainUrl) {
   try { kinds = JSON.parse(row.kinds); } catch { kinds = []; }
   return {
     id: row.id, name: row.name, format: row.format, url: plainUrl == null ? '(읽을 수 없음 — 서버 키 확인)' : maskUrl(plainUrl), urlReadable: plainUrl != null, targetAll: !!row.target_all, targetCorpIds: targets,
-    kinds, onOpen: !!row.on_open, onClose: !!row.on_close, groupIncidents: row.group_incidents !== 0, ratePerMin: row.rate_per_min ?? 20, escalateMin: row.escalate_min ?? 0, enabled: !!row.enabled, createdAt: row.created_at, updatedAt: row.updated_at,
+    kinds, tagFilter: row.tag_filter || '', onOpen: !!row.on_open, onClose: !!row.on_close, groupIncidents: row.group_incidents !== 0, ratePerMin: row.rate_per_min ?? 20, escalateMin: row.escalate_min ?? 0, enabled: !!row.enabled, createdAt: row.created_at, updatedAt: row.updated_at,
   };
 }
 
@@ -128,9 +129,28 @@ export function buildIncidentPayload(format, phase, inc) {
   return { text: head, phase: phase === 'grow' ? 'incident_grow' : 'incident_close', incident: { id: inc.id, corp: inc.corpCode, datacenter: inc.dcCode, eventCount: inc.eventCount, deviceCount: inc.deviceCount, byKind: inc.byKind } };
 }
 
-function matchingChannels(db, corpId, kind, phase) {
+/** 사건 단위로 종류를 넓혀 고른 채널이 이 이벤트 종류 자체는 받지 않는 경우(태그 채널은 이벤트 단위로 보내므로 건너뜀). */
+function kindsMismatch(c, kind) {
+  let kinds = [];
+  try { kinds = JSON.parse(c.kinds); } catch { kinds = []; }
+  return kinds.length > 0 && !kinds.includes(kind);
+}
+
+/** 채널의 태그 범위 → 판정 함수(없으면 null). 못 읽는 필터는 아무것도 맞지 않게(넓히지 않는다). */
+function tagMatcher(c) {
+  if (!c.tag_filter) return null;
+  const tf = parseTagFilter(c.tag_filter);
+  return tf.error ? () => false : (tags) => matchTags(tags, tf.terms);
+}
+
+/**
+ * 보낼 채널 — tags: 이벤트 장비의 태그(장비 이벤트만). 태그 범위가 있는 채널은 장비 이벤트만 받는다(SLO·정책 요약은 tags 가 null 이라 빠짐).
+ */
+function matchingChannels(db, corpId, kind, phase, tags = null) {
   const rows = db.prepare('SELECT * FROM notify_channels WHERE enabled = 1').all();
   return rows.filter((c) => {
+    const tm = tagMatcher(c);
+    if (tm && (tags === null || !tm(tags))) return false;
     if (phase === 'open' && !c.on_open) return false;
     if (phase === 'close' && !c.on_close) return false;
     let kinds = [];
@@ -150,7 +170,7 @@ function matchingChannels(db, corpId, kind, phase) {
 export function enqueueEvents(db, changes, at = Date.now()) {
   if (!changes.length) return 0;
   const get = db.prepare(
-    `SELECT e.*, d.name AS device_name, d.type AS device_type, c.code AS corp_code FROM events e
+    `SELECT e.*, d.name AS device_name, d.type AS device_type, d.tags AS device_tags, c.code AS corp_code FROM events e
        JOIN devices d ON d.id = e.device_id JOIN corporations c ON c.id = e.corp_id WHERE e.id = ?`,
   );
   const ins = db.prepare("INSERT INTO notify_outbox (channel_id, event_id, phase, payload, next_at, created_at) VALUES (?, ?, ?, ?, ?, ?)");
@@ -181,9 +201,14 @@ export function enqueueEvents(db, changes, at = Date.now()) {
       incInfo = { id: inc.id, corpCode: e.corp_code, dcCode: dc, eventCount: rows.length, deviceCount: new Set(rows.map((r) => r.device_id)).size, byKind };
       return incInfo;
     };
-    for (const c of matchingChannels(db, e.corp_id, inc && (grow || incClose) ? Object.keys(incidentInfo().byKind) : e.kind, ch.phase)) {
+    const tags = colToTags(e.device_tags);
+    for (const c of matchingChannels(db, e.corp_id, inc && (grow || incClose) ? Object.keys(incidentInfo().byKind) : e.kind, ch.phase, tags)) {
       let payload = null;
-      if (!c.group_incidents || !inc) payload = buildPayload(c.format, ch.phase, ev);
+      // 태그 범위 채널은 사건으로 묶지 않고 이벤트마다 보낸다 — 사건의 첫 이벤트가 그 채널 범위 밖일 수 있어서(넘치면 속도 제한이 묶음으로 바꾼다).
+      if (!c.group_incidents || !inc || c.tag_filter) {
+        if (c.tag_filter && inc && (grow || incClose) && kindsMismatch(c, e.kind)) continue;
+        payload = buildPayload(c.format, ch.phase, ev);
+      }
       else if (ch.phase === 'open') {
         if (incFirst) payload = buildPayload(c.format, 'open', ev);
         else if (grow) payload = buildIncidentPayload(c.format, 'grow', incidentInfo());
@@ -325,17 +350,19 @@ export function escalateUnacked(db, at = Date.now()) {
       const kindSql = kinds.length ? ` AND e.kind IN (${kinds.map(() => '?').join(',')})` : '';
       const corpSql = c.target_all ? '' : ' AND e.corp_id IN (SELECT corp_id FROM notify_targets WHERE channel_id = ?)';
       const rows = db.prepare(
-        `SELECT e.*, d.name AS device_name, d.type AS device_type, co.code AS corp_code FROM events e
+        `SELECT e.*, d.name AS device_name, d.type AS device_type, d.tags AS device_tags, co.code AS corp_code FROM events e
            JOIN devices d ON d.id = e.device_id JOIN corporations co ON co.id = e.corp_id
           WHERE e.ended_at IS NULL AND e.acked_at IS NULL AND e.muted = 0 AND e.started_at <= ? AND e.started_at >= ?${kindSql}${corpSql}
             AND NOT EXISTS (SELECT 1 FROM event_escalations x WHERE x.event_id = e.id AND x.channel_id = ?)
           ORDER BY e.started_at LIMIT ?`,
       ).all(at - c.escalate_min * 60000, at - ESCALATE_LOOKBACK_MS, ...kinds, ...(c.target_all ? [] : [c.id]), c.id, ESCALATE_PER_RUN);
+      const tm = tagMatcher(c);
       const doneInc = new Set();
       if (c.group_incidents) {
         for (const r of db.prepare('SELECT DISTINCT e.incident_id FROM event_escalations x JOIN events e ON e.id = x.event_id WHERE x.channel_id = ? AND e.incident_id IS NOT NULL AND x.sent_at >= ?').all(c.id, at - ESCALATE_LOOKBACK_MS * 2)) doneInc.add(r.incident_id);
       }
       for (const e of rows) {
+        if (tm && !tm(colToTags(e.device_tags))) continue; // 태그 범위 밖 — 표시도 하지 않는다(나중에 태그가 바뀌면 대상이 될 수 있게)
         mark.run(e.id, c.id, at);
         if (c.group_incidents && e.incident_id) {
           if (doneInc.has(e.incident_id)) continue;

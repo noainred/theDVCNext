@@ -1,9 +1,10 @@
 // 알림 채널 API — 조회는 중앙 역할, 만들기·고치기·지우기·시험 발송은 중앙 관리자.
 import express from 'express';
+import { parseTagFilter } from '../tags.js';
 import { requireCentral, requireCentralAdmin } from '../auth/access.js';
 import { audit } from '../audit.js';
 import { tx, now } from '../db.js';
-import { wrap, bad, notFound, reqStr, oneOf, intId, mapUnique } from '../validate.js';
+import { wrap, bad, notFound, reqStr, optStr, oneOf, intId, mapUnique } from '../validate.js';
 import { FORMATS, EVENT_KINDS, urlProblem, channelOut, buildPayload, postWebhook, errorText, sealUrl, openUrl } from './notify.js';
 
 function targetsOf(db, id) {
@@ -24,6 +25,7 @@ function input(db, b, cur) {
     enabled: b.enabled === undefined ? (cur ? cur.enabled : true) : b.enabled === true,
     ratePerMin: cur ? cur.ratePerMin : 20,
     escalateMin: cur ? cur.escalateMin : 0,
+    tagFilter: cur ? cur.tagFilter : '',
     kinds: cur ? cur.kinds : [],
     targetAll: cur ? cur.targetAll : true,
     corpIds: cur ? cur.targetCorpIds : [],
@@ -49,6 +51,11 @@ function input(db, b, cur) {
     if (!Number.isInteger(n) || n < 0 || n > 600) throw bad('분당 최대 발송(ratePerMin)은 0~600 정수입니다(0 = 제한 없음).');
     out.ratePerMin = n;
   }
+  if (b.tagFilter !== undefined) {
+    const t = optStr(b.tagFilter, 200, 'tagFilter') || '';
+    if (t) { const tf = parseTagFilter(t); if (tf.error) throw bad(tf.error); }
+    out.tagFilter = t.replace(/\s+/g, ' ');
+  }
   if (b.escalateMin !== undefined) {
     const n = typeof b.escalateMin === 'number' ? b.escalateMin : NaN;
     if (!Number.isInteger(n) || n < 0 || n > 10080) throw bad('미확인 재알림(escalateMin)은 0~10080 분 정수입니다(0 = 끔).');
@@ -72,9 +79,9 @@ export function notifyRouter(db) {
     try {
       id = tx(db, () => {
         const info = db.prepare(
-          `INSERT INTO notify_channels (name, format, url, target_all, kinds, on_open, on_close, group_incidents, rate_per_min, escalate_min, enabled, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).run(v.name, v.format, '', v.targetAll ? 1 : 0, JSON.stringify(v.kinds), v.onOpen ? 1 : 0, v.onClose ? 1 : 0, v.groupIncidents ? 1 : 0, v.ratePerMin, v.escalateMin, v.enabled ? 1 : 0, t, t);
+          `INSERT INTO notify_channels (name, format, url, target_all, kinds, on_open, on_close, group_incidents, rate_per_min, escalate_min, tag_filter, enabled, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(v.name, v.format, '', v.targetAll ? 1 : 0, JSON.stringify(v.kinds), v.onOpen ? 1 : 0, v.onClose ? 1 : 0, v.groupIncidents ? 1 : 0, v.ratePerMin, v.escalateMin, v.tagFilter, v.enabled ? 1 : 0, t, t);
         const cid = Number(info.lastInsertRowid);
         db.prepare('UPDATE notify_channels SET url = ? WHERE id = ?').run(sealUrl(db, cid, v.url), cid); // id 가 정해진 뒤 그 id 로 묶어 암호화
         for (const c of v.corpIds) db.prepare('INSERT INTO notify_targets (channel_id, corp_id) VALUES (?, ?)').run(cid, c);
@@ -92,9 +99,9 @@ export function notifyRouter(db) {
     try {
       tx(db, () => {
         db.prepare(
-          `UPDATE notify_channels SET name = ?, format = ?, url = COALESCE(?, url), target_all = ?, kinds = ?, on_open = ?, on_close = ?, group_incidents = ?, rate_per_min = ?, escalate_min = ?, enabled = ?, updated_at = ?
+          `UPDATE notify_channels SET name = ?, format = ?, url = COALESCE(?, url), target_all = ?, kinds = ?, on_open = ?, on_close = ?, group_incidents = ?, rate_per_min = ?, escalate_min = ?, tag_filter = ?, enabled = ?, updated_at = ?
             WHERE id = ?`,
-        ).run(v.name, v.format, v.url ? sealUrl(db, cur.id, v.url) : null, v.targetAll ? 1 : 0, JSON.stringify(v.kinds), v.onOpen ? 1 : 0, v.onClose ? 1 : 0, v.groupIncidents ? 1 : 0, v.ratePerMin, v.escalateMin, v.enabled ? 1 : 0, now(), cur.id);
+        ).run(v.name, v.format, v.url ? sealUrl(db, cur.id, v.url) : null, v.targetAll ? 1 : 0, JSON.stringify(v.kinds), v.onOpen ? 1 : 0, v.onClose ? 1 : 0, v.groupIncidents ? 1 : 0, v.ratePerMin, v.escalateMin, v.tagFilter, v.enabled ? 1 : 0, now(), cur.id);
         db.prepare('DELETE FROM notify_targets WHERE channel_id = ?').run(cur.id);
         for (const c of v.corpIds) db.prepare('INSERT INTO notify_targets (channel_id, corp_id) VALUES (?, ?)').run(cur.id, c);
       });

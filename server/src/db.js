@@ -494,6 +494,7 @@ function migrate(db) {
   }
   if (!has('notify_channels', 'group_incidents')) db.exec('ALTER TABLE notify_channels ADD COLUMN group_incidents INTEGER NOT NULL DEFAULT 1');
   if (!has('incidents', 'assignee_id')) db.exec('ALTER TABLE incidents ADD COLUMN assignee_id INTEGER; ALTER TABLE incidents ADD COLUMN assigned_at INTEGER;');
+  if (!has('notify_channels', 'tag_filter')) db.exec("ALTER TABLE notify_channels ADD COLUMN tag_filter TEXT NOT NULL DEFAULT ''");
   if (!has('notify_channels', 'escalate_min')) db.exec('ALTER TABLE notify_channels ADD COLUMN escalate_min INTEGER NOT NULL DEFAULT 0');
   if (!has('notify_channels', 'rate_per_min')) db.exec('ALTER TABLE notify_channels ADD COLUMN rate_per_min INTEGER NOT NULL DEFAULT 20');
 }
