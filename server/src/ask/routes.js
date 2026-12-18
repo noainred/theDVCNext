@@ -23,6 +23,7 @@ import { corpStorage } from '../storage/storage.js';
 import { corpNetwork } from '../network/network.js';
 import { parseQuestion, MAX_LEN } from './parse.js';
 import { effectiveWarrantySql } from '../warranty/warranty.js';
+import { belowRows } from '../baseline/baselines.js';
 
 const SHOW = 200;
 const HW_BAD = new Set(['warning', 'critical']);
@@ -275,8 +276,8 @@ export function josa(word, a, b) {
   return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? a : b;
 }
 
-const NOUN = { devices: '장비', violations: '정책 위반 장비', events: '이벤트', incidents: '사건', anomalies: '평소와 다른 지표', forecasts: '용량 예측', certs: '인증서', lifecycle: '보증·EOL 장비', changes: '구성 변경', slos: 'SLO 결과', storage: '스토리지', ports: '스위치', checks: '서비스 점검' };
-const UNIT = { devices: '대', violations: '대', events: '건', incidents: '건', anomalies: '건', forecasts: '건', certs: '건', lifecycle: '대', changes: '건', slos: '건', storage: '대', ports: '대', checks: '개' };
+const NOUN = { devices: '장비', violations: '정책 위반 장비', events: '이벤트', incidents: '사건', anomalies: '평소와 다른 지표', forecasts: '용량 예측', certs: '인증서', lifecycle: '보증·EOL 장비', changes: '구성 변경', baselines: '버전 기준 미달', slos: 'SLO 결과', storage: '스토리지', ports: '스위치', checks: '서비스 점검' };
+const UNIT = { devices: '대', violations: '대', events: '건', incidents: '건', anomalies: '건', forecasts: '건', certs: '건', lifecycle: '대', changes: '건', baselines: '건', slos: '건', storage: '대', ports: '대', checks: '개' };
 
 export function answer(db, user, q, at = Date.now()) {
   const scope = scopeOf(db, user);
@@ -294,6 +295,7 @@ export function answer(db, user, q, at = Date.now()) {
   else if (p.topic === 'certs') rows = askCerts(db, p, corps, at);
   else if (p.topic === 'lifecycle') rows = askLifecycle(db, p, corps, at, q);
   else if (p.topic === 'changes') rows = askChanges(db, p, corps, at);
+  else if (p.topic === 'baselines') rows = belowRows(db, corps, deviceFilter(p));
   else if (p.topic === 'slos') rows = askSlos(db, corps, at);
   else if (p.topic === 'storage') rows = askStorage(db, p, corps, at);
   else if (p.topic === 'ports') rows = askPorts(db, p, corps, at);

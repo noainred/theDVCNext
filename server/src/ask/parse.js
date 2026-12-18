@@ -32,6 +32,7 @@ const TOPICS = [
   [/(?<![a-z])slos?(?![a-z])|가용성\s*목표|오류\s*예산|에러\s*버짓/, 'slos', 'SLO'],
   [/인증서|(?<![a-z])(?:certs?|certificates?|tls|ssl)(?![a-z])/, 'certs', 'TLS 인증서'],
   [/보증|워런티|단종|지원\s*종료|수명\s*주기|(?<![a-z])(?:warranty|eol|end\s*of\s*life|lifecycle)(?![a-z])/, 'lifecycle', '보증·EOL'],
+  [/버전\s*기준(?:\s*(?:미달|미만|이하))?|기준\s*(?:버전\s*)?(?:미달|미만|이하|안\s*맞)|패치\s*(?:안\s*된|미적용|누락|안\s*한|필요)|(?:펌웨어|bios|바이오스|빌드)\s*(?:가\s*)?(?:낮은|오래된|구버전)|구버전|(?<![a-z])baselines?(?![a-z])/, 'baselines', '버전 기준 미달'],
   [/구성\s*변경|변경\s*(?:이력|내역)|(?:펌웨어|bios|바이오스|버전|esxi)\s*(?:가\s*)?(?:변경|바뀐|업데이트|업그레이드)|업그레이드\s*(?:된|한)|(?<![a-z])changes?(?![a-z])/, 'changes', '구성 변경'],
   [/서비스\s*점검(?:\s*실패)?|헬스\s*체크(?:\s*실패)?|(?<![a-z])(?:health\s*checks?|http\s*checks?|synthetics?|uptime)(?![a-z])|url\s*점검/, 'checks', '서비스 점검'],
   [/err-?disabled|에러\s*디스에이블|포트\s*(?:오류|에러|장애|문제|상태|현황)?|(?<![a-z])ports?(?![a-z])/, 'ports', '스위치 포트'],
