@@ -464,3 +464,5 @@ a.svc-mem:hover { border-color: #98a2b3; text-decoration: none; }
 .svc-host .grow { flex: 1; } .svc-host .t-bad + .svc-host-n b { color: #b42318; }
 .svc-hot { color: #b42318; font-weight: 600; }
 .svc-sugg-row code { flex: 1 1 auto; min-width: 0; } .svc-sugg-n { flex: none; white-space: nowrap; } .svc-sugg-row .small-btn { flex: none; margin-left: auto; }
+.inc-svcs { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; } .inc-svcs a.badge:hover { text-decoration: none; filter: brightness(.96); }
+a.badge { text-decoration: none; } a.badge:hover { filter: brightness(.95); }

@@ -6,6 +6,7 @@
 //   조회                         : 중앙(central_*) 또는 그 법인 소속
 //   조회 범위 밖 법인은 404, 조회는 되나 쓰기 불가는 403.
 import express from 'express';
+import { servicesForDevices } from '../service/impact.js';
 import {
   requireAuth, requireCentralAdmin, canReadCorp, canManageDevices, canManageCorp, readableCorpIds, isCentralAdmin, corpRole,
 } from '../auth/access.js';
@@ -279,7 +280,7 @@ export function corpsRouter(db) {
     ).all(c.id, d.name);
     res.json({
       ...out, datacenter: dcOut(dc), violations: evaluateDevice(out, policies), live: st, health: deviceHealth(st, monitoring, t),
-      monitoring, muted: mutedMap(db, c.id, t).get(d.id) || null, hardware: hardwareOf(d.id), tls: tlsOut(db.prepare('SELECT * FROM device_tls WHERE device_id = ?').get(d.id), t), storage: storageOut(db.prepare('SELECT * FROM device_storage WHERE device_id = ?').get(d.id), t), network: networkOut(db.prepare('SELECT * FROM device_network WHERE device_id = ?').get(d.id), t), transfer: pendingTransfer(d.id), config: configOf(d.id), baselines: deviceBaselines(db, d.id), datastores: d.type === 'vcenter' ? vcenterDatastores(db, d.id) : [], clusters: d.type === 'vcenter' ? vcenterClusters(db, d.id) : d.type === 'esxi_host' ? hostClusters(db, c.id, d.name) : [], vcAlarms: d.type === 'vcenter' ? vcenterAlarms(db, d.id) : d.type === 'esxi_host' ? hostAlarms(db, c.id, d.name) : [], vcMaintenance: d.type === 'esxi_host' ? deviceMaint(db, d.id, t) : null, configChanges: changesFor(db, c.id, { days: 365, deviceId: d.id, limit: 50, at: t }), insights: deviceInsights(db, d.id), history, events: deviceEvents(db, d.id), dependency: dependencyOf(db, d), warrantyLookup: warrantyOf(db, d.id), canManage: canManageDevices(req.user, c.id),
+      monitoring, muted: mutedMap(db, c.id, t).get(d.id) || null, hardware: hardwareOf(d.id), tls: tlsOut(db.prepare('SELECT * FROM device_tls WHERE device_id = ?').get(d.id), t), storage: storageOut(db.prepare('SELECT * FROM device_storage WHERE device_id = ?').get(d.id), t), network: networkOut(db.prepare('SELECT * FROM device_network WHERE device_id = ?').get(d.id), t), transfer: pendingTransfer(d.id), config: configOf(d.id), baselines: deviceBaselines(db, d.id), datastores: d.type === 'vcenter' ? vcenterDatastores(db, d.id) : [], clusters: d.type === 'vcenter' ? vcenterClusters(db, d.id) : d.type === 'esxi_host' ? hostClusters(db, c.id, d.name) : [], vcAlarms: d.type === 'vcenter' ? vcenterAlarms(db, d.id) : d.type === 'esxi_host' ? hostAlarms(db, c.id, d.name) : [], vcMaintenance: d.type === 'esxi_host' ? deviceMaint(db, d.id, t) : null, configChanges: changesFor(db, c.id, { days: 365, deviceId: d.id, limit: 50, at: t }), insights: deviceInsights(db, d.id), history, events: deviceEvents(db, d.id), dependency: dependencyOf(db, d), warrantyLookup: warrantyOf(db, d.id), services: servicesForDevices(db, c.id, [d.id], t), canManage: canManageDevices(req.user, c.id),
     });
   }));
 
