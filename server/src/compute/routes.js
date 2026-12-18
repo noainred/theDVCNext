@@ -2,9 +2,10 @@
 import express from 'express';
 import { requireAuth, readableCorpIds, canReadCorp } from '../auth/access.js';
 import { readCorpOr404 } from '../routes/corps.js';
-import { wrap, intId, notFound } from '../validate.js';
+import { wrap, intId, notFound, bad } from '../validate.js';
 import { vcenterList, vcenterView, serversView, computeSummary } from './compute.js';
 import { annotateVcenterServices } from '../service/services.js';
+import { whatIf, MAX_WHATIF_HOSTS } from './whatif.js';
 
 /** ?corpId= 가 있으면 그 법인 하나(범위 밖 404), 없으면 볼 수 있는 법인 전부. */
 export function scopeCorps(db, user, corpIdRaw) {
@@ -25,11 +26,23 @@ export function computeRouter(db) {
   r.get('/compute/vcenters', wrap((req, res) => {
     res.json({ vcenters: vcenterList(db, scopeCorps(db, req.user, req.query.corpId)) });
   }));
-  r.get('/compute/vcenters/:id', wrap((req, res) => {
+  const vcenterOr404 = (req) => {
     const id = intId(req.params.id, 'id');
     const vc = db.prepare(`SELECT v.id, v.name, v.corp_id, v.status, k.code AS corp_code, d.code AS dc_code FROM devices v JOIN corporations k ON k.id = v.corp_id
       JOIN datacenters d ON d.id = v.datacenter_id WHERE v.id = ? AND v.type = 'vcenter'`).get(id);
     if (!vc || !canReadCorp(req.user, vc.corp_id)) throw notFound('vcenter');
+    return vc;
+  };
+  // 호스트를 빼면? — ?hosts=이름,이름 (최대 32). 조회만.
+  r.get('/compute/vcenters/:id/whatif', wrap((req, res) => {
+    const vc = vcenterOr404(req);
+    const names = [...new Set(String(req.query.hosts || '').split(',').map((x) => x.trim()).filter(Boolean))];
+    if (!names.length) throw bad('hosts 에 호스트 이름을 하나 이상 주세요(쉼표로 구분).');
+    if (names.length > MAX_WHATIF_HOSTS || names.some((x) => x.length > 255)) throw bad(`호스트는 ${MAX_WHATIF_HOSTS}대까지, 이름은 255자까지입니다.`);
+    res.json(whatIf(db, vc, names));
+  }));
+  r.get('/compute/vcenters/:id', wrap((req, res) => {
+    const vc = vcenterOr404(req);
     const view = vcenterView(db, vc);
     const services = annotateVcenterServices(db, vc.corp_id, vc.id, view);
     res.json({ vcenter: { id: vc.id, name: vc.name, corpId: vc.corp_id, corpCode: vc.corp_code, datacenterCode: vc.dc_code, retired: vc.status === 'retired' }, ...view, services });

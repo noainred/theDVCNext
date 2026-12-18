@@ -502,3 +502,24 @@ a.badge { text-decoration: none; } a.badge:hover { filter: brightness(.95); }
 .svc-node:hover .svc-node-box, .svc-node:focus-visible .svc-node-box { stroke: #475467; stroke-width: 1.5; }
 .svc-node-name { font-size: 13px; font-weight: 600; fill: #101828; }
 .svc-node-sub { font-size: 11px; fill: #667085; }
+/* 호스트를 빼면? */
+.cmp-host-f { display: flex; align-items: center; gap: 6px; justify-content: space-between; flex-wrap: wrap; }
+.cmp-out-btn { font: inherit; font-size: 11px; line-height: 1.4; padding: 1px 7px; border-radius: 999px; border: 1px solid #d0d5dd; background: #fff; color: #475467; cursor: pointer; white-space: nowrap; }
+.cmp-out-btn:hover { border-color: #98a2b3; }
+.cmp-out-btn.on { border-color: #d92d20; color: #b42318; background: #fef3f2; }
+.cmp-host.out { border-color: #fda29b; background: repeating-linear-gradient(135deg, #fff, #fff 6px, #fef3f2 6px, #fef3f2 12px); }
+.cmp-host.out .cmp-sq-row { opacity: 0.45; }
+.wi { border-color: #fda29b; }
+.wi-kpi { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.wi-kpi b { font-size: 22px; }
+.wi-cl { border-top: 1px solid #f2f4f7; padding: 8px 0 4px; display: grid; gap: 4px; }
+.wi-cl-h { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wi-bar { display: grid; gap: 2px; }
+.wi-track { position: relative; height: 6px; background: #f2f4f7; border-radius: 3px; overflow: hidden; }
+.wi-track i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; }
+.wi-track i.wi-before { width: 2px; background: #344054; border-radius: 0; z-index: 1; }
+.wi-after { opacity: 0.85; } .wi-after.t-ok { background: #17b26a; } .wi-after.t-warn { background: #f79009; } .wi-after.t-bad { background: #d92d20; }
+.wi-ok { color: #067647; } .wi-warn { color: #b54708; } .wi-bad { color: #b42318; }
+.wi-h4 { margin: 10px 0 6px; font-size: 13px; }
+.wi-svc { display: flex; align-items: baseline; gap: 6px 8px; flex-wrap: wrap; padding: 3px 0; }
+.wi-roles { display: inline-flex; gap: 4px 10px; flex-wrap: wrap; }
