@@ -6,9 +6,8 @@ import CorpList from './views/CorpList.jsx';
 import CorpPage from './views/corp/CorpPage.jsx';
 import DatacenterPage from './views/corp/DatacenterPage.jsx';
 import DevicePage from './views/corp/DevicePage.jsx';
-import PoliciesAdmin from './views/PoliciesAdmin.jsx';
+import PoliciesPage from './views/PoliciesPage.jsx';
 import AdminPage from './views/AdminPage.jsx';
-import { Crumbs } from './components/nav.jsx';
 
 const useHash = () => {
   const read = () => window.location.hash.replace(/^#/, '') || '/';
@@ -59,7 +58,7 @@ export default function App() {
     view = <CorpList corps={corps} />;
   } else if (seg[0] === 'policies' && central) {
     section = 'policies';
-    view = <><Crumbs items={[{ text: '정책' }]} /><PoliciesAdmin corps={corps} canEdit={centralAdmin} /></>;
+    view = <PoliciesPage tab={seg[1] || 'rules'} corps={corps} canEdit={centralAdmin} />;
   } else if (seg[0] === 'admin' && centralAdmin) {
     section = 'admin';
     view = <AdminPage tab={seg[1] || 'users'} corps={corps} me={me} onCorpsChange={loadMe} />;

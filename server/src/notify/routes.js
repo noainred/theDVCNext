@@ -1,0 +1,131 @@
+// 알림 채널 API — 조회는 중앙 역할, 만들기·고치기·지우기·시험 발송은 중앙 관리자.
+import express from 'express';
+import { requireCentral, requireCentralAdmin } from '../auth/access.js';
+import { audit } from '../audit.js';
+import { tx, now } from '../db.js';
+import { wrap, bad, notFound, reqStr, oneOf, intId, mapUnique } from '../validate.js';
+import { FORMATS, EVENT_KINDS, urlProblem, channelOut, buildPayload, postWebhook, errorText } from './notify.js';
+
+function targetsOf(db, id) {
+  return db.prepare('SELECT corp_id FROM notify_targets WHERE channel_id = ? ORDER BY corp_id').all(id).map((r) => r.corp_id);
+}
+const getChannel = (db, id) => {
+  const row = db.prepare('SELECT * FROM notify_channels WHERE id = ?').get(id);
+  return row ? channelOut(row, targetsOf(db, id)) : null;
+};
+
+function input(db, b, cur) {
+  const out = {
+    name: b.name === undefined && cur ? cur.name : reqStr(b.name, 100, 'name'),
+    format: b.format === undefined && cur ? cur.format : oneOf(b.format, FORMATS, 'format', 'generic'),
+    onOpen: b.onOpen === undefined ? (cur ? cur.onOpen : true) : b.onOpen === true,
+    onClose: b.onClose === undefined ? (cur ? cur.onClose : true) : b.onClose === true,
+    enabled: b.enabled === undefined ? (cur ? cur.enabled : true) : b.enabled === true,
+    kinds: cur ? cur.kinds : [],
+    targetAll: cur ? cur.targetAll : true,
+    corpIds: cur ? cur.targetCorpIds : [],
+    url: null,
+  };
+  if (b.kinds !== undefined) {
+    if (!Array.isArray(b.kinds)) throw bad('kinds 는 배열이어야 합니다.');
+    out.kinds = [...new Set(b.kinds.filter((k) => EVENT_KINDS.includes(k)))];
+  }
+  if (b.targetAll !== undefined || b.targetCorpIds !== undefined) {
+    out.targetAll = b.targetAll === true;
+    out.corpIds = out.targetAll ? [] : [...new Set((Array.isArray(b.targetCorpIds) ? b.targetCorpIds : []).map((x) => intId(x, 'targetCorpIds')))];
+    if (!out.targetAll && !out.corpIds.length) throw bad('대상 법인을 하나 이상 고르거나 전 법인으로 지정하세요.');
+    for (const id of out.corpIds) if (!db.prepare('SELECT 1 FROM corporations WHERE id = ?').get(id)) throw bad(`법인 ${id} 가 없습니다.`);
+  }
+  if (b.url !== undefined && b.url !== '') {
+    const p = urlProblem(b.url);
+    if (p) throw bad(p);
+    out.url = b.url.trim();
+  } else if (!cur) throw bad('웹훅 URL 을 입력하세요.');
+  if (!out.onOpen && !out.onClose) throw bad('발생·복구 중 하나는 보내야 합니다.');
+  return out;
+}
+
+export function notifyRouter(db) {
+  const r = express.Router();
+
+  r.get('/channels', requireCentral, (_req, res) => {
+    res.json(db.prepare('SELECT id FROM notify_channels ORDER BY name').all().map((x) => getChannel(db, x.id)));
+  });
+
+  r.post('/channels', requireCentralAdmin, wrap((req, res) => {
+    const v = input(db, req.body || {}, null);
+    const t = now();
+    let id;
+    try {
+      id = tx(db, () => {
+        const info = db.prepare(
+          `INSERT INTO notify_channels (name, format, url, target_all, kinds, on_open, on_close, enabled, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(v.name, v.format, v.url, v.targetAll ? 1 : 0, JSON.stringify(v.kinds), v.onOpen ? 1 : 0, v.onClose ? 1 : 0, v.enabled ? 1 : 0, t, t);
+        const cid = Number(info.lastInsertRowid);
+        for (const c of v.corpIds) db.prepare('INSERT INTO notify_targets (channel_id, corp_id) VALUES (?, ?)').run(cid, c);
+        return cid;
+      });
+    } catch (e) { mapUnique(e, '같은 이름의 채널이 있습니다.'); }
+    audit(db, req.user, 'notify.create', { target: v.name, detail: { format: v.format, targetAll: v.targetAll, corpIds: v.corpIds, kinds: v.kinds } });
+    res.status(201).json(getChannel(db, id));
+  }));
+
+  r.patch('/channels/:id', requireCentralAdmin, wrap((req, res) => {
+    const cur = getChannel(db, intId(req.params.id));
+    if (!cur) throw notFound('channel');
+    const v = input(db, req.body || {}, cur);
+    try {
+      tx(db, () => {
+        db.prepare(
+          `UPDATE notify_channels SET name = ?, format = ?, url = COALESCE(?, url), target_all = ?, kinds = ?, on_open = ?, on_close = ?, enabled = ?, updated_at = ?
+            WHERE id = ?`,
+        ).run(v.name, v.format, v.url, v.targetAll ? 1 : 0, JSON.stringify(v.kinds), v.onOpen ? 1 : 0, v.onClose ? 1 : 0, v.enabled ? 1 : 0, now(), cur.id);
+        db.prepare('DELETE FROM notify_targets WHERE channel_id = ?').run(cur.id);
+        for (const c of v.corpIds) db.prepare('INSERT INTO notify_targets (channel_id, corp_id) VALUES (?, ?)').run(cur.id, c);
+      });
+    } catch (e) { mapUnique(e, '같은 이름의 채널이 있습니다.'); }
+    audit(db, req.user, 'notify.update', { target: v.name, detail: { urlChanged: !!v.url, enabled: v.enabled } });
+    res.json(getChannel(db, cur.id));
+  }));
+
+  r.delete('/channels/:id', requireCentralAdmin, wrap((req, res) => {
+    const cur = getChannel(db, intId(req.params.id));
+    if (!cur) throw notFound('channel');
+    db.prepare('DELETE FROM notify_channels WHERE id = ?').run(cur.id);
+    audit(db, req.user, 'notify.delete', { target: cur.name });
+    res.json({ ok: true });
+  }));
+
+  /** 시험 발송 — 대기열을 거치지 않고 바로 보내 결과를 돌려준다. */
+  r.post('/channels/:id/test', requireCentralAdmin, wrap(async (req, res) => {
+    const row = db.prepare('SELECT * FROM notify_channels WHERE id = ?').get(intId(req.params.id));
+    if (!row) throw notFound('channel');
+    try {
+      await postWebhook(row.url, buildPayload(row.format, 'test', {}));
+      audit(db, req.user, 'notify.test', { target: row.name, detail: { ok: true } });
+      res.json({ ok: true });
+    } catch (e) {
+      audit(db, req.user, 'notify.test', { target: row.name, detail: { ok: false } });
+      res.json({ ok: false, error: errorText(e) });
+    }
+  }));
+
+  r.get('/outbox', requireCentral, (req, res) => {
+    const limit = Math.min(Math.max(Number(req.query.limit) || 100, 1), 500);
+    const rows = db.prepare(
+      `SELECT o.id, o.channel_id, c.name AS channel, o.event_id, o.phase, o.status, o.attempts, o.last_error, o.created_at, o.sent_at, o.payload
+         FROM notify_outbox o JOIN notify_channels c ON c.id = o.channel_id ORDER BY o.id DESC LIMIT ?`,
+    ).all(limit);
+    res.json(rows.map((o) => {
+      let text = '';
+      try { text = JSON.parse(o.payload).text || ''; } catch { text = ''; }
+      return {
+        id: o.id, channelId: o.channel_id, channel: o.channel, eventId: o.event_id, phase: o.phase, status: o.status,
+        attempts: o.attempts, lastError: o.last_error, createdAt: o.created_at, sentAt: o.sent_at, text,
+      };
+    }));
+  });
+
+  return r;
+}

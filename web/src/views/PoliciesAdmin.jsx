@@ -70,7 +70,6 @@ export default function PoliciesAdmin({ corps, canEdit }) {
 
   return (
     <>
-      <h2>정책 관리</h2>
       <p className="sub">중앙이 법인에 내리는 정책입니다. 강제 정책은 위반 장비의 등록·수정을 거부하고, 감사 정책은 위반을 집계만 합니다.</p>
       <ErrorBox error={error} />
       {msg && <div className="ok">{msg}</div>}
