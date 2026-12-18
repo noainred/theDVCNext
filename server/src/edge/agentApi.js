@@ -6,7 +6,7 @@
 import express from 'express';
 import { hashToken, TOKEN_PREFIX } from './agents.js';
 import { policiesForCorp } from '../policy/store.js';
-import { effectiveMonitoring } from '../policy/engine.js';
+import { effectiveMonitoring, monitoringFor } from '../policy/engine.js';
 import { pctOrNull, numOrNull } from '../numOrNull.js';
 import { tx, now } from '../db.js';
 import { applyEvents } from './events.js';
@@ -88,7 +88,9 @@ export function agentApiRouter(db) {
     const c = req.agentCorp;
     if (c.status !== 'active') throw new HttpError(409, 'conflict', '비활성 법인입니다.');
     const receivedAt = now();
-    const ids = new Map(db.prepare('SELECT id, name FROM devices WHERE corp_id = ?').all(c.id).map((d) => [d.name, d.id]));
+    const devRows = db.prepare('SELECT id, name, tags, status FROM devices WHERE corp_id = ?').all(c.id);
+    const ids = new Map(devRows.map((d) => [d.name, d.id]));
+    const devices = new Map(devRows.map((d) => [d.name, { id: d.id, tags: colToTags(d.tags), status: d.status }]));
     const rep = sanitizeReport(req.body, ids, receivedAt);
     const up = db.prepare(
       `INSERT INTO device_status (device_id, corp_id, state, cpu, memory, disk, detail, observed_at, received_at, agent_id)
@@ -99,8 +101,8 @@ export function agentApiRouter(db) {
     );
     const counts = { up: 0, down: 0, unknown: 0 };
     const prevObs = new Map(db.prepare('SELECT device_id, observed_at FROM device_status WHERE corp_id = ?').all(c.id).map((r) => [r.device_id, r.observed_at]));
-    const monitoring = effectiveMonitoring(policiesForCorp(db, c.id));
-    let ev = { opened: 0, closed: 0 };
+    const resolve = monitoringFor(policiesForCorp(db, c.id));
+    let ev = { opened: 0, closed: 0, held: 0 };
     const addRollup = rollupWriter(db);
     let rolled = 0;
     tx(db, () => {
@@ -112,9 +114,9 @@ export function agentApiRouter(db) {
         if (changed && (prevObs.get(id) ?? -1) < rep.observedAt) { addRollup(id, c.id, s, rep.observedAt); rolled += 1; }
         counts[s.state] += 1;
       }
-      ev = applyEvents(db, c.id, rep.items, ids, monitoring, rep.observedAt);
+      ev = applyEvents(db, c.id, rep.items, devices, resolve, rep.observedAt);
     });
-    const summary = { accepted: rep.items.size, ...counts, sampled: rolled, eventsOpened: ev.opened, eventsClosed: ev.closed, unknownNames: rep.unknownNames, invalid: rep.invalid, observedAt: rep.observedAt };
+    const summary = { accepted: rep.items.size, ...counts, sampled: rolled, eventsOpened: ev.opened, eventsClosed: ev.closed, eventsPending: ev.held, unknownNames: rep.unknownNames, invalid: rep.invalid, observedAt: rep.observedAt };
     db.prepare('UPDATE edge_agents SET last_report_at = ?, last_summary = ? WHERE id = ?').run(receivedAt, JSON.stringify(summary), req.agent.id);
     // 0건이어도 요약을 남긴다(무음 실패 금지 — 화면에서 '보고는 왔지만 맞는 장비가 없음' 을 볼 수 있게).
     if (!rep.items.size) console.warn(`[agent] ${c.code}/${req.agent.name}: 보고 0건 (모르는 이름 ${rep.unknownNames}, 형식 오류 ${rep.invalid})`);

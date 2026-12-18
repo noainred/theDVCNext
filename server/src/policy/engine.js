@@ -3,13 +3,16 @@
 // 정책 종류(type)
 //   naming          : rules = { pattern: '^KR-[A-Z0-9-]+$', deviceTypes?: [...] }  장비 이름 규칙
 //   required_fields : rules = { fields: ['serial','model',...], tagKeys?: ['env',...], deviceTypes?: [...] } 필수 입력 항목·필수 태그 키
-//   monitoring      : rules = { pollIntervalSec, thresholds: { cpu, memory, disk } }  법인에 배포하는 감시 설정
+//   monitoring      : rules = { pollIntervalSec, thresholds: { cpu, memory, disk }, forMinutes?, tagFilter? }  법인에 배포하는 감시 설정
+//                     forMinutes: 조건이 그만큼 이어져야 이벤트를 연다(깜빡임 억제). tagFilter: 그 태그 장비에만 적용(임계치·지속 시간만 — 주기는 법인 단위)
 //
 // enforcement
 //   enforce : 등록·수정 시 위반이면 거부(422)
 //   audit   : 등록은 허용하고 준수 현황에 위반으로만 집계
 //
 // 적용 대상: target_all=1 이면 전 법인, 아니면 policy_targets 의 법인.
+
+import { parseTagFilter, matchTags } from '../tags.js';
 
 export const POLICY_TYPES = Object.freeze(['naming', 'required_fields', 'monitoring']);
 export const ENFORCEMENTS = Object.freeze(['enforce', 'audit']);
@@ -53,6 +56,19 @@ export function normalizeRules(type, rules) {
       if (!Number.isInteger(iv) || iv < 30 || iv > 86400) return { error: '수집 주기(pollIntervalSec)는 30~86400초 정수입니다.' };
       out.pollIntervalSec = iv;
     }
+    if (r.forMinutes !== undefined && r.forMinutes !== null && r.forMinutes !== '') {
+      const fm = Number(r.forMinutes);
+      if (!Number.isInteger(fm) || fm < 0 || fm > 1440) return { error: '지속 시간(forMinutes)은 0~1440분 정수입니다.' };
+      out.forMinutes = fm;
+    }
+    if (r.tagFilter !== undefined && r.tagFilter !== null && String(r.tagFilter).trim() !== '') {
+      if (typeof r.tagFilter !== 'string' || r.tagFilter.length > 200) return { error: '태그 범위(tagFilter)는 200자 이하 문자열입니다.' };
+      const tf = parseTagFilter(r.tagFilter.trim());
+      if (tf.error) return { error: `태그 범위: ${tf.error}` };
+      if (!tf.terms.length) return { error: '태그 범위가 비어 있습니다.' };
+      if (out.pollIntervalSec !== undefined) return { error: '수집 주기는 법인 단위라 태그 범위 정책에는 둘 수 없습니다(임계치·지속 시간만).' };
+      out.tagFilter = r.tagFilter.trim().replace(/\s+/g, ' ');
+    }
     const th = r.thresholds && typeof r.thresholds === 'object' ? r.thresholds : {};
     const thresholds = {};
     for (const k of ['cpu', 'memory', 'disk']) {
@@ -62,7 +78,7 @@ export function normalizeRules(type, rules) {
       thresholds[k] = v;
     }
     if (Object.keys(thresholds).length) out.thresholds = thresholds;
-    if (!Object.keys(out).length) return { error: '수집 주기나 임계치를 하나 이상 지정하세요.' };
+    if (out.pollIntervalSec === undefined && !out.thresholds && out.forMinutes === undefined) return { error: '수집 주기·임계치·지속 시간 중 하나 이상 지정하세요.' };
     return { rules: out };
   }
   return { error: `알 수 없는 정책 종류입니다: ${POLICY_TYPES.join(', ')}` };
@@ -111,13 +127,34 @@ export function evaluateDevice(device, policies) {
  * 같은 범주 안에서는 나중에 수정된 정책이 우선한다.
  */
 export function effectiveMonitoring(policies) {
+  return monitoringFor(policies)(null);
+}
+
+/**
+ * 장비별 감시 설정 해석기 — (tags) → { pollIntervalSec, thresholds, forMinutes, sources }.
+ * 우선순위(뒤가 이긴다): 전 법인 < 법인 지정 < 태그 범위. 같은 단계 안에서는 나중에 수정된 것이 이긴다.
+ * tags 가 null 이면 법인 기본값(태그 범위 정책 제외). 같은 태그 조합은 캐시한다.
+ */
+export function monitoringFor(policies) {
+  const rank = (p) => (p.rules.tagFilter ? 2 : p.targetAll ? 0 : 1);
   const mons = policies.filter((p) => p.enabled && p.type === 'monitoring')
-    .sort((a, b) => (a.targetAll === b.targetAll ? a.updatedAt - b.updatedAt : (a.targetAll ? -1 : 1)));
-  const out = { pollIntervalSec: null, thresholds: {}, sources: [] };
-  for (const p of mons) {
-    if (p.rules.pollIntervalSec != null) out.pollIntervalSec = p.rules.pollIntervalSec;
-    Object.assign(out.thresholds, p.rules.thresholds || {});
-    out.sources.push({ policyId: p.id, name: p.name, version: p.version });
-  }
-  return out;
+    .map((p) => ({ p, terms: p.rules.tagFilter ? parseTagFilter(p.rules.tagFilter).terms || [] : null }))
+    .sort((a, b) => rank(a.p) - rank(b.p) || a.p.updatedAt - b.p.updatedAt);
+  const cache = new Map();
+  return (tags) => {
+    const key = tags ? tags.join(' ') : '\u0000';
+    let out = cache.get(key);
+    if (out) return out;
+    out = { pollIntervalSec: null, thresholds: {}, forMinutes: 0, sources: [] };
+    for (const { p, terms } of mons) {
+      if (terms && (!tags || !matchTags(tags, terms))) continue;
+      if (p.rules.pollIntervalSec != null) out.pollIntervalSec = p.rules.pollIntervalSec;
+      Object.assign(out.thresholds, p.rules.thresholds || {});
+      if (p.rules.forMinutes != null) out.forMinutes = p.rules.forMinutes;
+      out.sources.push({ policyId: p.id, name: p.name, version: p.version, ...(terms ? { tagFilter: p.rules.tagFilter } : {}) });
+    }
+    if (cache.size > 2000) cache.clear();
+    cache.set(key, out);
+    return out;
+  };
 }

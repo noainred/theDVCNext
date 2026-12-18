@@ -44,6 +44,6 @@ const ACTIONS = {
   'datacenter.create': '데이터센터 등록', 'datacenter.update': '데이터센터 수정', 'datacenter.delete': '데이터센터 삭제',
   'device.create': '장비 등록', 'device.update': '장비 수정', 'device.delete': '장비 삭제', 'device.import': 'CSV 가져오기',
   'policy.create': '정책 발행', 'policy.update': '정책 수정', 'policy.delete': '정책 삭제', 'policy.ack': '정책 확인',
-  'agent.create': '엣지 토큰 발급', 'event.ack': '이벤트 확인', 'notify.create': '알림 채널 생성', 'notify.update': '알림 채널 수정', 'notify.delete': '알림 채널 삭제', 'notify.test': '알림 시험 발송', 'agent.revoke': '엣지 토큰 폐기',
+  'agent.create': '엣지 토큰 발급', 'event.ack': '이벤트 확인', 'downtime.create': '점검 시간 지정', 'downtime.cancel': '점검 시간 취소', 'notify.create': '알림 채널 생성', 'notify.update': '알림 채널 수정', 'notify.delete': '알림 채널 삭제', 'notify.test': '알림 시험 발송', 'agent.revoke': '엣지 토큰 폐기',
 };
 export const actionLabel = (a) => ACTIONS[a] || a;

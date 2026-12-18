@@ -158,8 +158,31 @@ CREATE TABLE IF NOT EXISTS events (
   threshold REAL,
   detail TEXT NOT NULL DEFAULT '',
   acked_by INTEGER,
-  acked_at INTEGER
+  acked_at INTEGER,
+  muted INTEGER NOT NULL DEFAULT 0
 );
+-- 지속 시간(forMinutes) 대기 — 조건이 처음 보인 시각. 시간이 차면 이벤트로 옮기고 지운다.
+CREATE TABLE IF NOT EXISTS pending_conditions (
+  device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  since INTEGER NOT NULL,
+  value REAL,
+  PRIMARY KEY (device_id, kind)
+) WITHOUT ROWID;
+-- 점검 시간(무음) — 법인 전체 · 태그 범위 · 장비 하나. 이벤트는 남기되 알림은 보내지 않는다.
+CREATE TABLE IF NOT EXISTS downtimes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  corp_id INTEGER NOT NULL REFERENCES corporations(id) ON DELETE CASCADE,
+  device_id INTEGER REFERENCES devices(id) ON DELETE CASCADE,
+  tag_filter TEXT NOT NULL DEFAULT '',
+  starts_at INTEGER NOT NULL,
+  ends_at INTEGER NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  created_by INTEGER,
+  created_by_name TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_downtimes_corp ON downtimes(corp_id, ends_at);
 CREATE INDEX IF NOT EXISTS idx_events_device ON events(device_id, ended_at);
 CREATE INDEX IF NOT EXISTS idx_events_corp ON events(corp_id, started_at);
 CREATE INDEX IF NOT EXISTS idx_events_ended ON events(ended_at);
@@ -224,6 +247,7 @@ export function openDb(file = ':memory:') {
 function migrate(db) {
   const has = (table, col) => db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col);
   if (!has('devices', 'tags')) db.exec("ALTER TABLE devices ADD COLUMN tags TEXT NOT NULL DEFAULT ''");
+  if (!has('events', 'muted')) db.exec('ALTER TABLE events ADD COLUMN muted INTEGER NOT NULL DEFAULT 0');
 }
 
 /** fn 을 하나의 트랜잭션으로 실행한다. 던지면 ROLLBACK. */

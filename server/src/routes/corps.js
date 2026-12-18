@@ -9,7 +9,8 @@ import express from 'express';
 import {
   requireAuth, requireCentralAdmin, canReadCorp, canManageDevices, canManageCorp, readableCorpIds, isCentralAdmin, corpRole,
 } from '../auth/access.js';
-import { DEVICE_TYPES, evaluateDevice, effectiveMonitoring } from '../policy/engine.js';
+import { DEVICE_TYPES, evaluateDevice, effectiveMonitoring, monitoringFor } from '../policy/engine.js';
+import { mutedMap } from '../monitor/downtime.js';
 import { loadStatusMap } from '../edge/status.js';
 import { deviceHealth } from '../edge/health.js';
 import { deviceEvents } from './events.js';
@@ -201,13 +202,14 @@ export function corpsRouter(db) {
     let rows = db.prepare(`SELECT * FROM devices WHERE ${where.join(' AND ')} ORDER BY name`).all(...args);
     if (tf.terms.length) rows = rows.filter((d) => matchTags(colToTags(d.tags), tf.terms));
     const policies = policiesForCorp(db, c.id);
-    const monitoring = effectiveMonitoring(policies);
+    const resolve = monitoringFor(policies);
     const statuses = loadStatusMap(db, c.id);
     const t = now();
+    const muted = mutedMap(db, c.id, t);
     res.json(rows.map((d) => {
       const out = deviceOut(d);
       const st = statuses.get(d.id) || null;
-      return { ...out, violations: evaluateDevice(out, policies), live: st, health: deviceHealth(st, monitoring, t) };
+      return { ...out, violations: evaluateDevice(out, policies), live: st, health: deviceHealth(st, resolve(out.tags), t), muted: muted.get(d.id) || null };
     }));
   }));
 
@@ -228,15 +230,16 @@ export function corpsRouter(db) {
     const d = readDevice(c, req.params.id);
     const out = deviceOut(d);
     const policies = policiesForCorp(db, c.id);
-    const monitoring = effectiveMonitoring(policies);
+    const monitoring = monitoringFor(policies)(out.tags);
     const st = loadStatusMap(db, c.id).get(d.id) || null;
+    const t = now();
     const dc = db.prepare('SELECT * FROM datacenters WHERE id = ?').get(d.datacenter_id);
     const history = db.prepare(
       "SELECT ts, username, action, detail FROM audit_log WHERE corp_id = ? AND target = ? AND action LIKE 'device.%' ORDER BY id DESC LIMIT 50",
     ).all(c.id, d.name);
     res.json({
-      ...out, datacenter: dcOut(dc), violations: evaluateDevice(out, policies), live: st, health: deviceHealth(st, monitoring, now()),
-      monitoring, history, events: deviceEvents(db, d.id), canManage: canManageDevices(req.user, c.id),
+      ...out, datacenter: dcOut(dc), violations: evaluateDevice(out, policies), live: st, health: deviceHealth(st, monitoring, t),
+      monitoring, muted: mutedMap(db, c.id, t).get(d.id) || null, history, events: deviceEvents(db, d.id), canManage: canManageDevices(req.user, c.id),
     });
   }));
 
