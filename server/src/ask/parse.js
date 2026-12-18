@@ -8,6 +8,8 @@
 // 알아들은 부분은 interpretation 으로, 못 알아들은 낱말은 unknown 으로 돌려준다(추측해서 넓히지 않는다).
 // 정규식은 모두 앵커·길이 제한 안에서 선형으로 돈다 — 입력은 MAX_LEN 으로 먼저 자른다.
 
+import { FLAGS as VM_FLAG_TEXT } from '../vms/vms.js';
+
 export const MAX_LEN = 300;
 const DAY = 86400000;
 const KST = 9 * 3600000;
@@ -43,6 +45,20 @@ const TOPICS = [
   [/정책\s*위반|위반|(?<![a-z])violations?(?![a-z])/, 'violations', '정책 위반'],
   [/이벤트|알림|경보|(?<![a-z])(?:events?|alerts?)(?![a-z])/, 'events', '이벤트'],
 ];
+// 가상 머신 — 주제를 먼저 정하고 점검 항목·전원 낱말을 VM 뜻으로 읽는다('꺼진' 은 장애가 아니라 전원 꺼짐).
+const VM_TOPIC = /가상\s*머신|(?<![a-z])vms?(?![a-z])|스냅(?:숏|샷)|(?<![a-z])snapshots?(?![a-z])|vmware\s*tools|좀비\s*vm/;
+const VM_FLAGS = [
+  [/스냅(?:숏|샷)(?:\s*(?:오래된|남은|있는))?|(?<![a-z])snapshots?(?![a-z])/, 'snapshot', '스냅숏 오래 남음'],
+  [/tools\s*(?:가\s*)?(?:업그레이드|업데이트|구버전|오래된|낮은)(?:\s*(?:필요|안\s*된))?/, 'toolsOld', 'Tools 업그레이드 필요'],
+  [/tools\s*(?:가\s*)?(?:꺼진|꺼짐|꺼져\s*있는|안\s*도는|안\s*돌|없는|미설치|중지된?)|(?<![a-z])tools(?![a-z])/, 'tools', 'Tools 꺼짐·없음'],
+  [/오래\s*꺼진|오래\s*꺼져\s*있는|장기\s*(?:미사용|꺼짐)|좀비|(?<![a-z])zombie(?![a-z])/, 'offLong', '오래 꺼짐'],
+  [/vcenter\s*경보|경보|알람|(?<![a-z])alarms?(?![a-z])/, 'alarm', 'vCenter 경보'],
+];
+const VM_POWER = [
+  [/꺼진|꺼져\s*있는|전원\s*꺼짐|(?<![a-z])(?:powered\s*off|off)(?![a-z])/, 'off', '꺼짐'],
+  [/켜진|켜져\s*있는|실행\s*중인|(?<![a-z])(?:powered\s*on|running)(?![a-z])/, 'on', '켜짐'],
+  [/일시\s*중지|(?<![a-z])suspended(?![a-z])/, 'suspended', '일시 중지'],
+];
 const METRIC_WORD = '(cpu|씨피유|메모리|memory|mem|ram|램|디스크|disk|온도|temp(?:erature)?|전력|power)';
 const METRIC_OF = (w) => (/cpu|씨피유/.test(w) ? 'cpu' : /메모리|memory|mem|ram|램/.test(w) ? 'memory' : /디스크|disk/.test(w) ? 'disk' : /온도|temp/.test(w) ? 'temp' : 'power');
 export const METRIC_LABEL = { cpu: 'CPU', memory: '메모리', disk: '디스크', temp: '온도', power: '전력' };
@@ -65,7 +81,7 @@ function kstMidnight(t) { return Math.floor((t + KST) / DAY) * DAY - KST; }
  */
 export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now()) {
   let q = ` ${String(qRaw || '').slice(0, MAX_LEN).toLowerCase().replace(/[?？!.,，、]/g, ' ').replace(/\s+/g, ' ').trim()} `;
-  const out = { topic: null, count: false, corpIds: [], dcIds: [], types: [], states: [], conds: [], top: null, tags: [], since: null, until: null, open: false, interpretation: [], unknown: [] };
+  const out = { topic: null, vmFlag: null, vmPower: null, count: false, corpIds: [], dcIds: [], types: [], states: [], conds: [], top: null, tags: [], since: null, until: null, open: false, interpretation: [], unknown: [] };
   const say = (k, v) => out.interpretation.push({ k, v });
   const cut = (re) => { q = q.replace(re, ' '); };
 
@@ -98,6 +114,13 @@ export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now(
   if (/몇\s*(?:대|개|건|곳)|개수|갯수|숫자|how\s*many|count|총\s*몇|얼마나\s*(?:많|있)/.test(q)) { out.count = true; cut(/몇\s*(?:대|개|건|곳)|개수|갯수|숫자|how\s*many|count|총\s*몇|얼마나\s*(?:많|있)/g); }
   if (/열린|열려|진행\s*중|미해결|해결\s*안|(?<![a-z])open(?![a-z])|아직/.test(q)) { out.open = true; say('상태', '열린 것만'); cut(/열린|열려\s*있는|열려|진행\s*중인?|미해결|해결\s*안\s*된|(?<![a-z])open(?![a-z])|아직/g); }
 
+  if (VM_TOPIC.test(q)) {
+    out.topic = 'vms'; say('대상', '가상 머신');
+    cut(/vmware/g);
+    for (const [re, flag, label] of VM_FLAGS) if (!out.vmFlag && re.test(q)) { out.vmFlag = flag; say('점검', VM_FLAG_TEXT[flag] || label); cut(new RegExp(re.source, 'g')); }
+    for (const [re, power, label] of VM_POWER) if (!out.vmPower && re.test(q)) { out.vmPower = power; say('전원', label); cut(new RegExp(re.source, 'g')); }
+    cut(/가상\s*머신|(?<![a-z])vms?(?![a-z])/g);
+  }
   for (const [re, topic, label] of TOPICS) {
     if (re.test(q)) { if (!out.topic) out.topic = topic; cut(new RegExp(re.source, 'g')); if (out.topic === topic) say('대상', label); }
   }

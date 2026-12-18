@@ -1,14 +1,15 @@
 // 빠른 찾기 — 머리글 질문 칸에서 이름으로 바로 가기. 조회 범위 안 법인·데이터센터·장비만.
-//   장비는 이름·관리 주소·시리얼 부분 일치(이름 앞부분 일치를 먼저), 법인은 코드·이름, 데이터센터는 코드·이름.
+//   장비는 이름·관리 주소·시리얼 부분 일치(이름 앞부분 일치를 먼저), 법인은 코드·이름, 데이터센터는 코드·이름,
+//   가상 머신은 이름·IP 부분 일치(이름 앞부분 일치를 먼저 — 은퇴한 vCenter 의 VM 은 뺀다).
 import express from 'express';
 import { requireAuth, readableCorpIds } from '../auth/access.js';
 
-const LIMIT = { corps: 5, datacenters: 5, devices: 12 };
+const LIMIT = { corps: 5, datacenters: 5, devices: 12, vms: 8 };
 const esc = (s) => s.replace(/[\\%_]/g, (m) => `\\${m}`);
 
 export function quickSearch(db, user, raw) {
   const q = String(raw || '').trim().slice(0, 64);
-  const out = { q, corps: [], datacenters: [], devices: [] };
+  const out = { q, corps: [], datacenters: [], devices: [], vms: [] };
   if (q.length < 2) return out;
   const ids = readableCorpIds(user);
   if (ids !== null && !ids.length) return out;
@@ -27,6 +28,13 @@ export function quickSearch(db, user, raw) {
     WHERE (v.name LIKE ? ESCAPE '\\' OR v.mgmt_address LIKE ? ESCAPE '\\' OR v.serial LIKE ? ESCAPE '\\')${s.sql}
     ORDER BY rank, v.name LIMIT ?`).all(prefix, like, like, like, like, ...s.args, LIMIT.devices)
     .map(({ rank, ...d }) => ({ ...d, matched: rank < 2 ? 'name' : 'other' }));
+  s = scope('m.corp_id');
+  out.vms = db.prepare(`SELECT m.vm_key AS key, m.name, m.ip, m.power, m.host_name AS host, m.corp_id AS corpId, c.code AS corpCode, v.name AS vcenterName,
+      CASE WHEN m.name LIKE ? ESCAPE '\\' THEN 0 WHEN m.name LIKE ? ESCAPE '\\' THEN 1 ELSE 2 END AS rank
+    FROM vms m JOIN devices v ON v.id = m.vcenter_id JOIN corporations c ON c.id = m.corp_id
+    WHERE (m.name LIKE ? ESCAPE '\\' OR m.ip LIKE ? ESCAPE '\\') AND v.status != 'retired'${s.sql}
+    ORDER BY rank, m.name LIMIT ?`).all(prefix, like, like, like, ...s.args, LIMIT.vms)
+    .map(({ rank, ...v }) => ({ ...v, matched: rank < 2 ? 'name' : 'ip' }));
   return out;
 }
 
