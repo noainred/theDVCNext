@@ -11,7 +11,7 @@ import {
 } from '../auth/access.js';
 import { DEVICE_TYPES, evaluateDevice, effectiveMonitoring, monitoringFor } from '../policy/engine.js';
 import { mutedMap } from '../monitor/downtime.js';
-import { upstreamError, dependencyOf } from '../dependency/dependency.js';
+import { upstreamError, dependencyOf, ancestors, MAX_DEPTH as MAX_DEP_DEPTH } from '../dependency/dependency.js';
 import { deviceInsights } from '../insight/routes.js';
 import { loadStatusMap } from '../edge/status.js';
 import { deviceHealth } from '../edge/health.js';
@@ -34,12 +34,12 @@ const CORP_STATUS = ['active', 'inactive'];
 const DEVICE_STATUS = ['active', 'maintenance', 'retired'];
 export const MAX_IMPORT_ROWS = 10000;
 export const MAX_BULK = 1000;
-const CSV_COLUMNS = ['datacenter', 'type', 'name', 'mgmtAddress', 'vendor', 'model', 'serial', 'owner', 'status', 'tags', 'notes', 'warrantyUntil', 'eolDate'];
+const CSV_COLUMNS = ['datacenter', 'type', 'name', 'mgmtAddress', 'vendor', 'model', 'serial', 'owner', 'status', 'tags', 'notes', 'warrantyUntil', 'eolDate', 'upstream'];
 const CSV_ALIASES = {
   ...Object.fromEntries(CSV_COLUMNS.flatMap((k) => [[k, k], [k.toLowerCase(), k]])),
   데이터센터: 'datacenter', 종류: 'type', 이름: 'name', 관리주소: 'mgmtAddress', '관리 주소': 'mgmtAddress',
   제조사: 'vendor', 모델: 'model', 시리얼: 'serial', 담당자: 'owner', 상태: 'status', 태그: 'tags', 메모: 'notes',
-  '보증 만료': 'warrantyUntil', 보증만료: 'warrantyUntil', EOL: 'eolDate', 'EOL 날짜': 'eolDate', 단종: 'eolDate',
+  '보증 만료': 'warrantyUntil', 보증만료: 'warrantyUntil', EOL: 'eolDate', 'EOL 날짜': 'eolDate', 단종: 'eolDate', '상위 장비': 'upstream', 상위장비: 'upstream',
 };
 
 /** 'YYYY-MM-DD'(실제 있는 날짜) 또는 '' — 그 밖은 400. */
@@ -403,6 +403,7 @@ export function corpsRouter(db) {
       set.datacenterId = intId(b.datacenterId, 'datacenterId');
       if (!db.prepare('SELECT 1 FROM datacenters WHERE id = ? AND corp_id = ?').get(set.datacenterId, c.id)) throw bad('이 법인의 데이터센터가 아닙니다.');
     }
+    if (b.upstreamId !== undefined) set.upstreamId = b.upstreamId === null ? null : intId(b.upstreamId, 'upstreamId');
     const add = normalizeTags(b.addTags ?? []);
     if (add.error) throw bad(add.error);
     const rmRaw = b.removeTags ?? [];
@@ -424,6 +425,14 @@ export function corpsRouter(db) {
       rows.push(...db.prepare(`SELECT * FROM devices WHERE corp_id = ? AND id IN (${part.map(() => '?').join(',')})`).all(c.id, ...part));
     }
     if (rows.length !== ids.length) throw notFound('device');
+    if (set.upstreamId) {
+      // 고른 장비 어느 것도 새 상위 장비 자신이거나 그 위 사슬에 있으면 안 된다(고리).
+      const e = upstreamError(db, c.id, null, set.upstreamId);
+      if (e) throw bad(e);
+      const chain = new Set([set.upstreamId, ...ancestors(db, set.upstreamId, MAX_DEP_DEPTH + 1)]);
+      const loop = rows.filter((r) => chain.has(r.id));
+      if (loop.length) throw bad(`상위 장비 관계가 고리가 됩니다: ${loop.slice(0, 5).map((r) => r.name).join(', ')}`);
+    }
     const policies = policiesForCorp(db, c.id);
     const plans = []; const blocked = []; let warned = 0;
     for (const row of rows) {
@@ -432,7 +441,7 @@ export function corpsRouter(db) {
       tags = [...new Set([...tags, ...add.tags])].sort();
       if (tags.length > MAX_TAGS) throw bad(`${cur.name}: 태그는 장비당 ${MAX_TAGS}개까지입니다.`);
       const next = { ...cur, ...set, tags };
-      const same = next.status === cur.status && next.owner === cur.owner && next.datacenterId === cur.datacenterId && tagsToCol(tags) === tagsToCol(cur.tags);
+      const same = next.status === cur.status && next.owner === cur.owner && next.datacenterId === cur.datacenterId && next.upstreamId === cur.upstreamId && tagsToCol(tags) === tagsToCol(cur.tags);
       if (same) continue;
       const v = evaluateDevice(next, policies);
       if (v.some((x) => x.enforcement === 'enforce')) blocked.push(cur.name);
@@ -444,8 +453,8 @@ export function corpsRouter(db) {
     }
     const t = now();
     tx(db, () => {
-      const up = db.prepare('UPDATE devices SET status = ?, owner = ?, datacenter_id = ?, tags = ?, updated_by = ?, updated_at = ? WHERE id = ?');
-      for (const d of plans) up.run(d.status, d.owner, d.datacenterId, tagsToCol(d.tags), req.user.id, t, d.id);
+      const up = db.prepare('UPDATE devices SET status = ?, owner = ?, datacenter_id = ?, tags = ?, upstream_id = ?, updated_by = ?, updated_at = ? WHERE id = ?');
+      for (const d of plans) up.run(d.status, d.owner, d.datacenterId, tagsToCol(d.tags), d.upstreamId, req.user.id, t, d.id);
     });
     if (plans.length) audit(db, req.user, 'device.bulk_update', { corpId: c.id, target: `${plans.length}대`, detail: { ids: plans.map((d) => d.id).slice(0, 200), set, addTags: add.tags, removeTags: [...rmTags, ...[...rmKeys].map((k) => `${k}:*`)] } });
     res.json({ updated: plans.length, unchanged: rows.length - plans.length, policyWarnings: warned });
@@ -469,9 +478,10 @@ export function corpsRouter(db) {
   r.get('/:corpId/devices/export.csv', wrap((req, res) => {
     const c = readCorp(req);
     const rows = db.prepare(
-      `SELECT v.*, d.code AS dc_code FROM devices v JOIN datacenters d ON d.id = v.datacenter_id WHERE v.corp_id = ? ORDER BY v.name`,
+      `SELECT v.*, d.code AS dc_code, u.name AS upstream_name FROM devices v JOIN datacenters d ON d.id = v.datacenter_id LEFT JOIN devices u ON u.id = v.upstream_id
+        WHERE v.corp_id = ? ORDER BY v.name`,
     ).all(c.id);
-    const body = toCsv(CSV_COLUMNS, rows.map((d) => [d.dc_code, d.type, d.name, d.mgmt_address, d.vendor, d.model, d.serial, d.owner, d.status, d.tags, d.notes, d.warranty_until, d.eol_date]));
+    const body = toCsv(CSV_COLUMNS, rows.map((d) => [d.dc_code, d.type, d.name, d.mgmt_address, d.vendor, d.model, d.serial, d.owner, d.status, d.tags, d.notes, d.warranty_until, d.eol_date, d.upstream_name || '']));
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="devices-${c.code}.csv"`);
     res.send(body);
@@ -529,6 +539,7 @@ export function corpsRouter(db) {
         const cur = existing.get(name) || null;
         const input = { ...raw, datacenterId: dcId };
         delete input.datacenter;
+        delete input.upstream; // 상위 장비(이름)는 모든 줄을 읽은 뒤 따로 푼다(같은 파일의 새 장비를 가리킬 수 있게)
         if (input.type === undefined && !cur) throw bad('새 장비는 type 열이 필요합니다.');
         if (input.status === '') delete input.status;
         // Excel 날짜 칸은 일련번호(1899-12-30 기준 일수)로 올 수 있다 — 날짜 열만 바꾼다.
@@ -541,10 +552,29 @@ export function corpsRouter(db) {
         const blocking = v.filter((x) => x.enforcement === 'enforce');
         if (blocking.length) throw bad(blocking.map((x) => `[${x.policyName}] ${x.message}`).join(' / '));
         for (const x of v) warnings.push({ line, name, message: `[${x.policyName}] ${x.message}` });
-        plan.push({ cur, d });
+        plan.push({ cur, d, line, upstream: header.includes('upstream') ? String(raw.upstream || '') : null });
       } catch (e) {
         if (!(e instanceof HttpError)) throw e;
         errors.push({ line, name: raw.name || '', message: e.message });
+        if (errors.length >= 200) break;
+      }
+    }
+
+    // 상위 장비 — 이름으로. 이 법인의 기존 장비이거나 같은 파일의 장비여야 하고, 반영 뒤 관계에 고리가 없고 MAX_DEPTH 단계 이하여야 한다.
+    if (header.includes('upstream') && !errors.length) {
+      const upOf = new Map(); // 이름 → 상위 이름(반영 뒤)
+      const idName = new Map([...existing.values()].map((d) => [d.id, d.name]));
+      for (const d of existing.values()) if (d.upstreamId) upOf.set(d.name, idName.get(d.upstreamId) || null);
+      for (const p of plan) upOf.set(p.d.name, p.upstream || null);
+      for (const p of plan) {
+        if (!p.upstream) continue;
+        const fail = (message) => errors.push({ line: p.line, name: p.d.name, message });
+        if (p.upstream === p.d.name) { fail('자기 자신을 상위 장비로 둘 수 없습니다.'); continue; }
+        if (!existing.has(p.upstream) && !seen.has(p.upstream)) { fail(`상위 장비 '${p.upstream.slice(0, 128)}' 가 이 법인에 없습니다.`); continue; }
+        let cur = p.upstream; let depth = 1; const seenUp = new Set([p.d.name]);
+        while (cur && depth <= MAX_DEP_DEPTH && !seenUp.has(cur)) { seenUp.add(cur); cur = upOf.get(cur) || null; if (cur) depth += 1; }
+        if (cur && seenUp.has(cur)) fail('상위 장비 관계가 고리가 됩니다.');
+        else if (depth > MAX_DEP_DEPTH) fail(`상위 장비는 ${MAX_DEP_DEPTH}단계까지만 이을 수 있습니다.`);
         if (errors.length >= 200) break;
       }
     }
@@ -571,6 +601,11 @@ export function corpsRouter(db) {
         if (cur) upd.run(d.datacenterId, d.type, d.mgmtAddress, d.vendor, d.model, d.serial, d.owner, d.status, d.notes, tagsToCol(d.tags), d.warrantyUntil, d.eolDate, req.user.id, t, cur.id, c.id);
         else ins.run(c.id, d.datacenterId, d.type, d.name, d.mgmtAddress, d.vendor, d.model, d.serial, d.owner, d.status, d.notes, tagsToCol(d.tags), req.user.id, req.user.id, t, t, d.warrantyUntil, d.eolDate);
         log.run(t, req.user.id, req.user.username, c.id, cur ? 'device.update' : 'device.create', d.name);
+      }
+      if (header.includes('upstream')) {
+        const idOf = db.prepare('SELECT id FROM devices WHERE corp_id = ? AND name = ?');
+        const setUp = db.prepare('UPDATE devices SET upstream_id = ? WHERE corp_id = ? AND name = ?');
+        for (const p of plan) setUp.run(p.upstream ? idOf.get(c.id, p.upstream).id : null, c.id, p.d.name);
       }
     });
     audit(db, req.user, 'device.import', { corpId: c.id, target: `${created}건 생성 · ${updated}건 수정`, detail: { rows: result.rows, created, updated } });
