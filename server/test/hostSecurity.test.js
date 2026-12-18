@@ -1,0 +1,118 @@
+// ESXi 보안 구성 점검 — 엣지 파싱(서비스·NTP·잠금 모드) · 중앙 정제 · 판정(켜진 지 24시간 안 = 참고, 넘거나 모름·부팅 때 시작 = 주의) · 화면 응답.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { startServer, seed } from './_helpers.js';
+import { parseHostConfig, hostConfigInventory } from '../../edge/vcenter.js';
+import { sanitizeInventory } from '../src/inventory/inventory.js';
+import { hostSecurityOf, ntpDriftOf, securityChecks } from '../src/compute/hostSecurity.js';
+
+const HOUR = 3600000;
+const svc = (key, running, policy) => `<HostService><key>${key}</key><label>${key}</label><required>false</required><uninstallable>false</uninstallable>`
+  + `<running>${running}</running><ruleset>sshServer</ruleset><policy>${policy}</policy><sourcePackage><sourcePackageName>esx-base</sourcePackageName><description>x</description></sourcePackage></HostService>`;
+const hostObj = (ref, { lock, tz = 'UTC', ntp, services }) => `<objects><obj type="HostSystem">${ref}</obj>`
+  + (lock ? `<propSet><name>config.lockdownMode</name><val xsi:type="HostLockdownMode">${lock}</val></propSet>` : '')
+  + (tz ? `<propSet><name>config.dateTimeInfo.timeZone.key</name><val xsi:type="xsd:string">${tz}</val></propSet>` : '')
+  + (ntp ? `<propSet><name>config.dateTimeInfo.ntpConfig.server</name><val xsi:type="ArrayOfString">${ntp.map((x) => `<string>${x}</string>`).join('')}</val></propSet>` : '')
+  + (services ? `<propSet><name>config.service.service</name><val xsi:type="ArrayOfHostService">${services}</val></propSet>` : '')
+  + '</objects>';
+
+test('엣지 — 호스트 구성 응답 파싱과 보고 값', () => {
+  const xml = `<RetrievePropertiesExResponse><returnval>${[
+    hostObj('host-1', { lock: 'lockdownNormal', ntp: ['10.0.0.2', '10.0.0.1'], services: svc('DCUI', 'true', 'on') + svc('TSM-SSH', 'true', 'off') + svc('TSM', 'false', 'off') + svc('ntpd', 'true', 'on') }),
+    hostObj('host-2', { lock: 'lockdownDisabled', services: svc('TSM-SSH', 'false', 'on') + svc('ntpd', 'false', 'off') }), // 시간대는 읽음 + 서버 속성 없음 = 서버 없음
+    hostObj('host-3', { tz: null }), // 끊긴 호스트 — 구성 못 읽음
+  ].join('')}</returnval></RetrievePropertiesExResponse>`;
+  const r = parseHostConfig(xml);
+  assert.deepEqual(r['host-1'], { readable: true, lockdown: 'lockdownNormal', ntpServers: ['10.0.0.2', '10.0.0.1'], services: { ssh: { running: true, policy: 'off' }, shell: { running: false, policy: 'off' }, ntpd: { running: true, policy: 'on' } } });
+  assert.deepEqual(r['host-2'].ntpServers, []);
+  assert.deepEqual(r['host-3'], { readable: false, lockdown: null, ntpServers: null, services: {} });
+  assert.deepEqual(hostConfigInventory(r['host-1']), { sshRunning: true, sshPolicy: 'off', shellRunning: false, shellPolicy: 'off', ntpdRunning: true, ntpServers: ['10.0.0.2', '10.0.0.1'], lockdown: 'lockdownNormal' });
+  assert.deepEqual(hostConfigInventory(r['host-3']), {}); // 못 읽은 항목은 보내지 않는다(중앙이 이전 값을 그대로 둔다)
+  assert.deepEqual(hostConfigInventory(undefined), {});
+});
+
+test('중앙 정제 — 아는 값만, 원형 이름 거름, NTP 정렬·빈 목록 = 없음', () => {
+  const i = sanitizeInventory({ sshRunning: true, sshPolicy: 'on', shellRunning: 'yes', shellPolicy: 'constructor', ntpServers: ['b.ntp', 'a.ntp', 'a.ntp', 'bad name<'], ntpdRunning: false, lockdown: '__proto__' });
+  assert.deepEqual([i.sshRunning, i.sshPolicy, i.shellRunning, i.shellPolicy, i.ntpServers, i.ntpdRunning, i.lockdown], ['켜짐', '부팅 때 시작', null, null, 'a.ntp, b.ntp', '꺼짐', null]);
+  assert.equal(sanitizeInventory({ ntpServers: [] }).ntpServers, '없음');
+  assert.equal(sanitizeInventory({ ntpServers: ['<x>'], esxiBuild: '1' }).ntpServers, null); // 모양이 다 틀리면 모름
+  assert.equal(sanitizeInventory({ ntpServers: 'a.ntp' }), null); // 배열이 아니면 모름
+  assert.equal(sanitizeInventory({ lockdown: 'lockdownStrict' }).lockdown, '엄격');
+});
+
+test('판정 — 켜진 지 24시간 안은 참고, 넘거나 모름·부팅 때 시작은 주의, NTP 없음·멈춤, 못 읽음은 세지 않음', () => {
+  const at = Date.parse('2026-12-18T00:00:00Z');
+  const base = { sshRunning: '꺼짐', shellRunning: '꺼짐', ntpServers: 'a.ntp', ntpdRunning: '켜짐', lockdown: '꺼짐' };
+  assert.deepEqual(hostSecurityOf(base, {}, at).issues, []);
+  assert.equal(hostSecurityOf(null, {}, at).known, false);
+  let r = hostSecurityOf({ ...base, sshRunning: '켜짐', sshPolicy: '수동' }, { sshRunning: at - 3 * HOUR }, at);
+  assert.deepEqual(r.issues.map((x) => [x.key, x.level, x.text]), [['ssh', 'info', 'SSH 켜짐 — 3시간 전 켬']]);
+  r = hostSecurityOf({ ...base, sshRunning: '켜짐', sshPolicy: '수동' }, { sshRunning: at - 30 * HOUR }, at);
+  assert.equal(r.issues[0].level, 'warn');
+  r = hostSecurityOf({ ...base, sshRunning: '켜짐' }, {}, at);
+  assert.deepEqual([r.issues[0].level, r.issues[0].text], ['warn', 'SSH 켜짐 — 처음 수집 때부터']);
+  r = hostSecurityOf({ ...base, shellRunning: '켜짐', shellPolicy: '부팅 때 시작' }, { shellRunning: at - HOUR }, at);
+  assert.deepEqual([r.issues[0].key, r.issues[0].level, r.issues[0].text], ['shell', 'warn', 'ESXi Shell 켜짐(부팅 때 시작) — 1시간 전 켬']);
+  assert.deepEqual(hostSecurityOf({ ...base, ntpServers: '없음', ntpdRunning: '꺼짐' }, {}, at).issues.map((x) => x.key), ['ntp']); // 서버가 없으면 그 한 줄만
+  assert.deepEqual(hostSecurityOf({ ...base, ntpdRunning: '꺼짐' }, {}, at).issues.map((x) => x.key), ['ntpd']);
+  assert.deepEqual(hostSecurityOf({ lockdown: '일반' }, {}, at).issues, []); // 잠금 모드는 값만
+  // NTP 갈림 — 다수와 다른 호스트, 없음·모름은 비교에서 뺀다
+  const d = ntpDriftOf([{ name: 'a', ntpServers: 'x' }, { name: 'b', ntpServers: 'x' }, { name: 'c', ntpServers: 'y' }, { name: 'e', ntpServers: '없음' }, { name: 'f', ntpServers: null }]);
+  assert.deepEqual([d.kinds, d.common, d.commonCount, d.odd], [2, 'x', 2, ['c']]);
+  assert.equal(ntpDriftOf([{ name: 'a', ntpServers: 'x' }, { name: 'b', ntpServers: 'x' }]), null);
+  // 볼 것 — 종류마다 한 줄, 한 대면 그 호스트로 데려간다
+  const ks = securityChecks({ key: 'c1', name: 'prod' }, [
+    { name: 'h1', deviceId: 1, sec: hostSecurityOf({ ...base, sshRunning: '켜짐' }, {}, at) },
+    { name: 'h2', deviceId: 2, sec: hostSecurityOf({ ...base, sshRunning: '켜짐', sshPolicy: '부팅 때 시작' }, {}, at) },
+    { name: 'h3', deviceId: 3, sec: hostSecurityOf({ ...base, ntpServers: '없음' }, {}, at) },
+  ], d);
+  assert.deepEqual(ks.map((k) => [k.level, k.host ?? null, k.text]), [
+    ['warn', null, 'prod: SSH 가 켜진 호스트 2대(h1, h2) · 부팅 때 시작 1대 — 작업이 끝났으면 끄세요.'],
+    ['warn', 'h3', 'prod: NTP 서버가 없는 호스트 1대(h3) — 시간이 어긋나면 HA·인증·로그 시각이 틀어집니다(PTP 로 맞추면 무시).'],
+    ['info', null, 'prod: NTP 서버 설정이 2가지 — c 가 다수(x, 2대)와 다릅니다.'],
+  ]);
+});
+
+test('가상화 화면·물리 서버 — 보안 구성 칸·볼 것, SSH 를 방금 켜면 참고로', async () => {
+  const t = await startServer(); const s = await seed(t);
+  try {
+    const { kr, krDc1, tok } = s;
+    const mk = async (type, name) => (await t.call(tok.kradmin, 'POST', `/api/corps/${kr.id}/devices`, { datacenterId: krDc1.id, type, name })).body.id;
+    const vc = await mk('vcenter', 'kr-vc-01');
+    const ids = {};
+    for (const n of ['esx-a', 'esx-b', 'esx-c']) ids[n] = await mk('esxi_host', n);
+    const token = (await t.call(tok.admin, 'POST', `/api/corps/${kr.id}/agents`, { name: 'e1' })).body.token;
+    const host = (name) => ({ name, connection: 'connected', maintenance: false, cores: 32, cpuTotal: 100000, cpuUsed: 10000, memTotalMb: 524288, memUsedMb: 102400 });
+    const report = (inv, at) => fetch(`${t.base}/api/agent/v1/report`, { method: 'POST', headers: { authorization: `Agent ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ collectedAt: at, devices: [
+        { name: 'kr-vc-01', state: 'up', clusters: [{ key: 'c1', name: 'prod', ha: true, drs: true, hosts: ['esx-a', 'esx-b', 'esx-c'].map(host) }] },
+        ...['esx-a', 'esx-b', 'esx-c'].map((n, i) => ({ name: n, state: 'up', inventory: { esxiVersion: '8.0.3', esxiBuild: '24022510', ...inv[i] } })),
+      ] }) }).then((r) => r.status);
+    const ok = { sshRunning: false, sshPolicy: 'off', shellRunning: false, shellPolicy: 'off', ntpdRunning: true, ntpServers: ['10.0.0.1'], lockdown: 'lockdownDisabled' };
+    // 처음 보고: esx-b 는 SSH 가 켜져 있음(언제부터인지 모름 → 주의), esx-c 는 NTP 서버가 다름(참고)
+    assert.equal(await report([ok, { ...ok, sshRunning: true }, { ...ok, ntpServers: ['10.9.9.9'] }], Date.now()), 200);
+    let v = (await t.call(tok.krview, 'GET', `/api/compute/vcenters/${vc}`)).body;
+    let c = v.clusters.find((x) => x.name === 'prod');
+    assert.deepEqual(c.hosts.map((h) => [h.name, h.sec.issues.map((i) => `${i.key}:${i.level}`), h.sec.lockdown]), [['esx-a', [], '꺼짐'], ['esx-b', ['ssh:warn'], '꺼짐'], ['esx-c', [], '꺼짐']]);
+    assert.deepEqual([c.ntpDrift.common, c.ntpDrift.odd], ['10.0.0.1', ['esx-c']]);
+    const sec = v.checks.filter((k) => k.kind === 'secure');
+    assert.deepEqual(sec.map((k) => [k.level, k.host ?? null, k.deviceId ?? null]), [['warn', 'esx-b', ids['esx-b']], ['info', null, null]]);
+    assert.ok((await t.call(tok.krview, 'GET', '/api/compute/checks')).body.items.some((k) => k.kind === 'secure' && k.host === 'esx-b'));
+    // 물리 서버 한 대 — 값과 볼 것
+    const d = (await t.call(tok.krview, 'GET', `/api/compute/servers/${ids['esx-b']}`)).body;
+    assert.equal(d.host.security.values.sshRunning, '켜짐');
+    assert.ok(d.checks.some((k) => k.level === 'warn' && k.text === 'ESXi 보안 구성: SSH 켜짐 — 처음 수집 때부터. 작업이 끝났으면 끄세요.'));
+    // esx-b 는 끄고 esx-a 는 방금 켬 → esx-a 참고(작업 중), 전체 볼 것에서는 빠짐. 변경 기록에도 남는다.
+    assert.equal(await report([{ ...ok, sshRunning: true }, ok, { ...ok, ntpServers: ['10.9.9.9'] }], Date.now() + 1000), 200);
+    v = (await t.call(tok.krview, 'GET', `/api/compute/vcenters/${vc}`)).body;
+    c = v.clusters.find((x) => x.name === 'prod');
+    assert.deepEqual(c.hosts.map((h) => h.sec.issues.map((i) => `${i.key}:${i.level}`)), [['ssh:info'], [], []]);
+    assert.ok(!(await t.call(tok.krview, 'GET', '/api/compute/checks')).body.items.some((k) => k.kind === 'secure' && k.level === 'warn'));
+    const ch = t.db.prepare("SELECT device_id, old_value, new_value FROM config_changes WHERE field = 'sshRunning' ORDER BY device_id").all();
+    assert.deepEqual(ch.map((r) => [r.device_id, r.old_value, r.new_value]), [[ids['esx-a'], '꺼짐', '켜짐'], [ids['esx-b'], '켜짐', '꺼짐']]);
+    // 옛 엣지(보안 구성 없음) 보고는 값을 지우지 않는다
+    assert.equal(await report([{}, {}, {}], Date.now() + 2000), 200);
+    v = (await t.call(tok.krview, 'GET', `/api/compute/vcenters/${vc}`)).body;
+    assert.equal(v.clusters.find((x) => x.name === 'prod').hosts[0].sec.issues[0].key, 'ssh');
+  } finally { await t.close(); }
+});

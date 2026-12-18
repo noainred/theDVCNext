@@ -163,8 +163,9 @@ export class VcClient {
     try { await this.call(`<Logout xmlns="urn:vim25"><_this type="SessionManager">${esc(this.sc.sessionManager)}</_this></Logout>`); } catch { /* best effort */ }
   }
 
-  /** 컨테이너 뷰로 types 의 모든 개체를 찾고 specs 의 속성을 페이지 단위로 읽는다. */
-  async retrieve(specs) {
+  /** 컨테이너 뷰로 specs 종류의 모든 개체를 찾고 specs 의 속성을 페이지 단위로 읽는다 — 응답 원문(XML) 쪽들. 복합 값을 따로 읽어야 하는 호출(경보·호스트 구성)이 쓴다.
+   *  onPage 를 주면 쪽마다 넘기고 원문을 쌓지 않는다(VM 수만 대 응답을 한꺼번에 들고 있지 않게). */
+  async retrieveXml(specs, onPage = null) {
     const view = tag(await this.call(`<CreateContainerView xmlns="urn:vim25"><_this type="ViewManager">${esc(this.sc.viewManager)}</_this>`
       + `<container type="Folder">${esc(this.sc.rootFolder)}</container>${specs.map((s) => `<type>${s.type}</type>`).join('')}`
       + '<recursive>true</recursive></CreateContainerView>'), 'returnval');
@@ -175,12 +176,12 @@ export class VcClient {
       + `<objectSet><obj type="ContainerView">${esc(view)}</obj><skip>true</skip>`
       + '<selectSet xsi:type="TraversalSpec"><name>view</name><type>ContainerView</type><path>view</path><skip>false</skip></selectSet>'
       + '</objectSet></specSet>';
-    const objects = [];
+    const parts = [];
     try {
       let xml = await this.call(`<RetrievePropertiesEx xmlns="urn:vim25"><_this type="PropertyCollector">${pc}</_this>${specSet}`
         + `<options><maxObjects>${PAGE}</maxObjects></options></RetrievePropertiesEx>`);
       for (let page = 0; page < 1000; page += 1) {
-        objects.push(...parseObjects(xml));
+        if (onPage) onPage(xml); else parts.push(xml);
         const token = tag(xml, 'token');
         if (!token) break;
         xml = await this.call(`<ContinueRetrievePropertiesEx xmlns="urn:vim25"><_this type="PropertyCollector">${pc}</_this>`
@@ -189,6 +190,13 @@ export class VcClient {
     } finally {
       try { await this.call(`<DestroyView xmlns="urn:vim25"><_this type="ContainerView">${esc(view)}</_this></DestroyView>`); } catch { /* best effort */ }
     }
+    return parts;
+  }
+
+  /** 스칼라 속성만 — [{ type, ref, props }] */
+  async retrieve(specs) {
+    const objects = [];
+    await this.retrieveXml(specs, (xml) => { objects.push(...parseObjects(xml)); });
     return objects;
   }
 
@@ -205,32 +213,86 @@ export class VcClient {
 
   /** 개체 경보 상태 원문(XML) — 컨테이너 뷰로 types 의 triggeredAlarmState 와 이름을 읽는다. 페이지를 이어 받는다. */
   async alarmStatesXml(types) {
-    const view = tag(await this.call(`<CreateContainerView xmlns="urn:vim25"><_this type="ViewManager">${esc(this.sc.viewManager)}</_this>`
-      + `<container type="Folder">${esc(this.sc.rootFolder)}</container>${types.map((t) => `<type>${t}</type>`).join('')}`
-      + '<recursive>true</recursive></CreateContainerView>'), 'returnval');
-    if (!view) throw new VcError('컨테이너 뷰를 만들지 못했습니다.');
-    const pc = esc(this.sc.propertyCollector);
-    const specSet = '<specSet>' + types.map((t) => `<propSet><type>${t}</type><pathSet>name</pathSet><pathSet>triggeredAlarmState</pathSet></propSet>`).join('')
-      + `<objectSet><obj type="ContainerView">${esc(view)}</obj><skip>true</skip>`
-      + '<selectSet xsi:type="TraversalSpec"><name>view</name><type>ContainerView</type><path>view</path><skip>false</skip></selectSet></objectSet></specSet>';
-    const parts = [];
-    try {
-      let xml = await this.call(`<RetrievePropertiesEx xmlns="urn:vim25"><_this type="PropertyCollector">${pc}</_this>${specSet}<options><maxObjects>${PAGE}</maxObjects></options></RetrievePropertiesEx>`);
-      for (let page = 0; page < 1000; page += 1) {
-        parts.push(xml);
-        const token = tag(xml, 'token');
-        if (!token) break;
-        xml = await this.call(`<ContinueRetrievePropertiesEx xmlns="urn:vim25"><_this type="PropertyCollector">${pc}</_this><token>${esc(token)}</token></ContinueRetrievePropertiesEx>`);
-      }
-    } finally {
-      try { await this.call(`<DestroyView xmlns="urn:vim25"><_this type="ContainerView">${esc(view)}</_this></DestroyView>`); } catch { /* best effort */ }
-    }
-    return parts;
+    return this.retrieveXml(types.map((t) => ({ type: t, paths: ['name', 'triggeredAlarmState'] })));
   }
+
 }
 
 const HOST_PATHS = ['name', 'parent', 'runtime.connectionState', 'runtime.inMaintenanceMode', 'summary.hardware.cpuMhz', 'summary.hardware.numCpuCores', 'summary.hardware.memorySize', 'summary.quickStats.overallCpuUsage', 'summary.quickStats.overallMemoryUsage',
   'summary.config.product.version', 'summary.config.product.build', 'summary.hardware.vendor', 'summary.hardware.model'];
+// ESXi 보안 구성(0.13.0, conf.hostConfig !== false) — vSphere 보안 구성 가이드에서 API 로 읽을 수 있는 것만:
+//   서비스(SSH = TSM-SSH · ESXi Shell = TSM · ntpd)의 실행 여부와 시작 정책, NTP 서버 목록, 잠금 모드.
+//   매 수집마다 읽지 않고 30분에 한 번(호스트가 바뀌면 바로) 읽는다 — 서비스 목록은 호스트마다 수 KB 다.
+//   시간대(timeZone.key)를 함께 읽어 '날짜·시간 설정을 읽었는데 NTP 서버가 비었음' 과 '못 읽음' 을 가른다.
+const HOSTCFG_PATHS = ['config.lockdownMode', 'config.dateTimeInfo.timeZone.key', 'config.dateTimeInfo.ntpConfig.server', 'config.service.service'];
+const HOSTCFG_REFRESH_MS = 30 * 60000;
+const hostCfgCache = new Map(); // vCenter url → { at, refs(호스트 ref 문자열), byRef }
+export const _resetHostCfgCache = () => hostCfgCache.clear();
+const SERVICE_KEYS = { 'TSM-SSH': 'ssh', TSM: 'shell', ntpd: 'ntpd' };
+const MAX_NTP = 8;
+
+/** 호스트 구성 응답 → { 호스트 ref: { readable, lockdown, ntpServers, services:{ ssh|shell|ntpd: { running, policy } } } } — 선형 탐색만. */
+export function parseHostConfig(xml) {
+  const out = {};
+  const objRe = /<objects>([\s\S]*?)<\/objects>/g;
+  let m;
+  while ((m = objRe.exec(xml))) {
+    const body = m[1];
+    const obj = /<obj type="HostSystem">([^<]*)<\/obj>/.exec(body);
+    if (!obj) continue;
+    const seg = (name) => {
+      const i = body.indexOf(`<name>${name}</name>`);
+      if (i < 0) return null;
+      const e = body.indexOf('</propSet>', i);
+      return body.slice(i, e < 0 ? body.length : e);
+    };
+    const lock = seg('config.lockdownMode');
+    const lockVal = lock ? /<val[^>]*>([^<]{1,40})<\/val>/.exec(lock)?.[1] ?? null : null;
+    const tz = seg('config.dateTimeInfo.timeZone.key');
+    const ntpSeg = seg('config.dateTimeInfo.ntpConfig.server');
+    let ntpServers = null;
+    if (ntpSeg) {
+      ntpServers = [];
+      const re = /<string>([^<]{1,255})<\/string>/g;
+      let x;
+      while ((x = re.exec(ntpSeg)) && ntpServers.length < MAX_NTP) { const v = unesc(x[1]).trim().slice(0, 128); if (v) ntpServers.push(v); }
+    } else if (tz) ntpServers = []; // 날짜·시간 설정은 읽었는데 서버 목록 속성이 없음 = 서버 없음
+    const services = {};
+    const svcSeg = seg('config.service.service');
+    if (svcSeg) {
+      let i = 0;
+      for (let n = 0; n < 200; n += 1) {
+        const a = svcSeg.indexOf('<HostService>', i);
+        if (a < 0) break;
+        const b = svcSeg.indexOf('</HostService>', a);
+        const one = svcSeg.slice(a, b < 0 ? svcSeg.length : b);
+        i = b < 0 ? svcSeg.length : b + 14;
+        const key = /<key>([^<]{1,64})<\/key>/.exec(one)?.[1];
+        const name = key ? SERVICE_KEYS[key] : null;
+        if (!name) continue;
+        const running = /<running>(true|false)<\/running>/.exec(one)?.[1];
+        services[name] = { running: running === 'true' ? true : running === 'false' ? false : null, policy: /<policy>([^<]{1,16})<\/policy>/.exec(one)?.[1] ?? null };
+      }
+    }
+    out[obj[1]] = { readable: !!svcSeg, lockdown: lockVal, ntpServers, services };
+  }
+  return out;
+}
+
+/** 읽은 구성 → 보고 inventory 에 얹을 값(순수 함수). 못 읽은 항목은 넣지 않는다(중앙이 이전 값을 그대로 둔다). */
+export function hostConfigInventory(c) {
+  if (!c) return {};
+  const o = {};
+  for (const k of ['ssh', 'shell', 'ntpd']) {
+    const sv = c.services?.[k];
+    if (sv?.running === true || sv?.running === false) o[`${k}Running`] = sv.running;
+    if (k !== 'ntpd' && sv?.policy) o[`${k}Policy`] = sv.policy;
+  }
+  if (Array.isArray(c.ntpServers)) o.ntpServers = c.ntpServers;
+  if (c.lockdown) o.lockdown = c.lockdown;
+  return o;
+}
+
 // VM 목록(conf.vms !== false) — 이름·전원·호스트·크기·게스트·Tools·디스크·경보 상태·스냅숏(만든 시각) ·
 // 그 순간 사용률(0.10.0+, 켜진 VM 만): CPU = quickStats.overallCpuUsage(MHz) ÷ (vCPU × 호스트 코어 MHz), 메모리 = quickStats.guestMemoryUsage(활성 메모리 MB) ÷ 설정 메모리.
 // 활성 메모리는 vCenter 가 표본으로 추정한 값이라 게스트 OS 가 실제로 쓰는 양보다 낮게 나올 수 있다(중앙 화면에 그렇게 적는다).
@@ -558,7 +620,7 @@ export async function collectVcenter(conf, { deadlineMs = 120000 } = {}) {
     return await Promise.race([(async () => {
       await c.login();
       try {
-        const sum = { version: c.sc.version, build: c.sc.build, ...summarize(await c.retrieve(specsFor({ vms: conf.vms !== false }))), perf: null, perfError: null, clusterList: null, clusterError: null, alarmList: null, alarmError: null };
+        const sum = { version: c.sc.version, build: c.sc.build, ...summarize(await c.retrieve(specsFor({ vms: conf.vms !== false }))), perf: null, perfError: null, clusterList: null, clusterError: null, alarmList: null, alarmError: null, hostConfigError: null };
         if (conf.clusters !== false) {
           try {
             const parents = [...new Set(sum.hosts.map((h) => h.parent).filter(Boolean))].sort().join(',');
@@ -574,6 +636,24 @@ export async function collectVcenter(conf, { deadlineMs = 120000 } = {}) {
             clusterCache.delete(conf.url);
             sum.clusterList = null;
             sum.clusterError = String(e.message).slice(0, 120);
+          }
+        }
+        if (conf.hostConfig !== false) {
+          try {
+            const live = sum.hosts.filter((h) => h.connection === 'connected');
+            const refs = live.map((h) => h.ref).sort().join(',');
+            let cached = hostCfgCache.get(conf.url);
+            if (!cached || Date.now() - cached.at > HOSTCFG_REFRESH_MS || cached.refs !== refs) {
+              const byRef = {};
+              if (live.length) await c.retrieveXml([{ type: 'HostSystem', paths: HOSTCFG_PATHS }], (xml) => { Object.assign(byRef, parseHostConfig(xml)); });
+              cached = { at: Date.now(), refs, byRef };
+              hostCfgCache.set(conf.url, cached);
+            }
+            for (const h of live) Object.assign(h.inventory, hostConfigInventory(cached.byRef[h.ref]));
+          } catch (e) {
+            if (c.aborted) throw e;
+            hostCfgCache.delete(conf.url);
+            sum.hostConfigError = String(e.message).slice(0, 120);
           }
         }
         if (conf.alarms !== false) {

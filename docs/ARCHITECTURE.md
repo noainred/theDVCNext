@@ -819,6 +819,13 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
   7일 넘었거나 변경 기록이 없으면(처음 수집 때부터 섞임) 주의(kind `build`). 같은 클러스터 호스트는 보통 같은 빌드로 맞춥니다(vLCM 이미지로 관리하면 클러스터에 이미지 하나).
   응답: 클러스터 `build`({ mixed, groups, unknown, newest, behind, behindCount, days, level }), 호스트 `esxi`({version, build})·`buildBehind`. 화면: 클러스터 칩 'ESXi 빌드 N종'(진행 중이면 '· 업그레이드 중'),
   호스트 칸 '빌드 뒤처짐'. 법인 전체 버전 분포(#22 `versionSpread`)는 장비 종류 단위라 클러스터 섞임을 따로 짚지 않습니다.
+- ESXi 보안 구성 점검(#157, 엣지 0.13.0 · `compute/hostSecurity.js` — 판정 하나): vSphere 보안 구성 가이드 중 API 로 읽히는 것만 봅니다 — SSH·ESXi Shell 은 평소 꺼 둔다,
+  NTP 서버가 있고 NTP 서비스가 돈다. 잠금 모드는 조직마다 달라 값만 보입니다. 엣지가 읽은 값은 `inventory` → 구성(`device_config`)에 '켜짐/꺼짐'·'부팅 때 시작/수동/방화벽 포트 따라'·NTP 서버
+  (정렬, 빈 목록 = '없음')·잠금 모드 '꺼짐/일반/엄격' 으로 저장되고, 바뀌면 구성 변경 기록(`config_changes`)에 남습니다(추이 표시·사건 직전 변경·장비 타임라인에도 그대로).
+  SSH·Shell 이 켜진 지 24시간 안이면 작업 중으로 보고 참고(info), 넘었거나 언제 켰는지 모르면(처음 수집 때부터) 주의, 시작 정책이 '부팅 때 시작' 이면 시간과 상관없이 주의.
+  NTP 서버 '없음' 은 PTP 로 맞추는 호스트면 오탐일 수 있어 문구에 적습니다. 클러스터 안 NTP 서버 설정이 갈리면(다수와 다른 호스트) 참고.
+  볼 것은 클러스터마다 종류별 한 줄(kind `secure`, 한 대면 host·deviceId → 물리 서버 화면). 응답: 호스트 `sec`({ issues, lockdown, ntpServers }), 클러스터 `ntpDrift`,
+  물리 서버 한 대 `host.security`({ values, issues }). 화면: 클러스터 칩 '보안 구성 N대'·'NTP 설정 N가지', 호스트 칸 배지(첫 항목 + 나머지 수), 물리 서버 '구성·보안·수명' 줄.
 
 ## 서비스 (`server/src/service/`, 컴퓨팅 › 서비스 `#/compute/services`)
 

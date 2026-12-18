@@ -7,6 +7,7 @@ import { deviceBaselines } from '../baseline/baselines.js';
 import { servicesForDevices } from '../service/impact.js';
 import { vmServiceMatcher } from '../service/services.js';
 import { KIND_LABEL } from '../edge/events.js';
+import { hostSecurityOf, SECURE_SINCE_FIELDS } from './hostSecurity.js';
 
 const DAY = 86400000;
 const EVENT_DAYS = 14;
@@ -72,8 +73,14 @@ export function serverDetail(db, dev, at = Date.now()) {
     const on = vms.filter((v) => v.power === 'on');
     const vcpuOn = on.reduce((a, v) => a + (v.cpu || 0), 0);
     const memMbOn = on.reduce((a, v) => a + (v.memMb || 0), 0);
+    // 보안 구성(엣지 0.13.0) — 가상화 화면과 같은 판정. 읽은 적이 없으면 null
+    let cfg = null;
+    try { cfg = JSON.parse(db.prepare('SELECT data FROM device_config WHERE device_id = ?').get(dev.id)?.data || 'null'); } catch { cfg = null; }
+    const changed = Object.fromEntries(db.prepare('SELECT field, MAX(ts) AS ts FROM config_changes WHERE device_id = ? AND field IN (SELECT value FROM json_each(?)) GROUP BY field')
+      .all(dev.id, JSON.stringify(SECURE_SINCE_FIELDS)).map((r) => [r.field, r.ts]));
+    const sec = hostSecurityOf(cfg, changed, at);
     host = {
-      cluster: s.role.cluster, vcenterId: s.role.vcenterId, vcenter: s.role.vcenter,
+      cluster: s.role.cluster, vcenterId: s.role.vcenterId, vcenter: s.role.vcenter, security: sec.known ? { values: sec.values, issues: sec.issues } : null,
       cores: hj?.cores ?? null, memTotalMb: hj?.memTotalMb ?? null, connection: hj?.connection ?? null,
       vms, vmsOn: on.length, vcpuOn, memGbOn: Math.round(memMbOn / 1024),
       // 이 호스트만의 vCPU:코어 · 메모리 할당(켜진 VM 설정 합 ÷ 물리) — 클러스터 과할당과 같은 식, 못 읽으면 null
@@ -102,6 +109,10 @@ export function serverDetail(db, dev, at = Date.now()) {
   const open = events.filter((e) => !e.endedAt);
   if (open.length) add(open.some((e) => e.kind === 'down' || e.kind === 'hardware') ? 'bad' : 'warn', `열린 이벤트 ${open.length}건: ${[...new Set(open.map((e) => e.kindLabel))].join(', ')}.`);
   if (host && host.vmsOn && services.length) add('info', `이 호스트가 멈추면 영향받는 서비스: ${services.map((x) => x.name).join(', ')} (켜진 VM ${host.vmsOn}대).`);
+  for (const i of host?.security?.issues || []) {
+    const tail = i.key === 'ssh' || i.key === 'shell' ? (i.level === 'warn' ? '. 작업이 끝났으면 끄세요' : '. 작업 중으로 보입니다') : '';
+    add(i.level, `ESXi 보안 구성: ${i.text}${tail}.`);
+  }
   const recent = (logs || []).filter((l) => l.severity === 'critical' && l.at !== null && l.at >= at - LOG_RECENT_MS);
   if (recent.length) add('warn', `BMC 하드웨어 기록 — 최근 7일 위험 ${recent.length}건: ${recent[0].message || recent[0].msgId || '(내용 없음)'}`);
   const rank = { bad: 0, warn: 1, info: 2 };

@@ -4,11 +4,24 @@ const STEP = 5 * 60000;
 
 // 버전 분포·버전 기준선을 볼 수 있게 — 호스트 셋 중 하나는 한 단계 낮은 빌드(합성 값, 실제 배포 현황이 아님).
 const ESXI = [['8.0.3', '24022510'], ['8.0.2', '22380479']];
+// 데모 ESXi 보안 구성(엣지 0.13.0 모양) — 대부분 SSH·Shell 꺼짐·NTP 2대. us-iad1-esx-02 SSH 켜짐, kr-icn1-esx-05 SSH 부팅 때 시작,
+// pl-waw1-esx-04 NTP 서버 없음, us-sjc1-esx-03 NTP 서비스 멈춤, kr-pus1-esx-02 NTP 서버가 다른 호스트와 다름(클러스터 'NTP 설정 2가지').
+function securityOf(name, seed, i) {
+  const cc = name.slice(0, 2);
+  const sshOn = (seed === 1 && i === 2) || (seed === 0 && i === 5);
+  return {
+    sshRunning: sshOn, sshPolicy: seed === 0 && i === 5 ? 'on' : 'off', shellRunning: false, shellPolicy: 'off',
+    ntpdRunning: !(seed === 1 && i === 15),
+    ntpServers: seed === 2 && i === 4 ? [] : seed === 0 && i === 14 ? ['10.20.0.123'] : [`ntp1.${cc}.corp.local`, `ntp2.${cc}.corp.local`],
+    lockdown: seed === 0 ? 'lockdownNormal' : 'lockdownDisabled',
+  };
+}
+
 function inventoryOf(name, seed, i) {
   if (name.includes('-esx-')) {
     // 둘째 법인 첫 데이터센터 prod 의 esx-03·04 만 옛 빌드 — 클러스터 빌드 섞임(가상화 화면 'ESXi 빌드 2종') 데모
     const [v, b] = ESXI[seed === 1 && (i === 3 || i === 4) ? 1 : 0];
-    return { esxiVersion: v, esxiBuild: b, hwVendor: 'Dell Inc.', hwModel: 'PowerEdge R750' };
+    return { esxiVersion: v, esxiBuild: b, hwVendor: 'Dell Inc.', hwModel: 'PowerEdge R750', ...securityOf(name, seed, i) };
   }
   if (name.includes('-vc-')) return { vcVersion: '8.0.3', vcBuild: seed === 2 ? '23319993' : '24091160' };
   return null;
