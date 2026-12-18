@@ -86,6 +86,11 @@ CENTRAL_URL=https://dvc.example.com AGENT_TOKEN=dvce_xxx node edge/agent.js
   호스트의 `OptionManager.QueryOptions` 로 읽어 `inventory` 에 싣습니다(읽기 — 호스트 System.Read, 읽기 전용 계정이면 됩니다). 호스트마다 이름 다섯 번 호출이라
   한 수집에 16대까지, 30분 넘은 호스트부터 돌아가며 읽습니다. 없는 이름(옛 ESXi)은 그 값만 빼고, 권한 없음이면 그 vCenter 는 6시간 쉽니다.
   끄려면 항목에 `"hostAdvanced": false`(`"hostConfig": false` 면 함께 꺼짐). 실제 vCenter 로는 아직 시험하지 않았습니다(가짜 SOAP 응답으로만 확인).
+- **분산 포트그룹**(엣지 0.23.0): vCenter 의 `DistributedVirtualPortgroup` 이름·분산 스위치(`config.distributedVirtualSwitch` → 스위치 이름)·기본 포트 설정(`config.defaultPortConfig`)을
+  읽어 VLAN(태그 하나 `VlanIdSpec` · 트렁크 범위 `TrunkVlanSpec` · 사설 VLAN `PvlanSpec`)과 보안 정책(무차별 모드·MAC 주소 변경·위조 전송 — `macManagementPolicy`(6.7+) 먼저,
+  없으면 사용 중단 표시가 붙은 `securityPolicy`)을 vCenter 장비 보고의 `dvPortgroups` 로 보냅니다. VLAN 은 하위 형 속성이라 경로로 바로 집지 않고 기본 포트 설정을 통째로 읽습니다.
+  업링크 포트그룹(태그 `SYSTEM/DVS.UPLINKPG`)은 뺍니다. 30분마다 읽고 읽은 회차에만 싣습니다(목록이 클 수 있어 매 보고에 되풀이하지 않음). 최대 2,000개.
+  끄려면 항목에 `"dvPortgroups": false`. ESXi 에 직접 붙은 설정(`apiType` HostAgent)에서는 읽지 않습니다. 실제 vCenter 로는 아직 시험하지 않았습니다(가짜 SOAP 응답으로만 확인).
 
 - **재부팅 필요·부팅 시각**(엣지 0.14.0): 연결된 호스트의 `summary.rebootRequired`(패치·구성이 재부팅 뒤 적용)와 `runtime.bootTime` 을 매 수집 호스트 장비 보고의 `inventory` 에 싣습니다.
   중앙은 부팅 시각이 바뀌면 재부팅으로 기록합니다. 따로 켤 설정은 없습니다. 실제 vCenter 로는 아직 시험하지 않았습니다(가짜 응답으로만 확인).

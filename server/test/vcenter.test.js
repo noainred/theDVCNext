@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { startServer, seed } from './_helpers.js';
-import { parseObjects, summarize, collectVcenter, _resetAdvCache } from '../../edge/vcenter.js';
+import { parseObjects, summarize, collectVcenter, _resetAdvCache, _resetDvpgCache } from '../../edge/vcenter.js';
 import { runOnce } from '../../edge/agent.js';
 
 const obj = (type, ref, props) => `<objects><obj type="${type}">${ref}</obj>${Object.entries(props)
@@ -23,6 +23,16 @@ const PAGE2 = [
   obj('Datastore', 'ds-1', { 'summary.capacity': 1000, 'summary.freeSpace': 250, 'summary.accessible': 'true' }),
   obj('Datastore', 'ds-2', { 'summary.capacity': 1000, 'summary.freeSpace': '', 'summary.accessible': 'true' }),
 ].join('');
+
+const dvpg = (ref, name, vlan, sec, tags = '') => `<objects><obj type="DistributedVirtualPortgroup">${ref}</obj>`
+  + `<propSet><name>config.defaultPortConfig</name><val xsi:type="VMwareDVSPortSetting"><blocked><inherited>false</inherited><value>false</value></blocked>${vlan}${sec}</val></propSet>`
+  + '<propSet><name>config.distributedVirtualSwitch</name><val type="VmwareDistributedVirtualSwitch" xsi:type="ManagedObjectReference">dvs-21</val></propSet>'
+  + `<propSet><name>name</name><val xsi:type="xsd:string">${name}</val></propSet><propSet><name>tag</name><val xsi:type="ArrayOfTag">${tags}</val></propSet></objects>`;
+const MM = (p, f) => `<macManagementPolicy><inherited>false</inherited><allowPromiscuous>${p}</allowPromiscuous><macChanges>false</macChanges><forgedTransmits>${f}</forgedTransmits><macLearningPolicy><inherited>false</inherited><enabled>false</enabled></macLearningPolicy></macManagementPolicy>`;
+const DVPG_XML = dvpg('dvportgroup-1', 'dvpg-app-v120', '<vlan xsi:type="VmwareDistributedVirtualSwitchVlanIdSpec"><inherited>false</inherited><vlanId>120</vlanId></vlan>', MM('true', 'false'))
+  + dvpg('dvportgroup-2', 'dvpg-trunk', '<vlan xsi:type="VmwareDistributedVirtualSwitchTrunkVlanSpec"><inherited>false</inherited><vlanId><start>100</start><end>199</end></vlanId><vlanId><start>300</start><end>300</end></vlanId></vlan>', MM('false', 'false'))
+  + dvpg('dvportgroup-3', 'DSwitch-Prod-DVUplinks-21', '<vlan xsi:type="VmwareDistributedVirtualSwitchTrunkVlanSpec"><inherited>false</inherited><vlanId><start>0</start><end>4094</end></vlanId></vlan>', '', '<Tag><key>SYSTEM/DVS.UPLINKPG</key></Tag>')
+  + '<objects><obj type="VmwareDistributedVirtualSwitch">dvs-21</obj><propSet><name>name</name><val xsi:type="xsd:string">DSwitch-Prod</val></propSet></objects>';
 
 function fakeVcenter({ hang = false } = {}) {
   const stats = { logins: 0, logouts: 0, destroyed: 0 };
@@ -111,6 +121,11 @@ function fakeVcenter({ hang = false } = {}) {
           + '<propSet><name>runtime.healthSystemRuntime.hardwareStatusInfo</name><val xsi:type="HostHardwareStatusInfo"><memoryStatusInfo xsi:type="HostHardwareElementInfo"><name>DIMM_A2</name><status><label>Yellow</label><summary>s</summary><key>Yellow</key></status></memoryStatusInfo></val></propSet>'
           + '</objects></returnval></RetrievePropertiesExResponse>');
       }
+      // 분산 포트그룹(0.23.0) — VLAN 120(무차별 모드 허용, macManagementPolicy) · 트렁크 · 업링크(빠짐) + 분산 스위치 이름
+      if (body.includes('RetrievePropertiesEx') && body.includes('<pathSet>config.defaultPortConfig</pathSet>')) {
+        stats.dvpgReads = (stats.dvpgReads || 0) + 1;
+        return ok(`<RetrievePropertiesExResponse><returnval>${DVPG_XML}</returnval></RetrievePropertiesExResponse>`);
+      }
       if (body.includes('RetrievePropertiesEx') && body.includes('<type>ClusterComputeResource</type>')) {
         stats.clusterReads = (stats.clusterReads || 0) + 1;
         return ok(`<RetrievePropertiesExResponse><returnval>${obj('ClusterComputeResource', 'domain-c1', { name: 'kr-prod', 'configuration.dasConfig.enabled': 'true', 'configuration.drsConfig.enabled': 'true' })}</returnval></RetrievePropertiesExResponse>`);
@@ -148,7 +163,13 @@ test('수집 — 로그인·페이지 이어 받기·뷰 정리·로그아웃', 
   assert.equal(r.version, '8.0.2');
   assert.equal(r.hostCount, 2);
   assert.equal(r.vms, 2);
-  assert.equal(vc.stats.destroyed, 7); // 기본 뷰 + 클러스터 뷰 + 호스트 구성 뷰 + 호스트 NIC 뷰 + 호스트 스토리지 경로 뷰 + 호스트 센서 뷰 + 경보 뷰
+  assert.equal(vc.stats.destroyed, 8); // 기본 뷰 + 클러스터 뷰 + 호스트 구성 뷰 + 호스트 NIC 뷰 + 호스트 스토리지 경로 뷰 + 호스트 센서 뷰 + 분산 포트그룹 뷰 + 경보 뷰
+  // 분산 포트그룹(0.23.0) — 업링크 포트그룹은 빠지고, 스위치 참조는 이름으로, 보안 정책은 macManagementPolicy
+  assert.deepEqual(r.dvPortgroups.list, [
+    { name: 'dvpg-app-v120', dvs: 'DSwitch-Prod', vlan: { type: 'vlan', id: 120 }, sec: { promiscuous: true, macChanges: false, forged: false } },
+    { name: 'dvpg-trunk', dvs: 'DSwitch-Prod', vlan: { type: 'trunk', ranges: [[100, 199], [300, 300]] }, sec: { promiscuous: false, macChanges: false, forged: false } },
+  ]);
+  assert.deepEqual([typeof r.dvPortgroups.readAt, r.dvpgError], ['number', null]);
   // 하드웨어 센서(0.21.0) — 연결된 host-1 만
   assert.deepEqual([r.hosts[0].sensors.total, r.hosts[0].sensors.green, r.hosts[0].sensors.red, r.hosts[0].sensors.problems.map((x) => x.name), r.hosts[0].sensors.parts, r.hosts[1].sensors, r.hostSensorsError],
     [2, 1, 1, ['PS2 AC lost'], [{ part: 'memory', name: 'DIMM_A2', state: 'yellow' }], undefined, null]);
@@ -171,12 +192,14 @@ test('수집 — 로그인·페이지 이어 받기·뷰 정리·로그아웃', 
   assert.deepEqual([r.perf.cpuReadyPct, r.perf.diskLatencyMs], [2, 12]); // 연결된 host-1 만 질의
   assert.equal(r.hosts.find((h) => h.name === 'kr-esx-02').perf, null);
   assert.equal(r.perfError, null);
-  await collectVcenter({ url: vc.url, username: 'svc', password: 'Good&Pass' });
+  const again = await collectVcenter({ url: vc.url, username: 'svc', password: 'Good&Pass' });
+  assert.equal(again.dvPortgroups, null);
   assert.equal(vc.stats.counterReads, 1); // 카운터 목록은 vCenter 별로 한 번만 읽는다
   assert.equal(vc.stats.clusterReads, 1); // 클러스터 설정도 30분 안에는 다시 읽지 않는다(호스트 소속이 그대로면)
   assert.equal(vc.stats.hostCfgReads, 1); // 호스트 보안 구성도 30분 캐시
   assert.equal(vc.stats.advReads, 5); // 고급 설정도 호스트마다 30분 — 두 번째 수집은 다시 묻지 않는다
   assert.equal(vc.stats.hostNetReads, 1); // 호스트 NIC 도 10분 캐시
+  assert.equal(vc.stats.dvpgReads, 1); // 분산 포트그룹은 30분 캐시 — 읽은 회차에만 싣는다
   assert.deepEqual([vc.stats.alarmReads, vc.stats.alarmNameReads], [2, 1]); // 경보 상태는 매번, 이름은 1시간 캐시
   // 권한 없음(NoPermission) — 이번 수집은 오류만 적고 구성은 그대로, 그 vCenter 는 6시간 다시 묻지 않는다
   _resetAdvCache(); vc.stats.advDenied = true;
@@ -210,6 +233,7 @@ test('엣지 실행 — vCenter·ESXi 호스트 장비에 반영, 인증 실패�
   process.env.TEST_VC_PW = 'Good&Pass';
   const env = { CENTRAL_URL: t.base, AGENT_TOKEN: token, VCENTERS_FILE: file, PROBE_TIMEOUT_MS: '300' };
   const log = console.log; console.log = () => {};
+  _resetDvpgCache();
   try {
     const before = vc.stats.logins;
     await runOnce(env);
@@ -230,6 +254,9 @@ test('엣지 실행 — vCenter·ESXi 호스트 장비에 반영, 인증 실패�
   const m = (await t.call(tok.krview, 'GET', `/api/corps/${kr.id}/devices/${by['kr-esx-01'].id}/metrics?range=1h`)).body;
   assert.equal(m.summary.latency.max, 12); // 추이에도 쌓인다
   assert.equal(by['kr-vc-bad'].live.state, 'unknown');
+  // 분산 포트그룹 — vCenter 장비 한 줄로 중앙에 쌓임(엣지 0.23.0)
+  const dv = t.db.prepare('SELECT data FROM vcenter_dvpg WHERE device_id = ?').get(by['kr-vc-01'].id);
+  assert.deepEqual(JSON.parse(dv.data).map((p) => [p.name, p.vlan.type]), [['dvpg-app-v120', 'vlan'], ['dvpg-trunk', 'trunk']]);
   assert.match(by['kr-vc-bad'].live.detail, /인증 실패/);
   // 유지보수 모드 — 엣지가 읽은 '거짓' 은 기록을 지우고, 못 읽은 호스트(kr-esx-02)는 건드리지 않는다
   const ins = t.db.prepare('INSERT INTO host_maintenance (device_id, corp_id, since, seen_at) VALUES (?, ?, 1, 1)');

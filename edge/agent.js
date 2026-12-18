@@ -37,7 +37,7 @@ import { runConnTest } from './conntest.js';
 import { ensureSyslogListener } from './syslog.js';
 import { collectSnmp } from './snmp.js';
 
-export const VERSION = '0.22.0';
+export const VERSION = '0.23.0';
 
 /** '10.0.0.1' · 'host:8443' · '[fe80::1]:443' · 'https://vc.local/ui' → { host, port } */
 export function parseAddress(addr, defaultPort = 443) {
@@ -338,8 +338,9 @@ export async function collectVcenters(config, vcFile, { concurrency = 4, deadlin
       if (s.hostPathsError) notes.push(`호스트 스토리지 경로 못 읽음: ${s.hostPathsError}`);
       if (s.hostSensorsError) notes.push(`호스트 하드웨어 센서 못 읽음: ${s.hostSensorsError}`);
       if (s.appliance?.error) notes.push(`어플라이언스 상태 못 읽음: ${s.appliance.error}`);
+      if (s.dvpgError) notes.push(`분산 포트그룹 못 읽음: ${s.dvpgError}`);
       out[v.device] = { name: v.device, state: 'up', detail: notes.join(' · ').slice(0, 200), cpu: s.cpu, memory: s.memory, disk: s.disk, perf: s.perf,
-        inventory: { vcVersion: s.version || null, vcBuild: s.build || null }, ...(s.datastoreList ? { datastores: s.datastoreList } : {}), ...(s.clusterList ? { clusters: s.clusterList } : {}), ...(s.alarmList ? { alarms: s.alarmList } : {}), ...(s.appliance ? { appliance: s.appliance } : {}) };
+        inventory: { vcVersion: s.version || null, vcBuild: s.build || null }, ...(s.datastoreList ? { datastores: s.datastoreList } : {}), ...(s.clusterList ? { clusters: s.clusterList } : {}), ...(s.alarmList ? { alarms: s.alarmList } : {}), ...(s.appliance ? { appliance: s.appliance } : {}), ...(s.dvPortgroups ? { dvPortgroups: s.dvPortgroups } : {}) };
       for (const h of s.hosts) {
         const dev = known.get(h.name);
         if (!dev || dev.type !== 'esxi_host') continue;

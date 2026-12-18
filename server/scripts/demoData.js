@@ -240,6 +240,20 @@ function maintHostOf(names, seed) {
 
 
 /** names 의 장비마다 보고 한 줄. end 는 '지금' 기준(장애 구간 계산용). */
+// 분산 포트그룹(엣지 0.23.0 모양) — VM 이 쓰는 dvpg-* 의 VLAN(이름의 v 뒤 숫자) · 보안 정책 모두 거부가 기본.
+//   us-sjc1: dvpg-app-v120 무차별 모드 허용(패킷 캡처하려고 켜 둔 채 — 켜진 VM 이 붙어 있어 주의) ·
+//   kr-icn1: dvpg-lab-trunk 트렁크 0-4094 세 정책 모두 허용(중첩 ESXi 실습망, VM 없음 — 참고) · pl-waw1: dvpg-dmz-pvlan PVLAN 301.
+function dvPortgroupsOf(name, seed, vi, at) {
+  const dvs = `dvs-${name.split('-vc-')[0]}`;
+  const shut = { promiscuous: false, macChanges: false, forged: false };
+  const one = (n, vlan, sec = shut) => ({ name: n, dvs, vlan, sec });
+  const list = [['dvpg-web-v110', 110], ['dvpg-app-v120', 120], ['dvpg-db-v130', 130], ['dvpg-dev-v200', 200], ['dvpg-backup-v900', 900]]
+    .map(([n, id]) => one(n, { type: 'vlan', id }, seed === 1 && vi === 1 && n === 'dvpg-app-v120' ? { ...shut, promiscuous: true } : shut));
+  if (seed === 0 && vi === 0) list.push(one('dvpg-lab-trunk', { type: 'trunk', ranges: [[0, 4094]] }, { promiscuous: true, macChanges: true, forged: true }));
+  if (seed === 2 && vi === 0) list.push(one('dvpg-dmz-pvlan', { type: 'pvlan', id: 301 }));
+  return { readAt: at, list: list.sort((a, b) => (a.name < b.name ? -1 : 1)) };
+}
+
 export function demoDevices(names, seed, at, end = at, { outage = true } = {}) {
   const hour = new Date(at).getUTCHours() + new Date(at).getUTCMinutes() / 60;
   const maintHost = maintHostOf(names, seed);
@@ -268,6 +282,7 @@ export function demoDevices(names, seed, at, end = at, { outage = true } = {}) {
       ...(name.includes('-vc-') && !down ? { clusters: clustersOf(name, seed, names.filter((n) => n.includes('-vc-')).indexOf(name), names, at) } : {}),
       ...(name.includes('-vc-') && !down ? { alarms: alarmsOf(name, seed, names.filter((n) => n.includes('-vc-')).indexOf(name), at) } : {}),
       ...(name.includes('-vc-') && !down ? { appliance: applianceOf(seed, names.filter((n) => n.includes('-vc-')).indexOf(name), at) } : {}),
+      ...(name.includes('-vc-') && !down ? { dvPortgroups: dvPortgroupsOf(name, seed, names.filter((n) => n.includes('-vc-')).indexOf(name), at) } : {}),
     };
   });
 }

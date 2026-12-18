@@ -6,6 +6,7 @@ import { balanceOf, balanceText } from '../cluster/balance.js';
 import { vcenterDatastores, DEFAULT_DATASTORE_PCT } from '../datastore/datastores.js';
 import { flagsOf, LIFE_FLAGS, osEolCounts, netsOf, BAD_CONN, CONN_TEXT, vmSignalCounts } from '../vms/vms.js';
 import { networkSummary } from '../vms/networks.js';
+import { dvpgMap, dvpgChecks } from '../hostnet/dvpg.js';
 import { getAlerting } from '../settings.js';
 import { MAINT_FRESH_MS, maintCountsByCorp } from '../hostmaint/hostmaint.js';
 import { loadStatusMap } from '../edge/status.js';
@@ -248,11 +249,13 @@ export function vcenterView(db, vc, at = Date.now()) {
   }));
   // 어플라이언스 상태(엣지 0.15.0+, appliance/appliance.js) — 못 받았으면 null
   const app = applianceOf(db, vc.id);
-  return { clusters: out, datastores, dsPct: DEFAULT_DATASTORE_PCT, networks: networkSummary(rows, pgVlans(nicRows, at)), vmSync: sync ? { reportedAt: sync.reported_at, count: sync.count } : null, appliance: applianceView(app, at),
-    checks: vcenterChecks(out, rows, sync, at, datastores, app), totals: { vms: rows.length, vmsOn, hosts: placed.size } };
+  // 분산 포트그룹(엣지 0.23.0+, hostnet/dvpg.js) — VLAN·분산 스위치·보안 정책. 못 받았거나 오래됐으면 null(모름)
+  const dvpg = dvpgMap(db, vc.id, at);
+  return { clusters: out, datastores, dsPct: DEFAULT_DATASTORE_PCT, networks: networkSummary(rows, pgVlans(nicRows, at), dvpg), vmSync: sync ? { reportedAt: sync.reported_at, count: sync.count } : null, appliance: applianceView(app, at),
+    checks: vcenterChecks(out, rows, sync, at, datastores, app, dvpg), totals: { vms: rows.length, vmsOn, hosts: placed.size } };
 }
 
-/** 표준 포트그룹 이름 → VLAN 집합(받은 지 60분 안인 호스트, 아는 VLAN 만) — 네트워크 칸에 VLAN 을 붙인다. 분산 포트그룹 VLAN 은 아직 읽지 않는다. */
+/** 표준 포트그룹 이름 → VLAN 집합(받은 지 60분 안인 호스트, 아는 VLAN 만) — 네트워크 칸에 VLAN 을 붙인다. 분산 포트그룹 VLAN 은 hostnet/dvpg.js. */
 function pgVlans(nicRows, at) {
   const out = new Map();
   for (const r of nicRows.values()) {
@@ -287,8 +290,14 @@ export function memReclaimOf(h) {
 }
 
 /** '이 vCenter 에서 볼 것' — 나쁜 것 먼저. 판정은 클러스터·VM·어플라이언스 모듈 결과를 그대로 모은다. */
-function vcenterChecks(clusters, rows, sync, at, datastores = [], app = null) {
+function vcenterChecks(clusters, rows, sync, at, datastores = [], app = null, dvpg = null) {
   const out = [...applianceChecks(app, at)];
+  // 보안 정책을 허용한 분산 포트그룹 — 붙은 켜진 VM 수(VM 목록 nets)로 주의·참고를 가른다
+  if (dvpg) {
+    const usage = new Map();
+    for (const r of rows) if (r.power === 'on') for (const n of new Set(netsOf(r.nets) || [])) usage.set(n, (usage.get(n) || 0) + 1);
+    out.push(...dvpgChecks(dvpg, usage));
+  }
   for (const c of clusters) {
     if (c.key === null) continue;
     // over·tight 는 CPU·메모리 중 나쁜 쪽으로 정해진다(clusterCapacity) — 글도 그 자원으로
