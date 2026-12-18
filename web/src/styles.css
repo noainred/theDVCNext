@@ -279,3 +279,19 @@ a.badge-link { text-decoration: none; }
 .pick-results button { display: flex; gap: 8px; width: 100%; border: 0; border-radius: 0; text-align: left; padding: 5px 8px; min-width: 0; }
 .pick-results button:hover { background: #eef4ff; }
 @media (max-width: 520px) { .dash-grid { grid-template-columns: minmax(0, 1fr); } }
+/* 장비 상태 지도 */
+.hm-bar select, .hm-bar input { font-size: 13px; }
+.hm-legend { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; font-size: 12px; margin-bottom: 12px; }
+.hm-ramp { display: inline-block; width: 140px; height: 10px; border-radius: 3px; }
+.hm-key { display: inline-flex; gap: 5px; align-items: center; }
+.hm-grid { display: flex; flex-wrap: wrap; gap: 3px; }
+.hm-cell { display: inline-block; width: 18px; height: 18px; border-radius: 3px; box-sizing: border-box; border: 1px solid transparent; background: #e5e7eb; }
+.hm-legend .hm-cell { width: 12px; height: 12px; }
+.hm-cell.empty { background: #fff; border-color: #d0d5dd; }
+.hm-cell.down { background: #d92d20; }
+.hm-cell.stale { background: repeating-linear-gradient(135deg, #98a2b3 0 2px, #e4e7ec 2px 5px); }
+.hm-cell.breach { border: 2px solid #dc6803; }
+a.hm-cell:hover, a.hm-cell:focus { outline: 2px solid #101828; outline-offset: 1px; }
+.hm-tip { min-width: 180px; }
+.hm-warn { color: #b54708; }
+.hm-bad { color: #b42318; }

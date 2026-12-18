@@ -20,6 +20,7 @@ npm run install:all
 npm run build     # 웹 화면 빌드
 npm run demo      # 데모 DB 생성(법인 3곳·장비 72대·지난 24시간 지표, 합성 값). DB 가 이미 있으면 멈춥니다.
 npm start         # http://localhost:8080
+npm run demo:live # (다른 창에서) 1분마다 데모 보고를 보냅니다. 안 켜면 15분 뒤부터 장비가 '보고 끊김' 으로 보입니다.
 ```
 
 데모 계정(체험용 — 실제 운영에 쓰지 마세요): 중앙 관리자 `admin` / `AdminPass123` ·

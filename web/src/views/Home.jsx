@@ -33,7 +33,7 @@ export default function Home({ me, views = [], onViewsChange = () => {} }) {
           <h2>{central ? '글로벌 현황' : '내 법인 현황'}</h2>
           <p className="sub">기준 {fmtTime(data.generatedAt)} · 상태는 각 법인 엣지가 보낸 최신 보고입니다.</p>
         </div>
-        <div className="actions"><a className="btn" href="#/dashboards">대시보드</a><a className="btn" href="#/slos">SLO</a><a className="btn" href="#/reports">주간 리포트</a><button onClick={load}>새로고침</button></div>
+        <div className="actions"><a className="btn" href="#/hostmap">상태 지도</a><a className="btn" href="#/dashboards">대시보드</a><a className="btn" href="#/slos">SLO</a><a className="btn" href="#/reports">주간 리포트</a><button onClick={load}>새로고침</button></div>
       </div>
       <SavedViewStrip views={views} onChange={onViewsChange} />
       <div className="stats">

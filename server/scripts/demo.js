@@ -8,6 +8,7 @@ import { openDb } from '../src/db.js';
 import { createApp } from '../src/app.js';
 import { ensureInitialAdmin } from '../src/bootstrap.js';
 import { refreshInsights } from '../src/insight/insights.js';
+import { demoDevices } from './demoData.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dbFile = process.env.DB_FILE || path.resolve(here, '../data/dvc.db');
@@ -63,34 +64,23 @@ for (const c of CORPS) {
   const agent = await call(admin, 'POST', `/api/corps/${corp.id}/agents`, { name: `${c.code}-edge` });
   agents.push({ token: agent.token, names, seed: CORPS.indexOf(c) });
 }
+await call(admin, 'POST', '/api/policies', { name: '기본 감시', type: 'monitoring', rules: { pollIntervalSec: 300, thresholds: { cpu: 80, memory: 90, disk: 85 } } });
 await call(admin, 'POST', '/api/users', { username: 'central.viewer', password: USER_PW, globalRole: 'central_viewer', memberships: [] });
 
-// 지난 24시간, 5분마다 — 낮에 오르는 CPU · 천천히 차는 디스크 · 가끔 끊기는 장비 한 대(합성 값)
+// 지난 24시간, 5분마다 — 값은 demoData.js(실시간 보고 npm run demo:live 와 같은 식)
 const STEP = 5 * 60000;
 const end = Date.now() - 60000;
-const rnd = (k) => { const x = Math.sin(k) * 10000; return x - Math.floor(x); };
 for (let at = end - 23.5 * 3600000; at <= end; at += STEP) {
-  const hour = new Date(at).getUTCHours();
-  for (const a of agents) {
-    const devices = a.names.map((name, i) => {
-      const k = a.seed * 1000 + i * 31 + at / STEP;
-      const daily = 25 * Math.sin(((hour + a.seed * 8) / 24) * Math.PI * 2);
-      const down = i === 3 && at > end - 40 * 60000; // 각 법인 한 대는 최근 40분 동안 응답 없음
-      return {
-        name, state: down ? 'down' : 'up', detail: down ? 'TCP 443 연결 거부' : 'ok',
-        cpu: down ? null : Math.round(Math.max(2, Math.min(98, 45 + daily + (i % 5) * 6 + rnd(k) * 12))),
-        memory: down ? null : Math.round(55 + (i % 4) * 7 + rnd(k + 1) * 6),
-        disk: down ? null : Math.round(40 + i * 1.5 + ((end - at) < 0 ? 0 : (1 - (end - at) / 86400000) * 4)),
-      };
-    });
-    await call(a.token, 'POST', '/api/agent/v1/report', { collectedAt: Math.round(at), devices }, true);
-  }
+  for (const a of agents) await call(a.token, 'POST', '/api/agent/v1/report', { collectedAt: Math.round(at), devices: demoDevices(a.names, a.seed, at, end) }, true);
 }
+// 실시간 보고(npm run demo:live)가 쓸 엣지 토큰 — DB 옆, 소유자만 읽기
+fs.writeFileSync(`${dbFile}.demo-agents.json`, JSON.stringify(agents), { mode: 0o600 });
 await refreshInsights(db);
 server.close();
 console.log(`데모 DB 를 만들었습니다: ${dbFile}
   중앙 관리자  admin / ${ADMIN_PW}
   법인 관리자  kr.admin · us.admin · pl.admin / ${USER_PW}
   중앙 조회자  central.viewer / ${USER_PW}
-이제 npm start 로 띄우고 http://localhost:8080 에 접속하세요. 비밀번호는 체험용이니 실제 운영에 쓰지 마세요.`);
+이제 npm start 로 띄우고 http://localhost:8080 에 접속하세요. 값이 계속 들어오게 하려면 다른 창에서 npm run demo:live 를 실행하세요
+(안 하면 15분 뒤부터 장비가 '보고 끊김' 으로 보입니다). 비밀번호는 체험용이니 실제 운영에 쓰지 마세요.`);
 process.exit(0);
