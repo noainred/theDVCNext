@@ -809,7 +809,7 @@ function ServerPage({ id }) {
               </div>
               <dl className="cmp-dl" style={{ marginTop: 8 }}>
                 <dt>CPU·메모리</dt><dd>{hw.cpuCount ? `CPU ${hw.cpuCount}개` : 'CPU —'} · {hw.memoryGiB ? `${n0(hw.memoryGiB)}GiB` : '메모리 —'}</dd>
-                <dt>온도·전력</dt><dd>{hw.maxTempC !== null ? `최고 ${hw.maxTempC}°C` : '—'}{hw.powerWatts !== null ? ` · ${hw.powerWatts}W` : ''}{hw.powerState ? ` · 전원 ${hw.powerState}` : ''}</dd>
+                <dt>온도·전력</dt><dd>{tempText(hw)}{hw.powerWatts !== null ? ` · ${hw.powerWatts}W` : ''}{hw.powerState ? ` · 전원 ${hw.powerState}` : ''}</dd>
               </dl>
             </>
           ) : <p className="muted small" style={{ margin: 0 }}>하드웨어(Redfish) 보고가 없습니다 — 엣지 REDFISH 설정에 BMC 를 넣으면 채워집니다.</p>}
@@ -895,6 +895,30 @@ function ServerPage({ id }) {
   );
 }
 
+// 흡기(랙·항온항습)와 최고(대개 CPU) 온도는 뜻이 달라 따로 적는다
+const tempText = (hw) => [hw.inletC !== null && hw.inletC !== undefined ? `흡기 ${hw.inletC}°C` : null, hw.maxTempC !== null ? `최고 ${hw.maxTempC}°C` : null].filter(Boolean).join(' · ') || '—';
+// 물리 서버 칸 색 — 상태 · 흡기 온도 · 전력 · CPU. 값 보기는 VM 색과 같은 파랑 밝음→짙음(한 색), 보고 없음은 회색. 흡기 경계는 ASHRAE 권장 18~27°C.
+const SRV_MODES = [['tone', '상태'], ['inlet', '흡기 온도'], ['power', '전력'], ['cpu', 'CPU']];
+const SRV_BUCKETS = {
+  inlet: [[-Infinity, 18, '#84b9f3', '18°C 미만'], [18, 27, '#519ced', '18~27°C 권장'], [27, 32, '#1b64be', '27~32°C'], [32, Infinity, '#0e3d7e', '32°C 이상']],
+  power: [[0, 300, '#84b9f3', '300W 미만'], [300, 500, '#519ced', '300~500W'], [500, 700, '#257de0', '500~700W'], [700, 900, '#1b64be', '700~900W'], [900, Infinity, '#0e3d7e', '900W 이상']],
+  cpu: USE_BUCKETS,
+};
+const srvVal = (s, mode) => (mode === 'inlet' ? s.hw?.inletC ?? null : mode === 'power' ? s.hw?.powerWatts ?? null : mode === 'cpu' ? s.cpu ?? null : null);
+const srvBucket = (s, mode) => { const v = srvVal(s, mode); return v === null ? 'none' : SRV_BUCKETS[mode].findIndex(([a, b]) => v >= a && v < b); };
+const srvColor = (s, mode) => { const b = srvBucket(s, mode); return b === 'none' || b < 0 ? USE_NONE : SRV_BUCKETS[mode][b][2]; };
+const srvValText = (s, mode) => { const v = srvVal(s, mode); return v === null ? '보고 없음' : mode === 'inlet' ? `흡기 ${v}°C` : mode === 'power' ? `${Math.round(v)}W` : `CPU ${Math.round(v)}%`; };
+/** 데이터센터 머리 — 보기에 맞는 합·최고·평균(보고한 장비만, 몇 대가 보고했는지 함께). */
+function dcSummary(servers, mode) {
+  const vals = servers.map((s) => srvVal(s, mode)).filter((v) => v !== null);
+  if (mode === 'tone') return null;
+  if (!vals.length) return '보고 없음';
+  const of = vals.length === servers.length ? '' : ` · 보고 ${vals.length}/${servers.length}대`;
+  if (mode === 'power') return `전력 합 ${(vals.reduce((a, v) => a + v, 0) / 1000).toFixed(1)}kW${of}`;
+  const avg = Math.round((vals.reduce((a, v) => a + v, 0) / vals.length) * 10) / 10;
+  return mode === 'inlet' ? `흡기 최고 ${Math.max(...vals)}°C · 평균 ${avg}°C${of}` : `CPU 평균 ${Math.round(avg)}% · 최고 ${Math.round(Math.max(...vals))}%${of}`;
+}
+
 const SERVER_FILTERS = [['all', '전체'], ['hw', '하드웨어 이상'], ['down', '장애·보고 끊김'], ['soon', '보증·EOL 임박'], ['esxi', 'ESXi 호스트'], ['server', '서버']];
 const matchFilter = (s, f) => f === 'all' || (f === 'hw' && s.hwIssue) || (f === 'down' && (s.state === 'down' || s.state === 'stale')) || (f === 'soon' && s.soon)
   || (f === 'esxi' && s.type === 'esxi_host') || (f === 'server' && s.type === 'server');
@@ -907,15 +931,16 @@ function roleText(s) {
   return s.role.cluster ? `ESXi · ${s.role.cluster}` : 'ESXi · 클러스터 모름';
 }
 
-function ServerTile({ s, on, dim, onPick }) {
+function ServerTile({ s, on, dim, onPick, mode }) {
+  const val = mode !== 'tone';
   return (
-    <button type="button" className={`cmp-srv ${on ? 'on' : ''} ${dim ? 'dim' : ''}`} onClick={onPick} aria-pressed={on}>
-      <span className="cmp-srv-h"><span className={`cmp-sq t-${toneOf(s)}`} aria-hidden="true" /><b>{s.name}</b><span className="muted small">{s.model || s.vendor}</span></span>
+    <button type="button" className={`cmp-srv ${on ? 'on' : ''} ${dim ? 'dim' : ''} ${val ? 'val' : ''}`} onClick={onPick} aria-pressed={on} style={val ? { '--srv-c': srvColor(s, mode) } : undefined}>
+      <span className="cmp-srv-h"><span className={`cmp-sq ${val ? '' : `t-${toneOf(s)}`}`} style={val ? { background: srvColor(s, mode) } : undefined} aria-hidden="true" /><b>{s.name}</b><span className="muted small">{s.model || s.vendor}</span></span>
       <span className="cmp-parts">
         {PART_LABEL.map(([k, l]) => <span key={k} className={`cmp-part p-${s.hw?.parts?.[k] || 'none'}`} title={s.hw?.parts?.[k] ? `${l}: ${s.hw.parts[k]}` : `${l}: 보고 없음`}>{l}</span>)}
       </span>
       <span className="cmp-srv-f"><span className={`badge ${s.type === 'esxi_host' ? 'cmp-esxi' : ''}`}>{roleText(s)}</span><span className="grow" />
-        <span className="small">{s.state === 'down' ? <span className="bad-text">장애</span> : s.state === 'stale' ? <span className="warn-text-inline">보고 끊김</span> : s.cpu !== null ? `CPU ${Math.round(s.cpu)}%` : STATE_LABEL[s.state]}</span></span>
+        <span className="small">{s.state === 'down' ? <span className="bad-text">장애</span> : s.state === 'stale' ? <span className="warn-text-inline">보고 끊김</span> : val ? <b>{srvValText(s, mode)}</b> : s.cpu !== null ? `CPU ${Math.round(s.cpu)}%` : STATE_LABEL[s.state]}</span></span>
     </button>
   );
 }
@@ -937,7 +962,7 @@ function ServerDetail({ s }) {
         <dt>상태</dt><dd>{STATE_LABEL[s.state] || s.state}{s.cpu !== null ? ` · CPU ${Math.round(s.cpu)}%` : ''}{s.memory !== null ? ` · 메모리 ${Math.round(s.memory)}%` : ''}</dd>
         <dt>시리얼</dt><dd>{s.serial || '—'}</dd>
         {hw && <><dt>BIOS·BMC</dt><dd>{[hw.bios, hw.bmcFirmware].filter(Boolean).join(' · ') || '—'}</dd></>}
-        {hw && <><dt>온도·전력</dt><dd>{hw.maxTempC !== null ? `최고 ${hw.maxTempC}°C` : '—'}{hw.powerWatts !== null ? ` · ${hw.powerWatts}W` : ''}</dd></>}
+        {hw && <><dt>온도·전력</dt><dd>{tempText(hw)}{hw.powerWatts !== null ? ` · ${hw.powerWatts}W` : ''}</dd></>}
         <dt>보증</dt><dd className={s.warrantyDays !== null && s.warrantyDays <= 90 ? 'warn-text-inline' : ''}>{s.warrantyUntil ? `${s.warrantyUntil}${s.warrantyDays !== null ? ` (${s.warrantyDays < 0 ? `${-s.warrantyDays}일 지남` : `${s.warrantyDays}일 남음`})` : ''}` : '—'}</dd>
         <dt>EOL</dt><dd className={s.eolDays !== null && s.eolDays <= 90 ? 'warn-text-inline' : ''}>{s.eolDate ? `${s.eolDate}${s.eolDays !== null ? ` (${s.eolDays < 0 ? `${-s.eolDays}일 지남` : `${s.eolDays}일 남음`})` : ''}` : '—'}</dd>
       </dl>
@@ -949,10 +974,18 @@ function ServerDetail({ s }) {
 function ServersTab({ corpId, filter, onFilter }) {
   const [d, err] = useLoad(`/api/compute/servers${q({ corpId })}`);
   const [picked, setPicked] = useState(null);
+  const [mode, setMode] = useState('tone');
+  const [focus, setFocus] = useState(null); // 값 보기에서 고른 칸(구간 번호 · 'none')
   const sideRef = useReveal(picked);
+  const all = useMemo(() => (d ? d.datacenters.flatMap((x) => x.servers) : []), [d]);
+  const bucketCounts = useMemo(() => {
+    if (mode === 'tone') return null;
+    const o = { none: 0 }; SRV_BUCKETS[mode].forEach((_, i) => { o[i] = 0; });
+    for (const s of all) { const b = srvBucket(s, mode); o[b === -1 ? 'none' : b] += 1; }
+    return o;
+  }, [all, mode]);
   if (err) return <ErrorBox error={err} />;
   if (!d) return <div className="muted">불러오는 중…</div>;
-  const all = d.datacenters.flatMap((x) => x.servers);
   if (!all.length) return <div className="card muted">볼 수 있는 물리 서버(ESXi 호스트·서버 장비)가 없습니다.</div>;
   const sel = all.find((s) => s.id === picked) || all.find((s) => toneOf(s) === 'bad') || all[0];
   const soon = all.filter((s) => s.soon).sort((a, b) => Math.min(a.warrantyDays ?? 1e9, a.eolDays ?? 1e9) - Math.min(b.warrantyDays ?? 1e9, b.eolDays ?? 1e9));
@@ -961,15 +994,38 @@ function ServersTab({ corpId, filter, onFilter }) {
       <div className="chips cmp-filters">
         {SERVER_FILTERS.map(([k, l]) => <button key={k} type="button" className={`cmp-chip ${filter === k ? 'on' : ''}`} aria-pressed={filter === k} onClick={() => onFilter(k)}>{l} <b>{d.counts[k]}</b></button>)}
       </div>
+      <div className="card cmp-legend">
+        <span className="seg cmp-mode" role="group" aria-label="칸 색">
+          {SRV_MODES.map(([k, l]) => <button key={k} type="button" className={mode === k ? 'on' : ''} aria-pressed={mode === k} onClick={() => { setMode(k); setFocus(null); }}>{l}</button>)}
+        </span>
+        {mode === 'tone' ? <span className="muted small">칸 색 = 상태(장애·하드웨어 위험 빨강 · 보고 끊김·하드웨어 경고·유지보수·보증 임박 주황). 다른 보기로 데이터센터 안 더운 곳·전력을 봅니다.</span> : (
+          <>
+            {SRV_BUCKETS[mode].map(([, , color, text], i) => (
+              <button key={i} type="button" className={`cmp-chip ${focus === i ? 'on' : ''}`} aria-pressed={focus === i} onClick={() => setFocus(focus === i ? null : i)}>
+                <span className="cmp-sq" style={{ background: color }} aria-hidden="true" />{text} <span className="muted">{bucketCounts[i]}</span>
+              </button>
+            ))}
+            <button type="button" className={`cmp-chip ${focus === 'none' ? 'on' : ''}`} aria-pressed={focus === 'none'} onClick={() => setFocus(focus === 'none' ? null : 'none')}>
+              <span className="cmp-sq" style={{ background: USE_NONE }} aria-hidden="true" />보고 없음 <span className="muted">{bucketCounts.none}</span>
+            </button>
+            <span className="muted small">{mode === 'inlet' ? 'Redfish 흡기 센서(엣지 0.11.0+ 또는 이름에 Inlet·Ambient) — ASHRAE 권장 18~27°C' : mode === 'power' ? 'Redfish 소비 전력(지금 값)' : '장비 CPU 사용률(마지막 보고)'}</span>
+          </>
+        )}
+      </div>
       <div className="cmp-split">
         <section className="cmp-main">
           {d.datacenters.map((dc) => {
             const esxi = dc.servers.filter((s) => s.type === 'esxi_host').length;
             return (
               <div key={dc.id} className="card">
-                <header><h3>{dc.corpCode} › {dc.code}{dc.name && dc.name !== dc.code ? ` ${dc.name}` : ''} <span className="muted small">{dc.servers.length}대 · ESXi {esxi} · 서버 {dc.servers.length - esxi}</span></h3></header>
+                <header><h3>{dc.corpCode} › {dc.code}{dc.name && dc.name !== dc.code ? ` ${dc.name}` : ''} <span className="muted small">{dc.servers.length}대 · ESXi {esxi} · 서버 {dc.servers.length - esxi}</span></h3>
+                  {mode !== 'tone' && <span className="cmp-dc-sum small">{dcSummary(dc.servers, mode)}</span>}</header>
                 <div className="cmp-srvs">
-                  {dc.servers.map((s) => <ServerTile key={s.id} s={s} on={sel?.id === s.id} dim={!matchFilter(s, filter)} onPick={() => setPicked(s.id)} />)}
+                  {dc.servers.map((s) => {
+                    const b = mode === 'tone' ? null : srvBucket(s, mode);
+                    const off = focus !== null && (b === -1 ? 'none' : b) !== focus;
+                    return <ServerTile key={s.id} s={s} mode={mode} on={sel?.id === s.id} dim={!matchFilter(s, filter) || off} onPick={() => setPicked(s.id)} />;
+                  })}
                 </div>
               </div>
             );

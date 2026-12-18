@@ -239,6 +239,16 @@ export function fleetChecks(db, corps, at = Date.now()) {
   return { items: sorted.slice(0, FLEET_CHECKS_MAX), vcenters, counts, total: sorted.length, truncated: sorted.length > FLEET_CHECKS_MAX };
 }
 
+// 흡기 온도 — 엣지 0.11.0+ 는 inletC(Redfish Intake)를 보낸다. 옛 엣지 보고는 온도 센서 이름으로 찾는다(엣지 redfish.js INLET_RE 와 같은 낱말).
+const INLET_RE = /inlet|intake|ambient/i;
+/** 하드웨어 요약 → 흡기 온도(°C) | null. 못 찾으면 null(최고 온도로 대신하지 않는다 — 대부분 CPU 온도라 뜻이 다르다). */
+export function inletOf(data) {
+  if (typeof data?.inletC === 'number' && Number.isFinite(data.inletC)) return data.inletC;
+  const named = (Array.isArray(data?.components) ? data.components : [])
+    .filter((c) => c.kind === 'temp' && typeof c.reading === 'number' && Number.isFinite(c.reading) && typeof c.name === 'string' && INLET_RE.test(c.name)).map((c) => c.reading);
+  return named.length ? Math.max(...named) : null;
+}
+
 /** Redfish 구성 요소 → 다섯 부분의 가장 나쁜 상태(ok·warn·bad, 보고 없음 null). */
 export function partsOf(data) {
   const comps = Array.isArray(data?.components) ? data.components : [];
@@ -282,7 +292,7 @@ export function serversView(db, corps, at = Date.now(), { datacenterId = null } 
     if (r.hw_data) {
       try { data = JSON.parse(r.hw_data); } catch { data = null; }
       if (data) {
-        hw = { health: r.hw_health, parts: partsOf(data), maxTempC: data.maxTempC ?? null, powerWatts: data.powerWatts ?? null, bios: data.bios ?? null, bmcFirmware: data.bmcFirmware ?? null,
+        hw = { health: r.hw_health, parts: partsOf(data), maxTempC: data.maxTempC ?? null, inletC: inletOf(data), powerWatts: data.powerWatts ?? null, bios: data.bios ?? null, bmcFirmware: data.bmcFirmware ?? null,
           cpuCount: data.cpuCount ?? null, memoryGiB: data.memoryGiB ?? null, powerState: data.powerState ?? null, observedAt: r.hw_at };
       }
     }

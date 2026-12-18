@@ -24,6 +24,7 @@ export class RfError extends Error {
   }
 }
 
+export const INLET_RE = /inlet|intake|ambient/i; // 중앙 compute.js inletOf 와 같은 낱말(옛 엣지 보고용)
 const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const str = (v, max = 64) => (typeof v === 'string' ? v.slice(0, max) : null);
 /** Status → 'ok'|'warning'|'critical'|null. 빠졌거나(Absent)·꺼진 부속은 null(판정에서 뺀다). */
@@ -129,9 +130,12 @@ async function summarizeServer(c) {
     health: healthOf(sys.Status), powerState: str(sys.PowerState, 16),
     manufacturer: str(sys.Manufacturer), model: str(sys.Model), serial: str(sys.SerialNumber), bios: str(sys.BiosVersion),
     cpuCount: num(sys.ProcessorSummary?.Count), memoryGiB: num(sys.MemorySummary?.TotalSystemMemoryGiB),
-    bmcFirmware: null, powerWatts: null, maxTempC: null, components: [], partial,
+    bmcFirmware: null, powerWatts: null, maxTempC: null, inletC: null, components: [], partial,
   };
   const comps = out.components;
+  // 흡기 온도 — 서버로 들어오는 공기(랙·항온항습 상태). DMTF: ThermalMetrics.TemperatureSummaryCelsius.Intake · 센서 PhysicalContext 'Intake'.
+  // 둘 다 없으면 센서 이름(Inlet·Intake·Ambient — iDRAC 'System Board Inlet Temp', iLO '01-Inlet Ambient', XCC 'Ambient Temp')으로 찾는다.
+  const intake = [];
   const push = (kind, name, health, reading = null, unit = null, threshold = null) => {
     if (comps.length < 200) comps.push({ kind, name: str(name) || kind, health, reading: num(reading), unit, threshold: num(threshold) });
   };
@@ -150,8 +154,10 @@ async function summarizeServer(c) {
       await soft('온도·팬', async () => {
         const ts = await c.get(link(ch, 'ThermalSubsystem'));
         const tm = link(ts, 'ThermalMetrics') ? await c.get(link(ts, 'ThermalMetrics')) : null;
+        if (num(tm?.TemperatureSummaryCelsius?.Intake?.Reading) !== null) intake.push(num(tm.TemperatureSummaryCelsius.Intake.Reading));
         for (const r of Array.isArray(tm?.TemperatureReadingsCelsius) ? tm.TemperatureReadingsCelsius : []) {
           push('temp', r.DeviceName || r.DataSourceUri?.split('/').pop(), null, r.Reading, '°C');
+          if (r.PhysicalContext === 'Intake' && num(r.Reading) !== null) intake.push(num(r.Reading));
         }
         for (const id of link(ts, 'Fans') ? await c.members(link(ts, 'Fans')) : []) {
           const f = await c.get(id);
@@ -174,6 +180,7 @@ async function summarizeServer(c) {
         for (const t of Array.isArray(th.Temperatures) ? th.Temperatures : []) {
           const h = healthOf(t.Status);
           if (h || num(t.ReadingCelsius) !== null) push('temp', t.Name, h, t.ReadingCelsius, '°C', t.UpperThresholdCritical);
+          if (t.PhysicalContext === 'Intake' && num(t.ReadingCelsius) !== null) intake.push(num(t.ReadingCelsius));
         }
         for (const f of Array.isArray(th.Fans) ? th.Fans : []) {
           const h = healthOf(f.Status);
@@ -215,6 +222,8 @@ async function summarizeServer(c) {
 
   const temps = comps.filter((x) => x.kind === 'temp' && x.reading !== null).map((x) => x.reading);
   out.maxTempC = temps.length ? Math.max(...temps) : null;
+  const named = comps.filter((x) => x.kind === 'temp' && x.reading !== null && INLET_RE.test(x.name)).map((x) => x.reading);
+  out.inletC = intake.length ? Math.max(...intake) : named.length ? Math.max(...named) : null;
   // 시스템 HealthRollup 이 없으면 부속 중 가장 나쁜 것으로.
   if (out.health === null) out.health = worstHealth(comps.map((x) => x.health));
   out.requests = c.requests;

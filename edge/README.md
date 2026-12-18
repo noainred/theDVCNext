@@ -104,6 +104,8 @@ vCenter 에 없는 장비는 관리 주소 TCP 도달 여부로 판단합니다.
 
 - 읽는 것: 전체 상태(HealthRollup) · 전원 상태 · 제조사/모델/시리얼/BIOS · BMC 펌웨어 · CPU 소켓 수·메모리 용량 ·
   온도 센서 · 팬 · 전원공급장치 · 소비 전력 · 스토리지 컨트롤러 · 디스크(최대 64개, 수명 % 가 있으면 함께).
+- 흡기 온도(0.11.0+, `inletC`): `ThermalMetrics.TemperatureSummaryCelsius.Intake` 또는 `PhysicalContext: Intake` 센서. 둘 다 없으면 이름에 Inlet·Intake·Ambient 가 든 센서.
+  '최고 온도'(`maxTempC`)는 CPU 같은 부품 온도가 대부분이라, 랙·항온항습 상태는 흡기 온도로 봅니다.
 - 스키마 두 갈래를 모두 읽습니다. DMTF Redfish 2020.4 부터 Chassis 의 `Thermal`·`Power` 가 `ThermalSubsystem`·`PowerSubsystem`(+`EnvironmentMetrics`)으로
   바뀌었기 때문에, Chassis 에 새 링크가 있으면 새 방식, 없으면 옛 방식으로 읽습니다.
 - 계정은 읽기 전용(iDRAC 'Read Only', iLO 'Login' 권한)이면 충분합니다. Basic 인증을 쓰고, 401/403 이면 계정 잠금을 피하려고 파일을 고칠 때까지 다시 시도하지 않습니다.
