@@ -533,3 +533,9 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
 - BER 인코딩·GET·GETBULK 걷기는 외부 패키지 없이 `dgram` 으로 구현했습니다. 응답 크기·행 수(2천)·요청 수(60)에 상한이 있고, 요청마다 2초 시한·재시도 1회, 장비당 20초입니다.
 - 결과는 기존 보고 필드(state·cpu·memory·disk·detail)에만 싣습니다 — 중앙 수신 계약은 바뀌지 않습니다. 업타임이 줄면 detail 에 '재부팅 감지' 를 남깁니다.
 - v2c 는 커뮤니티가 틀려도 응답이 없어 인증 실패를 따로 구별하지 못합니다. 실제 장비 미시험(가짜 에이전트로 시험), SNMPv3 미지원.
+
+## 엣지 수집 설정 만들기 (`web/src/edgeConfig.js`, 법인 › 운영)
+
+- 등록한 장비 목록으로 엣지의 `VCENTERS_FILE`·`REDFISH_FILE`·`STORAGE_FILE`·`NETWORK_FILE`·`SNMP_FILE` JSON 초안과 환경 변수 목록을 만듭니다. 브라우저 안에서만 만들고 내려받습니다(서버 저장·전송 없음).
+- 종류·제조사로 방식을 고릅니다: vCenter → vSphere, 서버 → Redfish, Unity·PowerStore → 스토리지 REST, Arista·Nexus → 스위치 API, 그 밖 → SNMP. ESXi 는 vCenter 로 읽으므로 기본은 빼고, 선택하면 Redfish 항목(BMC 주소 자리표시)을 넣습니다. 폐기 장비는 뺍니다.
+- 비밀번호·커뮤니티는 넣지 않고 `passwordEnv`·`communityEnv`(환경 변수 이름)만 적습니다. 계정 이름·주소는 사람이 고쳐 쓰는 초안입니다.

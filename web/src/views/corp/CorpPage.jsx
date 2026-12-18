@@ -6,6 +6,7 @@ import { HealthBar, HealthBadge, breachText } from '../../components/health.jsx'
 import Table from '../../components/Table.jsx';
 import { Devices, Datacenters, CorpPolicies, Members, CorpAudit } from './parts.jsx';
 import Agents from './Agents.jsx';
+import EdgeConfigHelper from '../../components/EdgeConfigHelper.jsx';
 import Runbooks from '../Runbooks.jsx';
 import Downtimes from './Downtimes.jsx';
 import Schedules from './Schedules.jsx';
@@ -62,6 +63,7 @@ export default function CorpPage({ corpId, tab, me, tags = '' }) {
           <Schedules corp={corp} />
           <Runbooks corp={corp} canCreate={corp.canManageCorp} />
           <Agents corp={corp} me={me} />
+          <EdgeConfigHelper corp={corp} />
           <Members corp={corp} />
           {showAudit && <CorpAudit corp={corp} />}
         </>
