@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, seed } from './_helpers.js';
 import { spareHosts } from '../src/capacity/reclaim.js';
+import { parseQuestion } from '../src/ask/parse.js';
 
 const h = (name, mem, memUsed, cpu = 100, cpuUsed = 10) => ({ name, mem, memUsed, cpu, cpuUsed });
 
@@ -56,7 +57,17 @@ test('줄일 수 있는 것 API — 7일 최대 반영 · 오래 꺼진 VM · �
     assert.deepEqual(r.vms.offLong.top.map((x) => [x.name, x.committedGb, x.offDays >= 39]), [['old-1', 500, true], ['old-2', 50, true]]);
     assert.equal(r.vms.snapshots, 1);
     assert.equal((await t.call(tok.usadmin, 'GET', `/api/capacity/reclaim?corpId=${kr.id}`)).status, 404);
+    const ask = (await t.call(tok.krview, 'POST', '/api/ask', { q: '여유 호스트' })).body;
+    assert.equal(ask.topic, 'reclaim'); assert.equal(ask.total, 1); assert.equal(ask.rows[0].cluster, 'prod');
     const us = (await t.call(tok.usadmin, 'GET', '/api/capacity/reclaim')).body;
     assert.equal(us.clusters.length, 0); assert.equal(us.vms.offLong.count, 0);
   } finally { await t.close(); }
+});
+
+test('질문 주제 reclaim — 여유 호스트·줄일 수 있는', () => {
+  const sc = { corps: [{ id: 1, code: 'KR', name: '한국' }], dcs: [] };
+  for (const q of ['여유 호스트', '뺄 수 있는 호스트', '줄일 수 있는 것', '여유 호스트 있는 클러스터', 'KR 남는 호스트']) assert.equal(parseQuestion(q, sc, Date.now()).topic, 'reclaim', q);
+  assert.equal(parseQuestion('N+1 부족 클러스터', sc, Date.now()).topic, 'clusters');
+  assert.equal(parseQuestion('오래 꺼진 VM', sc, Date.now()).topic, 'vms');
+  assert.deepEqual(parseQuestion('여유 호스트 있는 클러스터', sc, Date.now()).unknown, []);
 });

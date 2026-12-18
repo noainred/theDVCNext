@@ -32,6 +32,7 @@ import { listVcAlarms } from '../vcalarm/alarms.js';
 import { getAlerting } from '../settings.js';
 import { buildServices, summarize, byBadness } from '../service/services.js';
 import { serviceSlos } from '../service/slo.js';
+import { reclaimView } from '../capacity/reclaim.js';
 
 const SHOW = 200;
 const HW_BAD = new Set(['warning', 'critical']);
@@ -293,8 +294,8 @@ export function josa(word, a, b) {
   return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? a : b;
 }
 
-const NOUN = { devices: '장비', violations: '정책 위반 장비', events: '이벤트', incidents: '사건', anomalies: '평소와 다른 지표', forecasts: '용량 예측', certs: '인증서', lifecycle: '보증·EOL 장비', changes: '구성 변경', baselines: '버전 기준 미달', slos: 'SLO 결과', storage: '스토리지', ports: '스위치', checks: '서비스 점검', vms: '가상 머신', datastores: '데이터스토어', clusters: '클러스터', maint: '유지보수 모드 호스트', vcalarms: 'vCenter 경보', services: '서비스' };
-const UNIT = { devices: '대', violations: '대', events: '건', incidents: '건', anomalies: '건', forecasts: '건', certs: '건', lifecycle: '대', changes: '건', baselines: '건', slos: '건', storage: '대', ports: '대', checks: '개', vms: '대', datastores: '곳', clusters: '곳', maint: '대', vcalarms: '건', services: '개' };
+const NOUN = { devices: '장비', violations: '정책 위반 장비', events: '이벤트', incidents: '사건', anomalies: '평소와 다른 지표', forecasts: '용량 예측', certs: '인증서', lifecycle: '보증·EOL 장비', changes: '구성 변경', baselines: '버전 기준 미달', slos: 'SLO 결과', storage: '스토리지', ports: '스위치', checks: '서비스 점검', vms: '가상 머신', datastores: '데이터스토어', clusters: '클러스터', maint: '유지보수 모드 호스트', vcalarms: 'vCenter 경보', services: '서비스', reclaim: '여유 호스트가 있는 클러스터' };
+const UNIT = { devices: '대', violations: '대', events: '건', incidents: '건', anomalies: '건', forecasts: '건', certs: '건', lifecycle: '대', changes: '건', baselines: '건', slos: '건', storage: '대', ports: '대', checks: '개', vms: '대', datastores: '곳', clusters: '곳', maint: '대', vcalarms: '건', services: '개', reclaim: '곳' };
 
 export function answer(db, user, q, at = Date.now()) {
   const scope = scopeOf(db, user);
@@ -315,6 +316,9 @@ export function answer(db, user, q, at = Date.now()) {
   else if (p.topic === 'datastores') {
     const r = findDatastores(db, corps.map((c) => c.id), { mode: p.infraMode || 'hot', datacenterIds: p.dcIds, name: p.names?.[0], limit: SHOW });
     rows = r.rows; total = r.total;
+  } else if (p.topic === 'reclaim') {
+    const all = reclaimView(db, corps, at).clusters;
+    rows = all.slice(0, SHOW); total = all.length;
   } else if (p.topic === 'clusters') {
     const status = p.infraMode === 'all' || p.infraMode === 'overcommit' || p.haOff ? null : ['over', 'tight', 'single'];
     const r = listClusters(db, corps.map((c) => c.id), { status, haOff: p.haOff, overcommit: p.infraMode === 'overcommit', datacenterIds: p.dcIds, name: p.names?.[0], limit: SHOW });
