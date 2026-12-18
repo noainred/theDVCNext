@@ -2,6 +2,7 @@
 // 중앙 역할은 전 법인, 법인 사용자는 소속 법인만 받는다.
 // 장비 8,000대 × 정책 수십 개 수준을 가정한 O(장비 × 정책) 한 번 계산. 정규식은 엔진이 캐시한다.
 import express from 'express';
+import { auditFilter, searchAudit, exportAudit, sendAuditCsv } from '../audit.js';
 import { requireAuth, readableCorpIds, requireCentralAdmin } from '../auth/access.js';
 import { evaluateDevice, monitoringFor } from '../policy/engine.js';
 import { loadStatusMap } from '../edge/status.js';
@@ -85,9 +86,16 @@ export function buildOverview(db, user) {
 export function overviewRouter(db) {
   const r = express.Router();
   r.get('/overview', requireAuth, (req, res) => res.json(buildOverview(db, req.user)));
+  // 감사 로그(전 법인) — 검색 조건·커서는 audit.js auditFilter.
   r.get('/audit', requireCentralAdmin, (req, res) => {
-    const limit = Math.min(Math.max(Number(req.query.limit) || 200, 1), 1000);
-    res.json(db.prepare('SELECT * FROM audit_log ORDER BY id DESC LIMIT ?').all(limit));
+    const { filter, error } = auditFilter(req.query);
+    if (error) return res.status(400).json({ error: 'bad_request', message: error });
+    res.json(searchAudit(db, null, filter, req.query.limit));
+  });
+  r.get('/audit/export.csv', requireCentralAdmin, (req, res) => {
+    const { filter, error } = auditFilter(req.query);
+    if (error) return res.status(400).json({ error: 'bad_request', message: error });
+    sendAuditCsv(res, exportAudit(db, null, filter), 'audit-all');
   });
   r.get('/meta', requireAuth, (_req, res) => res.json({ deviceTypes: DEVICE_TYPES }));
   return r;

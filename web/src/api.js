@@ -47,7 +47,7 @@ export function eventValueText(e) {
 }
 export const fmtTime = (ms) => (ms ? new Date(ms).toLocaleString('ko-KR') : '—');
 
-const ACTIONS = {
+export const ACTIONS = {
   'auth.login': '로그인', 'auth.login_failed': '로그인 실패', 'auth.password_changed': '비밀번호 변경', 'auth.otp_enabled': 'OTP 등록', 'auth.otp_disabled': 'OTP 해제', 'auth.otp_failed': 'OTP 실패', 'user.otp_reset': 'OTP 초기화', 'settings.security': '보안 설정 변경', 'settings.alerting': '플래핑 억제 설정', 'slo.create': 'SLO 생성', 'slo.update': 'SLO 수정', 'slo.delete': 'SLO 삭제',
   'user.create': '사용자 생성', 'user.update': '사용자 수정', 'user.memberships': '법인 소속 변경', 'user.delete': '사용자 삭제',
   'check.create': '서비스 점검 추가', 'check.update': '서비스 점검 수정', 'check.delete': '서비스 점검 삭제', 'corp.create': '법인 등록', 'corp.update': '법인 수정', 'corp.delete': '법인 삭제',
