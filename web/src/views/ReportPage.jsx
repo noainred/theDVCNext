@@ -27,7 +27,7 @@ function CorpSection({ c }) {
   const risks = [...c.risks.forecasts.map((f) => ({ k: `f${f.deviceId}${f.metric}`, ...f, what: `${M[f.metric] || f.metric} ${f.current}% → 임계 ${f.threshold}% 약 ${Math.round(f.daysToThreshold)}일(추정)` })),
     ...c.risks.hardware.map((h) => ({ k: `h${h.deviceId}`, ...h, what: `하드웨어 ${h.health === 'critical' ? '심각' : '경고'}` }))];
   const changes = Object.entries(c.changes);
-  const quiet = !c.events.topDown.length && !c.events.byKind.length && !c.incidents.top.length && !c.lowestAvailability.length && !risks.length && !changes.length;
+  const quiet = !c.events.topDown.length && !c.events.byKind.length && !c.incidents.top.length && !c.services.count && !c.lowestAvailability.length && !risks.length && !changes.length;
   return (
     <Card title={<><a href={`#/corps/${c.corpId}`}>{c.corpCode}</a> · {c.corpName} <span className="muted small">장비 {c.devices}대</span></>}>
       <ul className="facts">
@@ -68,6 +68,17 @@ function CorpSection({ c }) {
             { key: 'minutes', title: '기간', render: (r) => mins(r.minutes) },
             { key: 'headline', title: '원인 후보(추정)', sort: (r) => r.headline?.title, render: (r) => (r.headline ? <>{r.headline.title} <span className={`badge ${CONF[r.headline.confidence][1]}`}>{CONF[r.headline.confidence][0]}</span></> : '—') },
           ]} />
+        </div>}
+        {c.services.count > 0 && <div>
+          <h4 className="subh">서비스 가용률</h4>
+          <Table rows={c.services.rows} rowKey={(r) => r.id} empty="서비스가 없습니다." columns={[
+            { key: 'name', title: '서비스', render: (r) => <a href={`#/compute/services?svc=${r.id}`}>{r.name}</a> },
+            { key: 'availability', title: '이번 주', render: (r) => <span className={r.below ? 'bad-text' : ''}>{pctOr(r.availability, 3)}</span> },
+            { key: 'prevAvailability', title: '지난주', render: (r) => pctOr(r.prevAvailability, 3) },
+            { key: 'badMinutes', title: '문제 시간', render: (r) => (r.badMinutes ? mins(r.badMinutes) : '—') },
+            { key: 'target', title: '목표', render: (r) => (r.target == null ? '—' : `${r.target}%${r.below ? ' 미달' : ''}`) },
+          ]} />
+          {c.services.more > 0 && <div className="muted small" style={{ marginTop: 6 }}>나머지 {c.services.more}개는 문제 시간이 더 짧습니다.</div>}
         </div>}
         {c.lowestAvailability.length > 0 && <div>
           <h4 className="subh">가용률이 낮은 장비</h4>
@@ -115,7 +126,7 @@ export default function ReportPage({ week = '', corpId = '' }) {
       <div className="head">
         <div>
           <h2>주간 리포트 · {d.week.label}{d.week.inProgress && <span className="badge warn" style={{ marginLeft: 8 }}>진행 중인 주</span>}</h2>
-          <p className="sub muted">KST 월~일 기준 · 만든 시각 {fmtTime(d.generatedAt)}{d.week.inProgress ? ' · 이번 주는 지금까지만 셉니다' : ''} · 가용률은 정상/(정상+장애) 보고 비율, 위험 장비는 지금 기준입니다.</p>
+          <p className="sub muted">KST 월~일 기준 · 만든 시각 {fmtTime(d.generatedAt)}{d.week.inProgress ? ' · 이번 주는 지금까지만 셉니다' : ''} · 가용률은 정상/(정상+장애) 보고 비율(서비스는 상태 기록 — 정상·주의 = 가용), 위험 장비는 지금 기준입니다.</p>
         </div>
         <div className="actions noprint">
           <button disabled={!d.prevWeek} onClick={() => go(d.week.start - 7 * DAY)}>← 이전 주</button>
@@ -132,6 +143,8 @@ export default function ReportPage({ week = '', corpId = '' }) {
         <Stat label="사건" value={tt.incidents} />
         <Stat label="확인까지(중앙값)" value={dur(tt.response.mttaMedianMin)} />
         <Stat label="복구까지(중앙값)" value={dur(tt.response.mttrMedianMin)} />
+        {tt.servicesWithProblem > 0 && <Stat label="문제 있던 서비스" value={tt.servicesWithProblem} tone="warn" />}
+        {tt.servicesBelowTarget > 0 && <Stat label="서비스 목표 미달" value={tt.servicesBelowTarget} tone="bad" />}
         <Stat label="임계 임박(30일)" value={tt.riskForecasts} tone={tt.riskForecasts ? 'warn' : ''} />
         <Stat label="하드웨어 경고" value={tt.hardware} tone={tt.hardware ? 'warn' : ''} />
         <Stat label="정책 위반 장비" value={tt.violatingDevices} tone={tt.violatingDevices ? 'warn' : ''} />

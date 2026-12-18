@@ -155,3 +155,34 @@ test('서비스 SLO 알림 — 바뀔 때만 · 나빠짐 open/회복 close · �
     assert.equal(outbox().length, 2);
   } finally { await t.close(); }
 });
+
+test('주간 리포트 — 서비스 가용률(이번 주·지난주·문제 시간·목표 미달)·하이라이트', async () => {
+  const { buildWeekly, weekStart } = await import('../src/report/weekly.js');
+  const t = await startServer(); const s = await seed(t);
+  try {
+    const { kr, tok } = s;
+    const a = (await t.call(tok.krop, 'POST', '/api/services', { corpId: kr.id, name: 'ERP', vmPatterns: ['erp-*'], sloTarget: 99.9 })).body.id;
+    const b = (await t.call(tok.krop, 'POST', '/api/services', { corpId: kr.id, name: 'HR', vmPatterns: ['hr-*'] })).body.id;
+    const c = (await t.call(tok.krop, 'POST', '/api/services', { corpId: kr.id, name: 'WIKI', vmPatterns: ['wiki-*'] })).body.id;
+    // 지난주 한 주를 통째로 본다(진행 중인 주는 지금까지만 세므로)
+    const start = weekStart(Date.now()) - 7 * DAY;
+    const ins = t.db.prepare('INSERT INTO service_status_seg (service_id, corp_id, status, start_at, end_at, reason) VALUES (?, ?, ?, ?, ?, NULL)');
+    ins.run(a, kr.id, 'ok', start, start + 3 * DAY);
+    ins.run(a, kr.id, 'bad', start + 3 * DAY, start + 3 * DAY + 60 * MIN); // 60분 문제 → 99.405%
+    ins.run(a, kr.id, 'ok', start + 3 * DAY + 60 * MIN, start + 7 * DAY);
+    ins.run(b, kr.id, 'warn', start, start + 7 * DAY); // 주의는 가용
+    ins.run(b, kr.id, 'ok', start - 7 * DAY, start - 6 * DAY); // 그 전 주(지난주 칸)
+    const r = buildWeekly(t.db, [{ id: kr.id, code: 'KR', name: '한국' }], start, Date.now()).corporations[0];
+    assert.equal(r.services.count, 3); assert.equal(r.services.belowTarget, 1); assert.equal(r.services.withProblem, 1);
+    const rows = r.services.rows;
+    assert.deepEqual(rows.map((x) => x.name), ['ERP', 'HR', 'WIKI']); // 문제 시간 긴 순 → 가용률 → 기록 없음은 뒤
+    assert.equal(rows[0].availability, Math.round((100000 * (7 * 1440 - 60)) / (7 * 1440)) / 1000);
+    assert.equal(rows[0].badMinutes, 60); assert.equal(rows[0].below, true); assert.equal(rows[0].coverage, 1);
+    assert.equal(rows[1].availability, 100); assert.equal(rows[1].prevAvailability, 100); assert.equal(rows[1].below, false);
+    assert.equal(rows[2].availability, null); assert.equal(rows[2].id, c);
+    assert.ok(r.highlights.some((h) => h.tone === 'bad' && /서비스 가용률 목표 미달: ERP 99\.405%\(목표 99\.9%\)/.test(h.text)));
+    // API — 합계
+    const api = (await t.call(tok.krview, 'GET', `/api/reports/weekly?week=${new Date(start + 9 * HOUR).toISOString().slice(0, 10)}`)).body;
+    assert.equal(api.totals.servicesBelowTarget, 1); assert.equal(api.totals.servicesWithProblem, 1);
+  } finally { await t.close(); }
+});

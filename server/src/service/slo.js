@@ -112,3 +112,19 @@ export function refreshServiceSloStates(db, at = Date.now()) {
   });
   return { evaluated: rows.length, notified };
 }
+
+/**
+ * 기간 [from, to) 서비스별 가용성(주간 리포트용) — 같은 규칙(정상·주의 = 가용, 문제 = 불가, 기록 없음 뺌).
+ * ids → Map(id → { availability|null, badMinutes, coverage }). 상태 기록 보관(30일)을 넘는 기간은 기록이 없어 null.
+ */
+export function serviceAvailabilityIn(db, ids, from, to) {
+  const out = new Map(ids.map((id) => [id, []]));
+  if (!ids.length || to <= from) return new Map(ids.map((id) => [id, { availability: null, badMinutes: 0, coverage: 0 }]));
+  for (const g of db.prepare(`SELECT service_id AS id, status, start_at AS s, end_at AS e FROM service_status_seg
+      WHERE service_id IN (SELECT value FROM json_each(?)) AND end_at >= ? AND start_at <= ?`).all(JSON.stringify(ids), from, to)) out.get(g.id).push(g);
+  return new Map(ids.map((id) => {
+    const m = msIn(out.get(id), from, to);
+    const n = m.good + m.bad;
+    return [id, { availability: n ? Math.round((100000 * m.good) / n) / 1000 : null, badMinutes: Math.round(m.bad / MIN), coverage: Math.round((1000 * n) / (to - from)) / 1000 }];
+  }));
+}
