@@ -111,13 +111,13 @@ export function buildSloPayload(format, phase, s) {
   const budget = s.budgetRemaining == null ? '' : s.budgetRemaining < 0 ? ` · 오류 예산 초과 ${Math.round(-s.budgetRemaining * 100)}%` : ` · 오류 예산 ${Math.round(s.budgetRemaining * 100)}% 남음`;
   const head = `[SLO ${phase === 'open' ? st : '회복'}] ${s.corpCode} ${s.name} — 가용성 ${s.availability ?? '—'}% (목표 ${s.target}% / ${s.windowDays}일)${budget}${s.burn6h != null ? ` · 6시간 소진 ${s.burn6h}×` : ''}`;
   if (format === 'slack' || format === 'teams') return { text: head };
-  return { text: head, phase: phase === 'open' ? 'slo_open' : 'slo_close', slo: { id: s.sloId, name: s.name, corp: s.corpCode, status: s.status, availability: s.availability, target: s.target, windowDays: s.windowDays, budgetRemaining: s.budgetRemaining, burn1h: s.burn1h, burn6h: s.burn6h } };
+  return { text: head, phase: phase === 'open' ? 'slo_open' : 'slo_close', slo: { id: s.sloId ?? null, serviceId: s.serviceId ?? null, name: s.name, corp: s.corpCode, status: s.status, availability: s.availability, target: s.target, windowDays: s.windowDays, budgetRemaining: s.budgetRemaining, burn1h: s.burn1h, burn6h: s.burn6h } };
 }
 
-/** SLO 상태 변화를 대기열에 넣는다(이벤트가 아니므로 event_id 없음). */
+/** SLO 상태 변화를 대기열에 넣는다(이벤트가 아니므로 event_id 없음). 장비 SLO(sloId)·서비스 SLO(serviceId) 둘 다. */
 export function enqueueSlo(db, corpId, phase, s, at = Date.now()) {
   const ins = db.prepare('INSERT INTO notify_outbox (channel_id, event_id, phase, payload, next_at, created_at) VALUES (?, NULL, ?, ?, ?, ?)');
-  const link = portalLink(getPortalBase(db), routes.slo(corpId, s.sloId));
+  const link = portalLink(getPortalBase(db), s.serviceId ? routes.service(s.serviceId) : routes.slo(corpId, s.sloId)); // 서비스 SLO 는 서비스 상세로
   let n = 0;
   for (const c of matchingChannels(db, corpId, 'slo', phase)) { ins.run(c.id, phase, JSON.stringify(withLink(c.format, buildSloPayload(c.format, phase, s), link)), at, at); n += 1; }
   return n;

@@ -392,7 +392,7 @@ function SloBox({ slo }) {
           {slo.daily.map((x) => <span key={x.day} className={`day ${tone(x)}`} title={`${x.day} · ${x.availability == null ? '기록 없음' : `${x.availability}%`}`} />)}
         </div>
       )}
-      <p className="muted small" style={{ margin: 0 }}>정상·주의 = 가용, 문제 = 불가, 기록 없는 시간은 빼고 셉니다. 소진 속도 1× 는 기간 끝에 예산을 딱 다 쓰는 속도입니다. 점검 시간의 ‘문제’ 도 셉니다.</p>
+      <p className="muted small" style={{ margin: 0 }}>정상·주의 = 가용, 문제 = 불가, 기록 없는 시간은 빼고 셉니다. 소진 속도 1× 는 기간 끝에 예산을 딱 다 쓰는 속도입니다. 점검 시간의 ‘문제’ 도 셉니다. 상태가 나빠지거나 회복되면 알림 종류 ‘SLO 상태’ 채널로 보냅니다.</p>
     </div>
   );
 }

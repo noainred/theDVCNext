@@ -254,6 +254,8 @@ export function serviceRouter(db) {
       tx(db, () => {
         db.prepare('UPDATE services SET key = ?, name = ?, tier = ?, owner = ?, note = ?, vm_patterns = ?, slo_target = ?, slo_days = ?, updated_at = ? WHERE id = ?')
           .run(x.key, x.name, x.tier, x.owner, x.note, JSON.stringify(x.patterns), x.sloTarget, x.sloDays, now(), row.id);
+        // 목표·기간을 바꾸면 SLO 알림 상태를 비운다 — 다음 판정(5분 안)을 처음으로 보고, 끈 목표가 '회복' 으로 보내지지 않게.
+        if (x.sloTarget !== (row.slo_target ?? null) || x.sloDays !== (row.slo_days || 30)) db.prepare('UPDATE services SET slo_status = NULL, slo_since = NULL WHERE id = ?').run(row.id);
         // 알림 기준을 바꾸면 열린 알림은 조용히 닫고 다음 판정(5분 안)에서 새 기준으로 다시 본다 — '끔' 이 '복구' 로 보내지지 않게.
         if (x.alertLevel !== (row.alert_level || 'off')) db.prepare('UPDATE services SET alert_level = ?, alert_open_at = NULL WHERE id = ?').run(x.alertLevel, row.id);
         if (pins) savePins(db, row.id, row.corp_id, pins);

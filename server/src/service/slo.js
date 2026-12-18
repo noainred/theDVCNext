@@ -6,7 +6,9 @@
 //   표본 = 1분. 기간 = 최근 7·14·30일(상태 기록 보관이 30일). 소진 속도 = 최근 1시간·6시간 문제 비율 ÷ 허용 비율.
 //   coverage = 기록이 있는 시간 ÷ 기간 — 새로 만든 서비스는 기록이 짧아 가용성이 쉽게 출렁인다(화면에 함께 보인다).
 //   한계: 점검 시간 동안 '문제' 로 기록된 시간도 그대로 센다(장비 SLO 와 같음).
-import { sloMath } from '../slo/slo.js';
+import { sloMath, sloTransition } from '../slo/slo.js';
+import { enqueueSlo } from '../notify/notify.js';
+import { tx } from '../db.js';
 
 export const SLO_DAYS = Object.freeze([7, 14, 30]);
 const DAY = 86400000;
@@ -85,4 +87,28 @@ export function sloDaysInput(v, bad) {
   const n = Number(v);
   if (!SLO_DAYS.includes(n)) throw bad('SLO 기간(sloDays)은 7·14·30 중 하나입니다.');
   return n;
+}
+
+/**
+ * 서비스 SLO 상태 알림 — 주기 작업(장비 SLO 와 같은 5분 틱). 판정이 바뀌면 services.slo_status·slo_since 에 적고,
+ * 나빠짐/회복을 장비 SLO 와 같은 규칙(sloTransition)·같은 알림 종류(slo)로 보낸다. 링크는 서비스 상세.
+ * 목표·기간을 바꾸면 PATCH 가 slo_status 를 비워 다음 판정을 '처음' 으로 본다(이미 나쁘면 한 번 알림).
+ */
+export function refreshServiceSloStates(db, at = Date.now()) {
+  const rows = db.prepare(`SELECT s.id, s.corp_id, s.name, s.slo_target, s.slo_days, s.slo_status, c.code AS corp_code FROM services s
+    JOIN corporations c ON c.id = s.corp_id WHERE s.slo_target IS NOT NULL AND c.status = 'active'`).all();
+  if (!rows.length) return { evaluated: 0, notified: 0 };
+  const res = serviceSlos(db, rows, at);
+  const set = db.prepare('UPDATE services SET slo_status = ?, slo_since = ? WHERE id = ?');
+  let notified = 0;
+  tx(db, () => {
+    for (const r of rows) {
+      const x = res.get(r.id);
+      if (!x || r.slo_status === x.status) continue;
+      set.run(x.status, at, r.id);
+      const phase = sloTransition(r.slo_status ?? null, x.status);
+      if (phase) notified += enqueueSlo(db, r.corp_id, phase, { ...x, serviceId: r.id, name: `서비스 ${r.name}`, windowDays: x.days, corpCode: r.corp_code }, at);
+    }
+  });
+  return { evaluated: rows.length, notified };
 }
