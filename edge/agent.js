@@ -37,7 +37,7 @@ import { runConnTest } from './conntest.js';
 import { ensureSyslogListener } from './syslog.js';
 import { collectSnmp } from './snmp.js';
 
-export const VERSION = '0.5.0';
+export const VERSION = '0.6.0';
 
 /** '10.0.0.1' · 'host:8443' · '[fe80::1]:443' · 'https://vc.local/ui' → { host, port } */
 export function parseAddress(addr, defaultPort = 443) {
@@ -331,8 +331,9 @@ export async function collectVcenters(config, vcFile, { concurrency = 4, deadlin
       if (s.disconnected) notes.push('사용률은 연결된 호스트만');
       if (s.perfError) notes.push(`성능 카운터 못 읽음: ${s.perfError}`);
       if (s.clusterError) notes.push(`클러스터 못 읽음: ${s.clusterError}`);
+      if (s.alarmError) notes.push(`vCenter 경보 못 읽음: ${s.alarmError}`);
       out[v.device] = { name: v.device, state: 'up', detail: notes.join(' · ').slice(0, 200), cpu: s.cpu, memory: s.memory, disk: s.disk, perf: s.perf,
-        inventory: { vcVersion: s.version || null, vcBuild: s.build || null }, ...(s.datastoreList ? { datastores: s.datastoreList } : {}), ...(s.clusterList ? { clusters: s.clusterList } : {}) };
+        inventory: { vcVersion: s.version || null, vcBuild: s.build || null }, ...(s.datastoreList ? { datastores: s.datastoreList } : {}), ...(s.clusterList ? { clusters: s.clusterList } : {}), ...(s.alarmList ? { alarms: s.alarmList } : {}) };
       for (const h of s.hosts) {
         const dev = known.get(h.name);
         if (!dev || dev.type !== 'esxi_host') continue;

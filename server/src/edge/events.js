@@ -15,6 +15,8 @@
 //                  (값 = 넘은 곳 최고 사용률, 최신값), 없으면 닫힘. 데이터스토어 목록이 없는 보고는 판단하지 않는다(datastore/datastores.js).
 //   cluster      : vCenter 보고의 클러스터 중 호스트 1대 장애 시 메모리 사용률(N+1)이 clusterN1(기본 100%, 0 = 끔) 이상인 곳이 있으면 열림
 //                  (값 = 가장 나쁜 곳, 최신값), 없으면 닫힘. 클러스터 목록이 없는 보고는 판단하지 않는다(cluster/clusters.js).
+//   vcalarm      : vCenter 보고의 경보 중 확인 안 된 빨강이 1건 이상 → 열림(값 = 건수, 최신값, 내용 = 경보 @ 대상), 0건이면 닫힘.
+//                  경보 목록이 없는 보고는 판단하지 않는다(vcalarm/alarms.js).
 //   forecast     : 보고가 아니라 인사이트 주기(10분)가 연다 — insight/forecastEvents.js(용량 예측상 fullDays 안에 100%).
 //   stale        : 보고가 '수집 주기 × 3' 넘게 없으면 주기 점검(sweepStale)이 연다. 다음 보고가 오면 닫힌다.
 // '판단할 수 없음' 은 열지도 닫지도 않는다 — 못 읽은 값을 정상으로도 장애로도 세지 않는다.
@@ -32,6 +34,7 @@ import { getAlerting } from '../settings.js';
 import { markSuppressed } from '../dependency/dependency.js';
 import { datastorePct, datastoreCondition, datastoreDetail } from '../datastore/datastores.js';
 import { clusterN1Pct, clusterCondition, clusterDetail } from '../cluster/clusters.js';
+import { alarmCondition, alarmDetail } from '../vcalarm/alarms.js';
 
 export const EVENT_RETENTION_MS = 90 * 24 * 3600 * 1000;
 
@@ -102,6 +105,13 @@ export function diffConditions(report, thresholds, openKinds) {
       else update.push({ kind: 'cluster', value: c.max });
     } else if (has('cluster')) close.push('cluster');
   }
+  if (report.alarms) {
+    const red = alarmCondition(report.alarms);
+    if (red.length) {
+      if (!has('vcalarm')) open.push({ kind: 'vcalarm', value: red.length, threshold: null, detail: alarmDetail(red) });
+      else update.push({ kind: 'vcalarm', value: red.length });
+    } else if (has('vcalarm')) close.push('vcalarm');
+  }
   if (report.state === 'down') { if (!has('down')) open.push({ kind: 'down', value: null, threshold: null, detail: report.detail || '' }); }
   else if (report.state === 'up' && has('down')) close.push('down');
   if (has('stale')) close.push('stale');
@@ -143,6 +153,7 @@ export function falseKinds(report, thresholds) {
     if (!c.over.length && !c.inaccessible.length) out.push('datastore');
   }
   if (report.clusters && !clusterCondition(report.clusters, clusterN1Pct(thresholds)).over.length) out.push('cluster');
+  if (report.alarms && !alarmCondition(report.alarms).length) out.push('vcalarm');
   for (const m of COND_METRICS) {
     const th = thresholds?.[m];
     const v = condValue(report, m);
@@ -231,7 +242,7 @@ export function applyEvents(db, corpId, items, devices, resolve, at) {
       closed += 1;
     }
     for (const u of d.update) {
-      if (u.kind === 'cert' || u.kind === 'port' || u.kind === 'check' || u.kind === 'log' || u.kind === 'datastore' || u.kind === 'cluster') updSet.run(u.value, cur.get(u.kind).id);
+      if (u.kind === 'cert' || u.kind === 'port' || u.kind === 'check' || u.kind === 'log' || u.kind === 'datastore' || u.kind === 'cluster' || u.kind === 'vcalarm') updSet.run(u.value, cur.get(u.kind).id);
       else upd.run(u.value, u.value, cur.get(u.kind).id);
     }
   }
@@ -280,4 +291,4 @@ export function pruneEvents(db, at = Date.now()) {
     .run(at - EVENT_RETENTION_MS).changes;
 }
 
-export const KIND_LABEL = { down: '장애', stale: '보고 끊김', 'breach:cpu': 'CPU 임계 초과', 'breach:memory': '메모리 임계 초과', 'breach:disk': '디스크 임계 초과', 'breach:ready': 'CPU 준비율 임계 초과', 'breach:latency': '디스크 지연 임계 초과', hardware: '하드웨어 이상', cert: '인증서 만료 임박', forecast: '용량 가득 참 예고', port: '스위치 포트 err-disabled', port_errors: '스위치 포트 오류 증가', check: '서비스 점검 실패', log: '심각 로그(syslog)', datastore: '데이터스토어 용량', cluster: '클러스터 N+1 부족' };
+export const KIND_LABEL = { down: '장애', stale: '보고 끊김', 'breach:cpu': 'CPU 임계 초과', 'breach:memory': '메모리 임계 초과', 'breach:disk': '디스크 임계 초과', 'breach:ready': 'CPU 준비율 임계 초과', 'breach:latency': '디스크 지연 임계 초과', hardware: '하드웨어 이상', cert: '인증서 만료 임박', forecast: '용량 가득 참 예고', port: '스위치 포트 err-disabled', port_errors: '스위치 포트 오류 증가', check: '서비스 점검 실패', log: '심각 로그(syslog)', datastore: '데이터스토어 용량', cluster: '클러스터 N+1 부족', vcalarm: 'vCenter 경보' };

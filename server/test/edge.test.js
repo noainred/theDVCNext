@@ -71,7 +71,7 @@ test('보고 정제 — 모르는 이름·형식 오류는 버리고, 빈 지표
     ],
   }, new Set(['a', 'b']), now);
   assert.equal(r.observedAt, now);
-  assert.deepEqual(r.items.get('a'), { state: 'up', cpu: null, memory: 55, disk: null, detail: '', hardware: null, perf: null, tls: null, inventory: null, storage: null, network: null, logs: null, datastores: null, clusters: null });
+  assert.deepEqual(r.items.get('a'), { state: 'up', cpu: null, memory: 55, disk: null, detail: '', hardware: null, perf: null, tls: null, inventory: null, storage: null, network: null, logs: null, datastores: null, clusters: null, alarms: null });
   assert.equal(r.items.get('b').state, 'unknown');
   assert.equal(r.unknownNames, 1);
   assert.equal(r.invalid, 3);

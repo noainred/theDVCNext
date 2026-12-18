@@ -74,6 +74,9 @@ CENTRAL_URL=https://dvc.example.com AGENT_TOKEN=dvce_xxx node edge/agent.js
   설정은 30분마다(호스트 소속이 바뀌면 바로) 따로 읽어, 못 읽어도 기본 수집은 그대로 보냅니다. 끄려면 항목에 `"clusters": false`.
   실제 vCenter 로는 아직 시험하지 않았습니다(가짜 SOAP 응답으로만 확인).
 
+- **vCenter 경보**(엣지 0.6.0): 데이터센터·클러스터·호스트·데이터스토어에 걸린 vCenter 경보(빨강·노랑, 경보 이름·대상·시작 시각·확인 여부)를 보고에 싣습니다.
+  경보 이름은 1시간마다 다시 읽습니다. 못 읽어도 기본 수집은 그대로 보냅니다. 끄려면 항목에 `"alarms": false`. 실제 vCenter 로는 아직 시험하지 않았습니다.
+
 vCenter 에 없는 장비는 관리 주소 TCP 도달 여부로 판단합니다. 그 밖의 지표는 `METRICS_FILE` 로 넘길 수 있습니다.
 
 ## 서버 하드웨어 수집(Redfish)

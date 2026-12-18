@@ -42,6 +42,20 @@ function clustersOf(name, seed, vi, names, at) {
   ];
 }
 
+// 데모 vCenter 경보(합성) — 첫 법인 첫 vCenter 에 데이터스토어 사용량 빨강(확인 안 됨)·호스트 센서 노랑, 둘째 법인 첫 vCenter 에 확인된 HA 빨강.
+function alarmsOf(name, seed, vi, at) {
+  const prefix = name.split('-vc-')[0];
+  const day = Math.floor(at / 86400000) * 86400000;
+  if (seed === 0 && vi === 0) {
+    return [
+      { key: `alarm-12.datastore-${seed}${vi}3`, entityType: 'Datastore', entity: `${prefix}-local-01`, alarm: 'Datastore usage on disk', status: 'red', time: new Date(day - 3 * 3600000).toISOString(), acknowledged: false },
+      { key: `alarm-5.host-${seed}${vi}2`, entityType: 'HostSystem', entity: `${prefix}-esx-02`, alarm: 'Host hardware sensor status', status: 'yellow', time: new Date(day - 26 * 3600000).toISOString(), acknowledged: false },
+    ];
+  }
+  if (seed === 1 && vi === 0) return [{ key: `alarm-30.host-${seed}${vi}3`, entityType: 'HostSystem', entity: `${prefix}-esx-03`, alarm: 'vSphere HA host status', status: 'red', time: new Date(day - 5 * 3600000).toISOString(), acknowledged: true }];
+  return [];
+}
+
 /** names 의 장비마다 보고 한 줄. end 는 '지금' 기준(장애 구간 계산용). */
 export function demoDevices(names, seed, at, end = at, { outage = true } = {}) {
   const hour = new Date(at).getUTCHours() + new Date(at).getUTCMinutes() / 60;
@@ -57,6 +71,7 @@ export function demoDevices(names, seed, at, end = at, { outage = true } = {}) {
       ...(inventoryOf(name, seed, i) ? { inventory: inventoryOf(name, seed, i) } : {}),
       ...(name.includes('-vc-') && !down ? { datastores: datastoresOf(name, seed, names.filter((n) => n.includes('-vc-')).indexOf(name), at) } : {}),
       ...(name.includes('-vc-') && !down ? { clusters: clustersOf(name, seed, names.filter((n) => n.includes('-vc-')).indexOf(name), names, at) } : {}),
+      ...(name.includes('-vc-') && !down ? { alarms: alarmsOf(name, seed, names.filter((n) => n.includes('-vc-')).indexOf(name), at) } : {}),
     };
   });
 }

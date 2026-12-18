@@ -13,6 +13,7 @@ import Hardware from './Hardware.jsx';
 import VmList from '../../components/VmList.jsx';
 import { VcenterDatastores } from '../../components/Datastores.jsx';
 import { VcenterClusters, HostCluster } from '../../components/Clusters.jsx';
+import VcAlarms from '../../components/VcAlarms.jsx';
 import { CertCard } from '../../components/Certs.jsx';
 import { StorageCard } from '../../components/Storage.jsx';
 import { SwitchCard } from '../../components/Network.jsx';
@@ -198,6 +199,7 @@ export default function DevicePage({ corpId, deviceId }) {
       <StorageCard storage={d.storage} threshold={d.monitoring?.thresholds?.disk ?? null} />
       <SwitchCard network={d.network} />
       <Hardware hw={d.hardware} />
+      {(d.type === 'vcenter' || d.type === 'esxi_host') && <VcAlarms rows={d.vcAlarms} host={d.type === 'esxi_host'} />}
       {d.type === 'vcenter' && <VcenterClusters rows={d.clusters} warn={d.monitoring?.thresholds?.clusterN1 ?? 100} />}
       {d.type === 'vcenter' && <VcenterDatastores rows={d.datastores} warn={d.monitoring?.thresholds?.datastore ?? 85} />}
       {d.type === 'vcenter' && <VmList corpId={corp.id} vcenterId={d.id} title="이 vCenter 의 VM" hideEmpty />}
