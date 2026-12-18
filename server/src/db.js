@@ -360,6 +360,13 @@ CREATE TABLE IF NOT EXISTS vcenter_appliance (
   data TEXT NOT NULL,
   observed_at INTEGER NOT NULL
 );
+-- ESXi 물리 NIC 링크·업링크(엣지 0.16.0+, config.network.pnic·vswitch·proxySwitch) — 호스트 장비마다 마지막 보고 한 줄(hostnet/nics.js).
+CREATE TABLE IF NOT EXISTS host_nics (
+  device_id INTEGER PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+  corp_id INTEGER NOT NULL,
+  data TEXT NOT NULL,
+  observed_at INTEGER NOT NULL
+);
 -- vCenter 유지보수 모드 호스트 — 엣지가 ESXi 호스트 보고에 싣는 vcMaintenance. 참인 동안 처음 본 시각(since)을 지키고, 거짓이 오면 지운다.
 CREATE TABLE IF NOT EXISTS host_maintenance (
   device_id INTEGER PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,

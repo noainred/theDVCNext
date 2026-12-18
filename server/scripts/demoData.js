@@ -25,6 +25,18 @@ function bootOf(seed, i, at) {
   return { rebootRequired: seed === 0 && i === 2, bootTime: new Date(t).toISOString() };
 }
 
+// 데모 물리 NIC(엣지 0.16.0 모양) — vSwitch0(관리) vmnic0·1 10G, 분산 스위치 vmnic2·3 25G, 안 쓰는 온보드 vmnic4·5 끊김(판정 안 함).
+//   pl-waw1-esx-06 vmnic3 끊김(이중화 끊김), us-sjc1-esx-04 vmnic1 1G 로 협상(속도 다름), kr-pus1-esx-06 vSwitch0 업링크 하나뿐(참고).
+function nicsOf(name, seed, i, at) {
+  const n = (device, speedMb, driver = 'ixgben') => ({ device, up: speedMb !== null, speedMb, duplex: speedMb !== null ? true : null, driver });
+  const mgmt = seed === 0 && i === 18 ? ['vmnic0'] : ['vmnic0', 'vmnic1'];
+  return {
+    nics: [n('vmnic0', 10000), n('vmnic1', seed === 1 && i === 16 ? 1000 : 10000), n('vmnic2', 25000, 'bnxtnet'), n('vmnic3', seed === 2 && i === 6 ? null : 25000, 'bnxtnet'), n('vmnic4', null, 'ntg3'), n('vmnic5', null, 'ntg3')],
+    switches: [{ name: 'vSwitch0', kind: 'vss', uplinks: mgmt }, { name: `dvs-${name.slice(0, 7)}`, kind: 'vds', uplinks: ['vmnic2', 'vmnic3'] }],
+    readAt: Math.floor(at / 600000) * 600000,
+  };
+}
+
 function inventoryOf(name, seed, i, at = Date.now()) {
   if (name.includes('-esx-')) {
     // 둘째 법인 첫 데이터센터 prod 의 esx-03·04 만 옛 빌드 — 클러스터 빌드 섞임(가상화 화면 'ESXi 빌드 2종') 데모
@@ -193,6 +205,7 @@ export function demoDevices(names, seed, at, end = at, { outage = true } = {}) {
       ...(inventoryOf(name, seed, i, at) ? { inventory: inventoryOf(name, seed, i, at) } : {}),
       ...(hardwareOf(name, seed, i, at) ? { hardware: hardwareOf(name, seed, i, at) } : {}),
       ...(name.includes('-esx-') ? { vcMaintenance: name === maintHost } : {}),
+      ...(name.includes('-esx-') && !down ? { nics: nicsOf(name, seed, i, at) } : {}),
       ...(name.includes('-vc-') && !down ? { datastores: datastoresOf(name, seed, names.filter((n) => n.includes('-vc-')).indexOf(name), at) } : {}),
       ...(name.includes('-vc-') && !down ? { clusters: clustersOf(name, seed, names.filter((n) => n.includes('-vc-')).indexOf(name), names, at) } : {}),
       ...(name.includes('-vc-') && !down ? { alarms: alarmsOf(name, seed, names.filter((n) => n.includes('-vc-')).indexOf(name), at) } : {}),

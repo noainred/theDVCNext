@@ -71,6 +71,17 @@ function fakeVcenter({ hang = false } = {}) {
           + '<propSet><name>config.service.service</name><val xsi:type="ArrayOfHostService"><HostService><key>TSM-SSH</key><running>true</running><policy>off</policy></HostService></val></propSet>'
           + '</objects></returnval></RetrievePropertiesExResponse>');
       }
+      if (body.includes('RetrievePropertiesEx') && body.includes('<pathSet>config.network.pnic</pathSet>')) {
+        stats.hostNetReads = (stats.hostNetReads || 0) + 1;
+        // linkSpeed 가 없는 vmnic1 = 끊김. spec·validLinkSpecification 의 speedMb 는 링크 속도가 아니다.
+        const pn = (d, sp) => `<PhysicalNic xsi:type="PhysicalNic"><key>key-vim.host.PhysicalNic-${d}</key><device>${d}</device><driver>ixgben</driver>`
+          + `${sp ? `<linkSpeed><speedMb>${sp}</speedMb><duplex>true</duplex></linkSpeed>` : ''}<validLinkSpecification><speedMb>1000</speedMb><duplex>true</duplex></validLinkSpecification>`
+          + '<spec><linkSpeed><speedMb>100</speedMb><duplex>false</duplex></linkSpeed></spec><mac>00:50:56:00:00:01</mac></PhysicalNic>';
+        return ok('<RetrievePropertiesExResponse><returnval><objects><obj type="HostSystem">host-1</obj>'
+          + `<propSet><name>config.network.pnic</name><val xsi:type="ArrayOfPhysicalNic">${pn('vmnic0', 25000)}${pn('vmnic1', 0)}</val></propSet>`
+          + '<propSet><name>config.network.vswitch</name><val xsi:type="ArrayOfHostVirtualSwitch"><HostVirtualSwitch><name>vSwitch0</name><pnic>key-vim.host.PhysicalNic-vmnic0</pnic><pnic>key-vim.host.PhysicalNic-vmnic1</pnic></HostVirtualSwitch></val></propSet>'
+          + '</objects></returnval></RetrievePropertiesExResponse>');
+      }
       if (body.includes('RetrievePropertiesEx') && body.includes('<type>ClusterComputeResource</type>')) {
         stats.clusterReads = (stats.clusterReads || 0) + 1;
         return ok(`<RetrievePropertiesExResponse><returnval>${obj('ClusterComputeResource', 'domain-c1', { name: 'kr-prod', 'configuration.dasConfig.enabled': 'true', 'configuration.drsConfig.enabled': 'true' })}</returnval></RetrievePropertiesExResponse>`);
@@ -108,7 +119,11 @@ test('수집 — 로그인·페이지 이어 받기·뷰 정리·로그아웃', 
   assert.equal(r.version, '8.0.2');
   assert.equal(r.hostCount, 2);
   assert.equal(r.vms, 2);
-  assert.equal(vc.stats.destroyed, 4); // 기본 뷰 + 클러스터 뷰 + 호스트 구성 뷰 + 경보 뷰
+  assert.equal(vc.stats.destroyed, 5); // 기본 뷰 + 클러스터 뷰 + 호스트 구성 뷰 + 호스트 NIC 뷰 + 경보 뷰
+  // 물리 NIC(0.16.0) — 연결된 host-1 만, 링크 속도는 linkSpeed 것만(spec·validLinkSpecification 무시)
+  assert.deepEqual(r.hosts[0].nics.nics.map((n) => [n.device, n.up, n.speedMb]), [['vmnic0', true, 25000], ['vmnic1', false, null]]);
+  assert.deepEqual(r.hosts[0].nics.switches, [{ name: 'vSwitch0', kind: 'vss', uplinks: ['vmnic0', 'vmnic1'] }]);
+  assert.deepEqual([typeof r.hosts[0].nics.readAt, r.hosts[1].nics, r.hostNetError], ['number', undefined, null]);
   // 호스트 보안 구성(0.13.0) — 연결된 host-1 만, 보고 inventory 에 얹힘
   assert.deepEqual([r.hosts[0].inventory.sshRunning, r.hosts[0].inventory.ntpServers, r.hosts[1].inventory.sshRunning, r.hostConfigError], [true, ['10.0.0.1'], undefined, null]);
   assert.deepEqual(r.alarmList.map((a) => [a.key, a.entity, a.alarm, a.status]), [['alarm-5.host-1', 'kr-esx-01', 'Host hardware sensor status', 'red'], ['alarm-9.domain-c1', 'kr-prod', 'vSphere HA failover in progress', 'yellow']]);
@@ -122,6 +137,7 @@ test('수집 — 로그인·페이지 이어 받기·뷰 정리·로그아웃', 
   assert.equal(vc.stats.counterReads, 1); // 카운터 목록은 vCenter 별로 한 번만 읽는다
   assert.equal(vc.stats.clusterReads, 1); // 클러스터 설정도 30분 안에는 다시 읽지 않는다(호스트 소속이 그대로면)
   assert.equal(vc.stats.hostCfgReads, 1); // 호스트 보안 구성도 30분 캐시
+  assert.equal(vc.stats.hostNetReads, 1); // 호스트 NIC 도 10분 캐시
   assert.deepEqual([vc.stats.alarmReads, vc.stats.alarmNameReads], [2, 1]); // 경보 상태는 매번, 이름은 1시간 캐시
 });
 
