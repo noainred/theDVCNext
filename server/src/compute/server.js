@@ -10,6 +10,7 @@ import { KIND_LABEL } from '../edge/events.js';
 import { hostSecurityOf, SECURE_SINCE_FIELDS } from './hostSecurity.js';
 import { bootOf, REBOOT_RECENT_HOURS } from './hostBoot.js';
 import { hostNicsOf, nicOf, NIC_STALE_MIN } from '../hostnet/nics.js';
+import { clusterDrift, driftForHost } from '../hostnet/portgroups.js';
 
 const DAY = 86400000;
 const EVENT_DAYS = 14;
@@ -86,6 +87,8 @@ export function serverDetail(db, dev, at = Date.now()) {
       boot: (() => { const b = bootOf(cfg, at); return b.known ? { rebootRequired: b.rebootRequired, bootAt: b.bootAt, uptimeDays: b.uptimeDays, recent: b.recent } : null; })(),
       // 물리 NIC 링크·업링크(엣지 0.16.0) — 가상화 화면과 같은 판정(hostnet/nics.js). 받은 적이 없으면 null
       nics: nicOf(hostNicsOf(db, [dev.id]).get(dev.id), at), nicStaleMin: NIC_STALE_MIN,
+      // 같은 클러스터 호스트와 다른 네트워크 구성(엣지 0.18.0, hostnet/portgroups.js) — 비교할 수 없으면 null
+      netDrift: s.role.vcenterId && s.role.cluster ? driftForHost(clusterDrift(db, dev.corp_id, s.role.vcenterId, s.role.cluster, at), s.name) : null,
       cores: hj?.cores ?? null, memTotalMb: hj?.memTotalMb ?? null, connection: hj?.connection ?? null,
       vms, vmsOn: on.length, vcpuOn, memGbOn: Math.round(memMbOn / 1024),
       // 이 호스트만의 vCPU:코어 · 메모리 할당(켜진 VM 설정 합 ÷ 물리) — 클러스터 과할당과 같은 식, 못 읽으면 null
@@ -123,6 +126,10 @@ export function serverDetail(db, dev, at = Date.now()) {
   for (const i of host?.nics?.issues || []) {
     add(i.level === 'bad' && s.maint ? 'warn' : i.level, `물리 NIC: ${i.text}${i.level === 'bad' && host.vmsOn ? ` — 켜진 VM ${host.vmsOn}대` : ''}.`);
   }
+  const drift = host?.netDrift || [];
+  for (const x of drift.filter((i) => i.level === 'warn')) add('warn', `네트워크 구성(같은 클러스터 호스트와 비교): ${x.text}.`);
+  const driftInfo = drift.filter((i) => i.level === 'info');
+  if (driftInfo.length) add('info', `켜진 VM 이 쓰지 않는 표준 포트그룹 ${driftInfo.length}개가 같은 클러스터 호스트와 다릅니다(${driftInfo.slice(0, 3).map((x) => `'${x.name}'`).join(', ')}${driftInfo.length > 3 ? ' 외' : ''}).`);
   if (host?.nics?.stale) add('info', `물리 NIC 링크를 ${NIC_STALE_MIN}분 넘게 받지 못했습니다 — 마지막으로 받은 값을 보여 줍니다(판정하지 않음).`);
   const recent = (logs || []).filter((l) => l.severity === 'critical' && l.at !== null && l.at >= at - LOG_RECENT_MS);
   if (recent.length) add('warn', `BMC 하드웨어 기록 — 최근 7일 위험 ${recent.length}건: ${recent[0].message || recent[0].msgId || '(내용 없음)'}`);

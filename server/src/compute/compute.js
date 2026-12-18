@@ -16,7 +16,8 @@ import { effectiveWarrantySql } from '../warranty/warranty.js';
 import { buildMixOf, buildLabel } from '../cluster/builds.js';
 import { hostSecurityOf, ntpDriftOf, securityChecks, securityCounts, SECURE_SINCE_FIELDS } from './hostSecurity.js';
 import { bootOf, bootChecks, bootCounts } from './hostBoot.js';
-import { hostNicsOf, nicOf, nicChecks, nicCounts } from '../hostnet/nics.js';
+import { hostNicsOf, nicOf, nicChecks, nicCounts, NIC_STALE_MIN } from '../hostnet/nics.js';
+import { pgDriftOf, pgDriftChecks } from '../hostnet/portgroups.js';
 import { applianceOf, applianceChecks, applianceView, applianceCondition, applianceCounts } from '../appliance/appliance.js';
 import { colToTags } from '../tags.js';
 import { inletOf } from '../util/inlet.js';
@@ -182,17 +183,26 @@ export function vcenterView(db, vc, at = Date.now()) {
       esxi: h.deviceId != null && esxiOf.has(h.deviceId) ? { version: esxiOf.get(h.deviceId).version, build: esxiOf.get(h.deviceId).build } : null,
       sec: secOf(h.deviceId),
       boot: bootOut(h.deviceId),
-      nic: nicOut(h.deviceId),
+      nic: nicOut(h.deviceId), netOdd: null,
     };
+  };
+  // 클러스터 네트워크 일관성(엣지 0.18.0 표준 포트그룹·분산 스위치 연결, hostnet/portgroups.js) — 쓰는 켜진 VM 수는 VM 칸의 nets(엣지 0.17.0+)
+  const driftOf = (hosts) => {
+    const usage = new Map();
+    for (const h of hosts) for (const m of h.vms) if (m.power === 'on') for (const n of m.nets || []) usage.set(n, (usage.get(n) || 0) + 1);
+    const d = pgDriftOf(hosts.map((h) => ({ name: h.name, row: h.deviceId == null ? null : nicRows.get(h.deviceId) ?? null })), usage, at);
+    if (d) for (const h of hosts) if (d.odd.has(h.name)) h.netOdd = d.odd.get(h.name);
+    return d;
   };
   const out = clusters.map((c) => {
     const hosts = c.hosts.map(hostOut);
+    const netDrift = driftOf(hosts);
     const build = buildMixOf(hosts.map((h) => ({ name: h.name, version: h.esxi?.version ?? null, build: h.esxi?.build ?? null, changedAt: h.deviceId != null ? esxiOf.get(h.deviceId)?.changedAt ?? null : null })), at);
     if (build.mixed) for (const h of hosts) h.buildBehind = !!h.esxi?.build && h.esxi.build !== build.newest.build;
     return {
       key: c.key, name: c.name, ha: c.ha, admission: c.admission, drs: c.drs, drsMode: c.drsMode, status: c.status,
       cpuPct: c.cpuPct, cpuN1: c.cpuN1, memPct: c.memPct, memN1: c.memN1, hostCount: c.hostCount, activeCount: c.activeCount, overcommit: c.overcommit,
-      balance: balanceOf(hosts), forecast: c.forecast ?? null, build, ntpDrift: ntpDriftOf(hosts.map((h) => ({ name: h.name, ntpServers: h.sec?.ntpServers ?? null }))), hosts,
+      balance: balanceOf(hosts), forecast: c.forecast ?? null, build, netDrift: netDrift ? { compared: netDrift.compared, pgCompared: netDrift.pgCompared, items: netDrift.items } : null, ntpDrift: ntpDriftOf(hosts.map((h) => ({ name: h.name, ntpServers: h.sec?.ntpServers ?? null }))), hosts,
     };
   });
   const loose = [...byHost.keys()].filter((h) => !placed.has(h)).sort();
@@ -220,8 +230,22 @@ export function vcenterView(db, vc, at = Date.now()) {
   }));
   // 어플라이언스 상태(엣지 0.15.0+, appliance/appliance.js) — 못 받았으면 null
   const app = applianceOf(db, vc.id);
-  return { clusters: out, datastores, dsPct: DEFAULT_DATASTORE_PCT, networks: networkSummary(rows), vmSync: sync ? { reportedAt: sync.reported_at, count: sync.count } : null, appliance: applianceView(app, at),
+  return { clusters: out, datastores, dsPct: DEFAULT_DATASTORE_PCT, networks: networkSummary(rows, pgVlans(nicRows, at)), vmSync: sync ? { reportedAt: sync.reported_at, count: sync.count } : null, appliance: applianceView(app, at),
     checks: vcenterChecks(out, rows, sync, at, datastores, app), totals: { vms: rows.length, vmsOn, hosts: placed.size } };
+}
+
+/** 표준 포트그룹 이름 → VLAN 집합(받은 지 60분 안인 호스트, 아는 VLAN 만) — 네트워크 칸에 VLAN 을 붙인다. 분산 포트그룹 VLAN 은 아직 읽지 않는다. */
+function pgVlans(nicRows, at) {
+  const out = new Map();
+  for (const r of nicRows.values()) {
+    if (at - r.observedAt > NIC_STALE_MIN * 60000 || !Array.isArray(r.data.portgroups)) continue;
+    for (const g of r.data.portgroups) {
+      if (g.vlan === null || g.vlan === undefined) continue;
+      if (!out.has(g.name)) out.set(g.name, new Set());
+      out.get(g.name).add(g.vlan);
+    }
+  }
+  return out;
 }
 
 /** '이 vCenter 에서 볼 것' — 나쁜 것 먼저. 판정은 클러스터·VM·어플라이언스 모듈 결과를 그대로 모은다. */
@@ -244,7 +268,7 @@ function vcenterChecks(clusters, rows, sync, at, datastores = [], app = null) {
         ? { level: 'warn', kind: 'build', cluster: c.key, text: `${c.name}: ESXi 빌드가 ${b.groups.length}종 섞여 있습니다 — 최신 ${buildLabel(b.groups[0])} ${b.groups[0].count}대, 뒤처진 호스트 ${b.behindCount}대(${b.behind.slice(0, 3).join(', ')}${b.behindCount > 3 ? ' 외' : ''}) · ${when}.` }
         : { level: 'info', kind: 'build', cluster: c.key, text: `${c.name}: ESXi 업그레이드 진행 중으로 보입니다 — ${b.behindCount}대가 아직 ${buildLabel(b.groups[0])} 이 아님 · ${when}.` });
     }
-    out.push(...securityChecks(c, c.hosts, c.ntpDrift), ...bootChecks(c, c.hosts, at), ...nicChecks(c, c.hosts));
+    out.push(...securityChecks(c, c.hosts, c.ntpDrift), ...bootChecks(c, c.hosts, at), ...nicChecks(c, c.hosts), ...pgDriftChecks(c, c.netDrift, c.hosts));
     if (c.ha === false) out.push({ level: 'warn', kind: 'ha', cluster: c.key, text: `${c.name}: vSphere HA 가 꺼져 있습니다 — 호스트가 멈추면 VM 이 다른 호스트에서 다시 켜지지 않습니다.` });
     if (c.overcommit?.known && c.overcommit.high) out.push({ level: 'warn', kind: 'overcommit', cluster: c.key, text: `${c.name}: 과할당 vCPU ${c.overcommit.vcpuRatio ?? '—'}:1 · 메모리 ${c.overcommit.vramPct ?? '—'}% (참고 기준 4:1 · 100%).` });
     if (c.balance?.imbalanced) {

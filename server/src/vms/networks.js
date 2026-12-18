@@ -5,8 +5,9 @@ import { netsOf } from './vms.js';
 
 export const MAX_NETWORKS = 1000; // vCenter 하나에서 돌려줄 네트워크 수 상한(VM 많은 순)
 
-/** rows: vms 줄(nets·power·host_name) → { known, total, noneOn, count, list[{ name, vms, vmsOn, hosts }] } · 아는 VM 이 하나도 없으면 null */
-export function networkSummary(rows) {
+/** rows: vms 줄(nets·power·host_name) · vlans: Map(표준 포트그룹 이름 → VLAN 집합, 호스트 구성에서)
+ *  → { known, total, noneOn, count, list[{ name, vms, vmsOn, hosts, vlans }] } · 아는 VM 이 하나도 없으면 null. vlans 는 모르면 null(분산 포트그룹 등). */
+export function networkSummary(rows, vlans = new Map()) {
   let known = 0;
   let noneOn = 0;
   const by = new Map();
@@ -24,7 +25,7 @@ export function networkSummary(rows) {
     }
   }
   if (!known) return null;
-  const list = [...by.values()].map((x) => ({ name: x.name, vms: x.vms, vmsOn: x.vmsOn, hosts: x.hosts.size }))
+  const list = [...by.values()].map((x) => ({ name: x.name, vms: x.vms, vmsOn: x.vmsOn, hosts: x.hosts.size, vlans: vlans.has(x.name) ? [...vlans.get(x.name)].sort((a, b) => a - b) : null }))
     .sort((a, b) => b.vms - a.vms || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   return { known, total: rows.length, noneOn, count: list.length, list: list.slice(0, MAX_NETWORKS) };
 }

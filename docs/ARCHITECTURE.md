@@ -872,6 +872,11 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
   변경 기록 kind `network`(둘 다 알 때만). `vms/networks.js` `networkSummary` — 가상화 응답 `networks`(VM 많은 순, 모름 뺌, 켜졌는데 없음 `noneOn`) · `networkPeers` — VM 화면 '같은 네트워크 VM 수'.
   화면: 가상화 '네트워크' 칩(누르면 VM 칸 비춤 + 옆 패널 걸린 서비스·호스트·VM — 포트그룹·VLAN 장애 영향), VM 화면 저장소 아래 '네트워크', VM 목록 'IP · 네트워크' 열.
   VLAN ID·게스트 IP 여러 개는 아직 읽지 않습니다. 실제 vCenter 로는 시험하지 않았습니다(가짜 응답으로만).
+- 클러스터 네트워크 일관성(#169, 엣지 0.18.0 — 호스트 NIC 와 함께 10분마다 `config.network.portgroup` 의 spec 이름·VLAN·스위치): 중앙 `host_nics.data.portgroups`(256개, 보내지 않았으면 null).
+  `hostnet/portgroups.js` `pgDriftOf` — 같은 클러스터에서 받은 지 60분 안인 호스트 2대 이상끼리 비교: 분산 스위치에 일부 호스트만 연결 = 주의, 표준 포트그룹이 일부 호스트에만 있음·
+  같은 이름 VLAN 다름 = 그 이름을 쓰는 켜진 VM(VM nets)이 있으면 주의·없으면 참고(VLAN 은 많은 쪽이 하나일 때만 어긋난 호스트를 짚음). 볼 것 kind `pgdrift`(주의 5줄+요약, 참고는 한 줄),
+  클러스터 칩 '네트워크 구성 다름', 호스트 배지 '포트그룹 빠짐'·'VLAN 다름'·'분산 스위치 빠짐', 물리 서버 `clusterDrift`·`driftForHost` — NIC 카드 표준 포트그룹·살펴볼 것.
+  네트워크 칸에 표준 포트그룹 VLAN(`networkSummary` vlans — 분산 포트그룹 VLAN 은 아직 안 읽음). 이벤트는 만들지 않습니다. 실제 vCenter 미검증.
 
 ## 서비스 (`server/src/service/`, 컴퓨팅 › 서비스 `#/compute/services`)
 
