@@ -3,6 +3,7 @@
 // host_maintenance · 보증을 읽는 시점에 맞춘다. 판정은 각 모듈의 것을 그대로 쓴다(N+1·과할당 = cluster/clusters.js, VM 점검 = vms/vms.js).
 import { vcenterClusters, imbalancedClusters } from '../cluster/clusters.js';
 import { balanceOf, balanceText } from '../cluster/balance.js';
+import { vcenterDatastores, DEFAULT_DATASTORE_PCT } from '../datastore/datastores.js';
 import { flagsOf } from '../vms/vms.js';
 import { getAlerting } from '../settings.js';
 import { MAINT_FRESH_MS, maintCountsByCorp } from '../hostmaint/hostmaint.js';
@@ -52,6 +53,8 @@ export function vmCell(r, at) {
     snapshots: r.snapshots, oldestSnapshotAt: r.oldest_snapshot_at, tools: r.tools, status: r.status, powerSince: r.power_since ?? r.first_seen_at,
     // 마지막 사용률 표본(엣지 0.10.0+, 켜진 VM) — 없으면 null('VM 색: CPU·메모리' 에서 회색)
     cpuPct: r.power === 'on' ? r.cpu_pct ?? null : null, memPct: r.power === 'on' ? r.mem_pct ?? null : null,
+    // 쓰는 데이터스토어 key(엣지 0.9.0+) — 모르면 null(빈 목록과 다름)
+    ds: r.ds_keys ? r.ds_keys.split(' ').filter(Boolean) : null,
   };
 }
 
@@ -138,11 +141,28 @@ export function vcenterView(db, vc, at = Date.now()) {
       hosts: loose.map((h) => ({ ...hostOut({ name: h || '(호스트 모름)' }), vms: byHost.get(h) })) });
   }
   const vmsOn = rows.filter((r) => r.power === 'on').length;
-  return { clusters: out, vmSync: sync ? { reportedAt: sync.reported_at, count: sync.count } : null, checks: vcenterChecks(out, rows, sync, at), totals: { vms: rows.length, vmsOn, hosts: placed.size } };
+  // 데이터스토어 — 사용률 높은 순, 그 데이터스토어를 쓰는 VM 수(VM 목록의 ds_keys — 엣지 0.9.0 미만이면 모름)
+  const dsUse = new Map();
+  let dsKnown = 0;
+  for (const r of rows) {
+    if (!r.ds_keys) continue;
+    dsKnown += 1;
+    for (const k of new Set(r.ds_keys.split(' ').filter(Boolean))) {
+      const u = dsUse.get(k) || { vms: 0, vmsOn: 0 };
+      u.vms += 1; if (r.power === 'on') u.vmsOn += 1;
+      dsUse.set(k, u);
+    }
+  }
+  const datastores = vcenterDatastores(db, vc.id).map((d) => ({
+    key: d.key, name: d.name, type: d.type, capacityGb: d.capacityGb, freeGb: d.freeGb, usedPct: d.usedPct, provisionedPct: d.provisionedPct,
+    accessible: d.accessible, maintenance: d.maintenance, daysToFull: d.forecast?.daysToFull ?? null,
+    vms: dsKnown ? dsUse.get(d.key)?.vms || 0 : null, vmsOn: dsKnown ? dsUse.get(d.key)?.vmsOn || 0 : null,
+  }));
+  return { clusters: out, datastores, dsPct: DEFAULT_DATASTORE_PCT, vmSync: sync ? { reportedAt: sync.reported_at, count: sync.count } : null, checks: vcenterChecks(out, rows, sync, at, datastores), totals: { vms: rows.length, vmsOn, hosts: placed.size } };
 }
 
 /** '이 vCenter 에서 볼 것' — 나쁜 것 먼저. 판정은 클러스터·VM 모듈 결과를 그대로 모은다. */
-function vcenterChecks(clusters, rows, sync, at) {
+function vcenterChecks(clusters, rows, sync, at, datastores = []) {
   const out = [];
   for (const c of clusters) {
     if (c.key === null) continue;
@@ -163,6 +183,14 @@ function vcenterChecks(clusters, rows, sync, at) {
       if (h.hw && h.hw.tone !== 'ok') {
         out.push({ level: h.hw.tone === 'bad' ? 'bad' : 'warn', text: `${h.name}: 하드웨어 ${h.hw.tone === 'bad' ? '위험' : '경고'}${h.hw.issues.length ? `(${h.hw.issues.map((x) => x.label).join('·')})` : ''}${h.vmsOn && !h.maintenance ? ` — 켜진 VM ${h.vmsOn}대, 미리 옮겨 둘지 확인하세요` : ''}.` });
       }
+    }
+  }
+  for (const d of datastores) {
+    const who = d.vmsOn ? ` — 켜진 VM ${d.vmsOn}대가 씀` : '';
+    if (d.accessible === false && d.maintenance !== 'inMaintenance') out.push({ level: 'bad', kind: 'ds', ds: d.key, text: `데이터스토어 ${d.name}: 접근 불가${who}.` });
+    else if (d.usedPct !== null && d.usedPct >= DEFAULT_DATASTORE_PCT) {
+      const soon = d.daysToFull !== null && d.daysToFull <= 90 ? ` · 약 ${Math.max(0, Math.round(d.daysToFull))}일 뒤 가득 참(추정)` : '';
+      out.push({ level: 'warn', kind: 'ds', ds: d.key, text: `데이터스토어 ${d.name}: ${d.usedPct}% 사용${soon}${who}.` });
     }
   }
   if (!sync) out.push({ level: 'info', text: 'VM 목록을 아직 받지 못했습니다 — 엣지 0.4.0 이상이 VM 목록을 보내면 호스트마다 VM 칸이 채워집니다.' });

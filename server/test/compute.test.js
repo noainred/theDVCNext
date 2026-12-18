@@ -88,7 +88,7 @@ test('API — 요약 · vCenter 목록·상세 · 물리 서버 · 범위', asyn
   } finally { await t.close(); }
 });
 
-test('가상화 호스트 칸 — 장비 상태·Redfish 하드웨어(물리 서버와 같은 판정)', async () => {
+test('가상화 호스트 칸 — 장비 상태·Redfish 하드웨어(물리 서버와 같은 판정) · 데이터스토어', async () => {
   const t = await startServer(); const s = await seed(t);
   try {
     const { kr, tok, krDc1 } = s;
@@ -99,12 +99,15 @@ test('가상화 호스트 칸 — 장비 상태·Redfish 하드웨어(물리 서
     const post = (path, body) => fetch(`${t.base}/api/agent/v1/${path}`, { method: 'POST', headers: { authorization: `Agent ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.status);
     const host = (name) => ({ name, connection: 'connected', maintenance: false, cores: 16, cpuTotal: 40000, cpuUsed: 10000, memTotalMb: 131072, memUsedMb: 65536 });
     assert.equal(await post('report', { collectedAt: Date.now(), devices: [
-      { name: 'kr-vc-01', state: 'up', clusters: [{ key: 'domain-c1', name: 'prod', ha: true, hosts: [host('esx-a'), host('esx-b'), host('esx-c'), host('esx-x')] }] },
+      { name: 'kr-vc-01', state: 'up', clusters: [{ key: 'domain-c1', name: 'prod', ha: true, hosts: [host('esx-a'), host('esx-b'), host('esx-c'), host('esx-x')] }],
+        datastores: [{ key: 'ds-1', name: 'vsan-01', type: 'vsan', capacityGb: 1000, freeGb: 80, accessible: true }, { key: 'ds-2', name: 'nfs-01', type: 'NFS', capacityGb: 1000, freeGb: 600, accessible: true },
+          { key: 'ds-3', name: 'old-01', type: 'VMFS', capacityGb: 100, freeGb: 50, accessible: false }] },
       { name: 'esx-a', state: 'up', hardware: { health: 'warning', components: [{ kind: 'fan', name: 'Fan2', health: 'warning' }, { kind: 'psu', name: 'PSU1', health: 'ok' }] } },
       { name: 'esx-b', state: 'down', detail: 'TCP 443 연결 거부' },
       { name: 'esx-c', state: 'up', hardware: { health: 'ok', components: [{ kind: 'fan', name: 'Fan1', health: 'ok' }] } },
     ] }), 200);
-    assert.equal(await post('vms', { vcenter: 'kr-vc-01', vms: [{ key: 'vm-1', name: 'vm1', power: 'on', host: 'esx-a', cpu: 2, memMb: 4096 }] }), 200);
+    assert.equal(await post('vms', { vcenter: 'kr-vc-01', vms: [{ key: 'vm-1', name: 'vm1', power: 'on', host: 'esx-a', cpu: 2, memMb: 4096, datastores: ['ds-1', 'ds-2'] },
+      { key: 'vm-2', name: 'vm2', power: 'off', host: 'esx-c', cpu: 2, memMb: 4096, datastores: ['ds-1'] }] }), 200);
     const d = (await t.call(tok.krview, 'GET', `/api/compute/vcenters/${vc}`)).body;
     const by = Object.fromEntries(d.clusters[0].hosts.map((h) => [h.name, h]));
     assert.deepEqual([by['esx-a'].deviceId, by['esx-a'].state, by['esx-a'].hw], [esxA, 'up', { tone: 'warn', issues: [{ part: 'fan', label: '팬', tone: 'warn' }] }]);
@@ -114,5 +117,10 @@ test('가상화 호스트 칸 — 장비 상태·Redfish 하드웨어(물리 서
     assert.ok(d.checks.some((c) => c.level === 'warn' && c.text === 'esx-a: 하드웨어 경고(팬) — 켜진 VM 1대, 미리 옮겨 둘지 확인하세요.'));
     assert.ok(d.checks.some((c) => c.level === 'bad' && c.text === 'esx-b: 장비 장애.'));
     assert.ok(!d.checks.some((c) => /esx-c/.test(c.text)));
+    // 데이터스토어 — 사용률 높은 순 · 쓰는 VM 수 · VM 칸의 ds · 볼 것
+    assert.deepEqual(d.datastores.map((x) => [x.key, x.usedPct, x.vms, x.vmsOn, x.accessible]), [['ds-1', 92, 2, 1, true], ['ds-3', 50, 0, 0, false], ['ds-2', 40, 1, 1, true]]);
+    assert.deepEqual(by['esx-a'].vms[0].ds, ['ds-1', 'ds-2']);
+    assert.ok(d.checks.some((c) => c.kind === 'ds' && c.ds === 'ds-1' && c.level === 'warn' && c.text === '데이터스토어 vsan-01: 92% 사용 — 켜진 VM 1대가 씀.'));
+    assert.ok(d.checks.some((c) => c.kind === 'ds' && c.ds === 'ds-3' && c.level === 'bad' && /old-01: 접근 불가/.test(c.text)));
   } finally { await t.close(); }
 });

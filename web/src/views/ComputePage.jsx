@@ -139,8 +139,8 @@ function ClusterChips({ c, onBalance, balanceOn }) {
   );
 }
 
-function HostCard({ h, focus, picked, onPick, mode, services, isOut, onOut }) {
-  const dimOf = (m) => (focus === null ? false : mode === 'svc' ? (focus === 'none' ? m.svc !== null : m.svc !== focus) : isUse(mode) ? bucketOf(useOf(m, mode)) !== focus : focus !== m.tone);
+function HostCard({ h, focus, dsFocus, picked, onPick, mode, services, isOut, onOut }) {
+  const dimOf = (m) => (dsFocus && !(m.ds || []).includes(dsFocus)) || (focus === null ? false : mode === 'svc' ? (focus === 'none' ? m.svc !== null : m.svc !== focus) : isUse(mode) ? bucketOf(useOf(m, mode)) !== focus : focus !== m.tone);
   // 사용률 모드 — 이 호스트에서 가장 바쁜 VM(마지막 표본)
   const top = isUse(mode) ? h.vms.reduce((a, m) => (useOf(m, mode) !== null && useOf(m, mode) !== undefined && (!a || useOf(m, mode) > useOf(a, mode)) ? m : a), null) : null;
   const tag = h.maintenance ? <span className="badge warn">유지보수</span> : h.connection && h.connection !== 'connected' ? <span className="badge bad">{h.connection}</span>
@@ -222,6 +222,38 @@ function WhatIfPanel({ vcId, hosts, onClear }) {
           <p className="muted small" style={{ margin: '8px 0 0' }}>추정 — {d.vmSyncAt ? `VM 목록 ${fmtTime(d.vmSyncAt)} 기준, ` : ''}지금 사용량을 남는 호스트가 받는다고 본 값입니다(HA 예약·DRS 규칙은 반영하지 않음). 역할 = VM 이름에서 끝 번호를 뗀 것.</p>
         </>
       )}
+    </div>
+  );
+}
+
+const DS_SHOW = 8;
+/** vCenter 데이터스토어 — 사용률 높은 순 칸. 누르면 그 데이터스토어를 쓰는 VM 만 밝게(VM 목록의 ds_keys, 엣지 0.9.0+). */
+function DatastoreStrip({ list, pct, focus, onFocus }) {
+  const [all, setAll] = useState(false);
+  if (!list?.length) return null;
+  const shown = all ? list : list.slice(0, DS_SHOW);
+  const known = list.some((d) => d.vms !== null);
+  return (
+    <div className="card cmp-ds">
+      <div className="cmp-ds-h"><b>데이터스토어 {list.length}</b>
+        <span className="muted small">{known ? '칸을 누르면 그 데이터스토어를 쓰는 VM 만 밝아집니다' : 'VM 이 어느 데이터스토어를 쓰는지는 엣지 0.9.0 이상이 보냅니다'}</span>
+        <span className="grow" />{list.length > DS_SHOW && <button type="button" className="link-btn small" onClick={() => setAll(!all)}>{all ? '접기' : `모두 보기(${list.length})`}</button>}</div>
+      <div className="cmp-ds-grid">
+        {shown.map((d) => {
+          const bad = d.accessible === false && d.maintenance !== 'inMaintenance';
+          const hot = !bad && d.usedPct !== null && d.usedPct >= pct;
+          const on = focus === d.key;
+          return (
+            <button key={d.key} type="button" className={`cmp-ds-tile ${on ? 'on' : ''} ${bad ? 'bad' : hot ? 'hot' : ''}`} aria-pressed={on} disabled={d.vms === null}
+              onClick={() => onFocus(on ? null : d.key)} title={`${d.name}${d.type ? ` · ${d.type}` : ''}${d.provisionedPct !== null ? ` · 씬 프로비저닝 다 쓰면 ${d.provisionedPct}%` : ''}`}>
+              <span className="cmp-ds-name">{d.name}</span>
+              <span className="cmp-bar"><span style={{ width: `${Math.min(100, d.usedPct ?? 0)}%` }} className={hot || bad ? 'hot' : ''} /></span>
+              <span className="small">{bad ? <b className="bad-text">접근 불가</b> : <b>{pctText(d.usedPct)}</b>}{d.capacityGb ? <span className="muted"> / {d.capacityGb >= 1024 ? `${Math.round(d.capacityGb / 102.4) / 10}TB` : `${Math.round(d.capacityGb)}GB`}</span> : null}</span>
+              <span className="muted small">VM {d.vms ?? '—'}{d.daysToFull !== null && d.daysToFull <= 90 ? <span className="warn-text-inline"> · 약 {Math.max(0, Math.round(d.daysToFull))}일 뒤 가득</span> : ''}</span>
+            </button>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -323,12 +355,13 @@ function VirtualTab({ corpId, vcId, initialOut, initialBal, onPick }) {
   const [picked, setPicked] = useState(null);
   const [outHosts, setOutHosts] = useState([]);
   const [balKey, setBalKey] = useState(null); // 쏠림 줄이기 패널을 연 클러스터 key
+  const [dsFocus, setDsFocus] = useState(null); // 비출 데이터스토어 key
   const sideRef = useReveal(picked ?? (outHosts.length ? outHosts.join(',') : balKey));
   const [find, setFind] = useState('');
   // VM 화면의 '이 호스트를 빼면?'(?out=)·용량 화면의 쏠린 클러스터(?bal=) 로 왔으면 그 vCenter 를 처음 열 때 한 번만 미리 고른다.
   const usedOut = React.useRef(false);
   useEffect(() => {
-    setPicked(null); setFocus(null);
+    setPicked(null); setFocus(null); setDsFocus(null);
     const first = !usedOut.current && cur && cur === String(vcId);
     if (cur) usedOut.current = true;
     setOutHosts(first && initialOut ? initialOut.split(',').filter(Boolean).slice(0, 32) : []);
@@ -415,6 +448,7 @@ function VirtualTab({ corpId, vcId, initialOut, initialBal, onPick }) {
               <span className="grow" />
               <span className="muted small">{d.vmSync ? `VM 목록 ${fmtTime(d.vmSync.reportedAt)}` : 'VM 목록 없음'}</span>
             </div>
+            <DatastoreStrip list={d.datastores} pct={d.dsPct} focus={dsFocus} onFocus={setDsFocus} />
             {!d.clusters.length && <div className="card muted">이 vCenter 에서 클러스터·VM 정보를 아직 받지 못했습니다(엣지 0.5.0 이상이 클러스터를, 0.4.0 이상이 VM 목록을 보냅니다).</div>}
             {d.clusters.map((c) => (
               <div key={c.key ?? 'loose'} className="card cmp-cluster">
@@ -423,7 +457,7 @@ function VirtualTab({ corpId, vcId, initialOut, initialBal, onPick }) {
                   <ClusterChips c={c} onBalance={setBalKey} balanceOn={balKey === c.key} />
                 </header>
                 <div className="cmp-hosts">
-                  {c.hosts.map((h) => <HostCard key={h.name} h={h} focus={focus} picked={picked} onPick={setPicked} mode={mode} services={services} isOut={outHosts.includes(h.name)} onOut={toggleOut} />)}
+                  {c.hosts.map((h) => <HostCard key={h.name} h={h} focus={focus} dsFocus={dsFocus} picked={picked} onPick={setPicked} mode={mode} services={services} isOut={outHosts.includes(h.name)} onOut={toggleOut} />)}
                 </div>
               </div>
             ))}
@@ -443,7 +477,8 @@ function VirtualTab({ corpId, vcId, initialOut, initialBal, onPick }) {
               <h3 style={{ marginTop: 0 }}>이 vCenter 에서 볼 것</h3>
               {d.checks.length ? d.checks.map((k, i) => (
                 <div key={i} className="cmp-check"><span className={`cmp-dot l-${k.level}`} aria-hidden="true" />
-                  <span>{k.text}{k.kind === 'balance' && <> <button type="button" className="link-btn small" onClick={() => setBalKey(k.cluster)}>이동안 보기</button></>}</span></div>
+                  <span>{k.text}{k.kind === 'balance' && <> <button type="button" className="link-btn small" onClick={() => setBalKey(k.cluster)}>이동안 보기</button></>}
+                    {k.kind === 'ds' && d.datastores.some((x) => x.key === k.ds && x.vms) && <> <button type="button" className="link-btn small" onClick={() => setDsFocus(k.ds)}>쓰는 VM 비추기</button></>}</span></div>
               ))
                 : <p className="good-text small" style={{ margin: 0 }}>클러스터 여유·HA·과할당·쏠림·유지보수 모두 이상 없습니다.</p>}
             </div>
