@@ -56,6 +56,11 @@ const VM_CHANGE_KIND = [
   [/새로\s*(?:생긴|만든|만들어진|보인|추가된)|생성된|만들어진|추가된/, 'added', '새로 보임(만들었거나 옮겨 옴)'],
   [/지워진|삭제된|없어진|사라진|빠진/, 'removed', '목록에서 빠짐(지웠거나 옮김)'],
 ];
+// VM 크기 맞추기(capacity/rightsize.js) — VM 낱말에 크기 낱말이 붙거나 rightsize 낱말만 있으면. 늘릴 것 = '모자란·부족한·늘려야', 그 밖은 줄일 것.
+//   '안 쓰는 VM' 은 오래 꺼진 VM 뜻일 수 있어 넣지 않는다(그건 VM 주제 offLong).
+const RS_WORD = /(?<![a-z])right\s*-?\s*siz(?:e|ed|ing)(?![a-z])|크기\s*(?:맞추기|조정|줄일|줄여도|늘릴|늘려야|큰|과한)|사이즈\s*(?:조정|줄일|큰)|과하게\s*(?:잡힌|할당된|큰)|너무\s*(?:크게\s*잡힌|많이\s*잡힌|큰)|오버\s*프로비저닝|(?<![a-z])over\s*-?\s*provision(?:ed|ing)?(?![a-z])|줄일\s*수\s*있는|줄여도\s*되는|놀고\s*있는|한가한/;
+const RS_UNDER = /모자란|부족한|늘려야\s*(?:할|하는)?|늘릴|작게\s*잡힌|너무\s*작은|(?<![a-z])under\s*-?\s*(?:sized?|provision(?:ed|ing)?)(?![a-z])/;
+const RS_ONLY = /(?<![a-z])right\s*-?\s*siz(?:e|ed|ing)(?![a-z])|크기\s*맞추기/;
 // 데이터스토어·클러스터 — 주제를 먼저 정하고 '가득 찰'·'HA 꺼진' 을 그 뜻으로 읽는다('꺼진' 이 장애로, '가득 찰' 이 장비 용량 예측으로 가지 않게).
 const DS_TOPIC = /데이터\s*스토어|(?<![a-z])datastores?(?![a-z])/;
 const DS_FULL = /가득\s*(?:찰|차는|참)|언제\s*(?:차|가득)|(?:용량\s*)?예측|(?<![a-z])(?:forecast|full)(?![a-z])/;
@@ -165,6 +170,11 @@ export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now(
     cut(new RegExp(SV_TOPIC.source, 'g'));
     for (const [re, st, label] of SV_STATUS) if (!out.svcStatus && re.test(q)) { out.svcStatus = st; say('상태', label); cut(new RegExp(re.source, 'g')); }
   }
+  if (!out.topic && ((VM_TOPIC.test(q) && (RS_WORD.test(q) || RS_UNDER.test(q))) || RS_ONLY.test(q))) {
+    out.topic = 'rightsize'; say('대상', 'VM 크기 맞추기(추정)');
+    out.rsMode = RS_UNDER.test(q) ? 'under' : 'over'; say('보기', out.rsMode === 'under' ? '모자란 VM(늘릴 것), 뜨거운 날 많은 순' : '과하게 잡힌 VM(줄일 것), 되찾는 양 큰 순');
+    cut(new RegExp(RS_WORD.source, 'g')); cut(new RegExp(RS_UNDER.source, 'g')); cut(/가상\s*머신|(?<![a-z])vms?(?![a-z])|크기|사이즈|(?<![가-힣])(?:것|게|되는|있는)(?![가-힣])/g);
+  }
   if (!out.topic && (VM_TOPIC.test(q) || VM_MOTION.test(q)) && VM_CHANGE.test(q)) {
     out.topic = 'vmchanges'; say('대상', 'VM 변경 기록');
     for (const [re, kind, label] of VM_CHANGE_KIND) if (!out.vmChangeKind && re.test(q)) { out.vmChangeKind = kind; say('종류', label); }
@@ -267,8 +277,8 @@ export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now(
   if (out.names.length) say('이름', out.names.join(', '));
 
   out.unknown = q.split(' ').map((w) => w.replace(PARTICLE, '')).filter((w) => w && !STOP.has(w) && !/^\d+$/.test(w) && !/^[%~·\-()]+$/.test(w));
-  // 서비스 이름은 'ERP'·'인사' 처럼 하이픈·숫자가 없는 낱말이 많다 — 남은 낱말을 이름 조각으로 쓴다(VM 변경은 'shop VM 변경' 처럼 VM 이름 조각).
-  if ((out.topic === 'services' || out.topic === 'vmchanges') && out.unknown.length) {
+  // 서비스 이름은 'ERP'·'인사' 처럼 하이픈·숫자가 없는 낱말이 많다 — 남은 낱말을 이름 조각으로 쓴다(VM 변경·크기는 'shop VM 변경' 처럼 VM 이름·서비스 조각).
+  if ((out.topic === 'services' || out.topic === 'vmchanges' || out.topic === 'rightsize') && out.unknown.length) {
     out.names.push(...out.unknown.slice(0, 4)); out.unknown = [];
     say('이름', out.names.join(', '));
   }

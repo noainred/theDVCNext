@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, seed } from './_helpers.js';
 import { peakOf, sizeVerdict, MIN_DAYS } from '../src/capacity/rightsize.js';
+import { parseQuestion } from '../src/ask/parse.js';
 import { kstDay } from '../src/service/trend.js';
 
 const DAY = 86400000;
@@ -58,6 +59,15 @@ test('엣지 표본 → 일별 · API · VM 상세', async () => {
     assert.equal(d.days.length, 10);
     assert.deepEqual([d.verdict.kind, d.nowCpu, d.days.at(-1).cpuMax, d.days.at(-1).cpuAvg, d.days.at(-1).samples], ['over', 7.5, 12.5, 10, 2]);
     assert.equal((await t.call(tok.krview, 'GET', `/api/compute/vcenters/${vcId}/vms/v2`)).body.usage.verdict, null); // 꺼진 VM 은 판단 안 함
+
+    // 질문 — 줄일 VM · 늘릴 VM · 이름 조각 · 범위
+    const ask = async (tk, q) => (await t.call(tk, 'POST', '/api/ask', { q })).body;
+    let a = await ask(tok.krview, '과하게 잡힌 VM');
+    assert.deepEqual([a.topic, a.rsMode, a.total, a.rows[0].name, a.thresholds.cpuLow], ['rightsize', 'over', 1, 'big-01', 25]);
+    a = await ask(tok.krview, 'big VM 크기 줄일'); assert.equal(a.total, 1);
+    a = await ask(tok.krview, 'zzz VM 크기 줄일'); assert.equal(a.total, 0);
+    a = await ask(tok.krview, '모자란 VM'); assert.deepEqual([a.rsMode, a.total], ['under', 0]);
+    assert.equal((await ask(tok.usadmin, '과하게 잡힌 VM')).total, 0);
   } finally { await t.close(); }
 });
 
@@ -78,4 +88,17 @@ test('엣지 — 켜진 VM 의 사용률 표본(quickStats), 꺼진 VM·호스�
   assert.equal('cpuPct' in by['vm-c'], false); assert.equal(by['vm-c'].memPct, 12.5); // 호스트 MHz 모름 → CPU 만 없음
   assert.equal('cpuPct' in by['vm-d'], false); assert.equal('memPct' in by['vm-d'], false); // quickStats 없음
   assert.equal(vmHash(list), vmHash(list.map((v) => ({ ...v, cpuPct: 99, memPct: 99 }))));
+});
+
+test('질문 주제 rightsize — VM 낱말 + 크기 낱말, 늘릴 것은 모자란·늘려야', () => {
+  const sc = { corps: [{ id: 1, code: 'KR', name: '한국' }], dcs: [] };
+  const p = (q) => parseQuestion(q, sc, Date.now());
+  for (const q of ['크기 줄일 VM', '과하게 잡힌 VM', '줄일 수 있는 VM', '놀고 있는 가상 머신', 'rightsizing', 'VM 크기 맞추기', 'overprovisioned vm']) assert.deepEqual([p(q).topic, p(q).rsMode], ['rightsize', 'over'], q);
+  for (const q of ['모자란 VM', '늘려야 할 VM', 'CPU 부족한 VM', 'undersized vm']) assert.deepEqual([p(q).topic, p(q).rsMode], ['rightsize', 'under'], q);
+  assert.deepEqual(p('KR shop VM 크기 줄일').names, ['shop']);
+  // 다른 주제는 그대로
+  assert.equal(p('줄일 수 있는 것').topic, 'reclaim');
+  assert.equal(p('오래 꺼진 VM').topic, 'vms');
+  assert.equal(p('어제 옮긴 VM').topic, 'vmchanges');
+  assert.equal(p('N+1 부족 클러스터').topic, 'clusters');
 });
