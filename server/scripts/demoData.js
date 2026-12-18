@@ -29,9 +29,11 @@ function clustersOf(name, seed, vi, names, at) {
   const prefix = name.split('-vc-')[0];
   const esx = names.filter((n) => n.startsWith(`${prefix}-esx-`));
   const wobble = (k) => (rnd(seed * 31 + vi * 7 + k + Math.floor(at / STEP)) - 0.5) * 0.02;
-  const memF = seed === 0 && vi === 0 ? 0.8 : seed === 1 && vi === 0 ? 0.7 : 0.55;
+  // 셋째 법인 둘째 vCenter(pl-krk1) prod 는 한가한 클러스터 — '줄일 수 있는 것' 의 여유 호스트를 바로 볼 수 있게(demoDevices 의 LIGHT_HOST 와 같은 호스트)
+  const light = seed === 2 && vi === 1;
+  const memF = seed === 0 && vi === 0 ? 0.8 : seed === 1 && vi === 0 ? 0.7 : light ? 0.25 : 0.55;
   const host = (h, j, cores, mhz, memMb, f, maint = false) => ({
-    name: h, connection: 'connected', maintenance: maint, cores, cpuTotal: cores * mhz, cpuUsed: maint ? 0 : Math.round(cores * mhz * (0.42 + wobble(j + 50))),
+    name: h, connection: 'connected', maintenance: maint, cores, cpuTotal: cores * mhz, cpuUsed: maint ? 0 : Math.round(cores * mhz * ((light && j < 4 ? 0.18 : 0.42) + wobble(j + 50))),
     memTotalMb: memMb, memUsedMb: maint ? 0 : Math.round(memMb * (f + wobble(j))),
   });
   return [
@@ -94,6 +96,8 @@ function maintHostOf(names, seed) {
   return names.filter((n) => n.startsWith(`${vc.split('-vc-')[0]}-esx-`))[5] || null;
 }
 
+const LIGHT_HOST = /^pl-krk1-esx-0[1-4]$/; // clustersOf 의 한가한 prod 클러스터 호스트 — 장비 지표도 낮게(두 출처가 어긋나지 않게)
+
 /** names 의 장비마다 보고 한 줄. end 는 '지금' 기준(장애 구간 계산용). */
 export function demoDevices(names, seed, at, end = at, { outage = true } = {}) {
   const hour = new Date(at).getUTCHours() + new Date(at).getUTCMinutes() / 60;
@@ -109,8 +113,8 @@ export function demoDevices(names, seed, at, end = at, { outage = true } = {}) {
     }
     return {
       name, state: down ? 'down' : 'up', detail: down ? 'TCP 443 연결 거부' : 'ok',
-      cpu: down ? null : Math.round(Math.max(2, Math.min(98, 45 + daily + (i % 5) * 6 + rnd(k) * 12))),
-      memory: down ? null : Math.round(55 + (i % 4) * 7 + rnd(k + 1) * 6),
+      cpu: down ? null : LIGHT_HOST.test(name) ? Math.round(14 + daily * 0.2 + rnd(k) * 4) : Math.round(Math.max(2, Math.min(98, 45 + daily + (i % 5) * 6 + rnd(k) * 12))),
+      memory: down ? null : LIGHT_HOST.test(name) ? Math.round(23 + rnd(k + 1) * 3) : Math.round(55 + (i % 4) * 7 + rnd(k + 1) * 6),
       disk: down ? null : Math.round(40 + i * 1.5 + rnd(k + 2) * 2),
       ...(inventoryOf(name, seed, i) ? { inventory: inventoryOf(name, seed, i) } : {}),
       ...(hardwareOf(name, seed, i, at) ? { hardware: hardwareOf(name, seed, i, at) } : {}),

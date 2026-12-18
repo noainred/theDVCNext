@@ -7,6 +7,7 @@ import { capacitySummary, soonForecasts, SOON_DAYS } from './capacity.js';
 import { findDatastores } from '../datastore/datastores.js';
 import { listMaintHosts } from '../hostmaint/hostmaint.js';
 import { getAlerting } from '../settings.js';
+import { reclaimView } from './reclaim.js';
 
 export function capacityRouter(db) {
   const r = express.Router();
@@ -37,6 +38,9 @@ export function capacityRouter(db) {
     if (!ids.length) return res.json({ days: d, devices: [], datastores: [] });
     res.json({ days: d, devices: soonForecasts(db, ids, d), datastores: findDatastores(db, ids, { mode: 'forecast', days: d, limit: 50 }).rows });
   }));
+
+  /** 줄일 수 있는 것(추정) — 클러스터 여유 호스트 · 오래 꺼진 VM · 오래된 스냅숏. ?corpId= */
+  r.get('/capacity/reclaim', wrap((req, res) => res.json(reclaimView(db, scope(req)))));
 
   /** vCenter 유지보수 모드 호스트 — 오래된 것 먼저. ?corpId= ?long=1(기준 일수 넘은 것만) */
   r.get('/capacity/maintenance', wrap((req, res) => {
