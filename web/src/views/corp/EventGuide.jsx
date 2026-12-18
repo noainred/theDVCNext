@@ -67,7 +67,7 @@ export default function EventGuide({ corpId, eventId }) {
                   return (
                     <li key={`${l.at}|${i}`}>
                       <span className={`badge ${l.severity === 'critical' ? 'bad' : 'warn'}`}>{l.severity === 'critical' ? '위험' : '경고'}</span>
-                      <span>{near ? <b>{l.message || '(내용 없음)'}</b> : l.message || <span className="muted">(내용 없음)</span>}</span>
+                      <span>{l.isNew && <span className="badge bad" title="처음 본 지 24시간 안의 위험 기록" style={{ marginRight: 6 }}>새 기록</span>}{near ? <b>{l.message || '(내용 없음)'}</b> : l.message || <span className="muted">(내용 없음)</span>}</span>
                       <span className="muted small">{l.at !== null ? fmtTime(l.at) : '시각 모름'}{near ? ' · 이벤트 무렵' : ''}{l.msgId ? ` · ${l.msgId}` : ''}{l.source ? ` · ${l.source}` : ''}</span>
                     </li>
                   );

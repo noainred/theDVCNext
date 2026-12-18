@@ -19,6 +19,9 @@
 //                  경보 목록이 없는 보고는 판단하지 않는다(vcalarm/alarms.js).
 //   appliance    : vCenter 어플라이언스 상태(엣지 0.15.0+) 중 저장소·메모리·부하·스왑·DB 저장소·관리 서비스가 주황·빨강이거나 시스템 전체가 빨강 → 열림
 //                  (값 = 걸린 항목 수, 최신값), 모두 읽었고 걸린 것이 없으면 닫힘. 상태를 못 읽은 보고는 판단하지 않는다(appliance/appliance.js).
+//   bmclog       : BMC 하드웨어 기록(엣지 0.12.0+)에 처음 보는 위험 기록이 있으면 열림(값 = 처음 본 지 24시간 안의 새 위험 기록 수, 최신값),
+//                  24시간이 지나 새 기록이 없으면 닫힘(hwlog/bmcNew.js). 전체 하드웨어 상태가 경고·위험이면 하드웨어 이벤트가 같은 기록을 싣고 있어 새로 열지 않는다.
+//                  판정 근거(report.bmcNew)가 없는 보고는 판단하지 않는다. 지속 시간을 적용하지 않는다(기록은 깜빡이지 않는다).
 //   forecast     : 보고가 아니라 인사이트 주기(10분)가 연다 — insight/forecastEvents.js(용량 예측상 fullDays 안에 100%).
 //   stale        : 보고가 '수집 주기 × 3' 넘게 없으면 주기 점검(sweepStale)이 연다. 다음 보고가 오면 닫힌다.
 // '판단할 수 없음' 은 열지도 닫지도 않는다 — 못 읽은 값을 정상으로도 장애로도 세지 않는다.
@@ -38,6 +41,7 @@ import { datastorePct, datastoreCondition, datastoreDetail } from '../datastore/
 import { clusterN1Pct, clusterCondition, clusterDetail } from '../cluster/clusters.js';
 import { alarmCondition, alarmDetail } from '../vcalarm/alarms.js';
 import { applianceCondition, applianceDetail } from '../appliance/appliance.js';
+import { bmcNewDetail } from '../hwlog/bmcNew.js';
 
 export const EVENT_RETENTION_MS = 90 * 24 * 3600 * 1000;
 
@@ -129,6 +133,13 @@ export function diffConditions(report, thresholds, openKinds) {
   if (hw === 'warning' || hw === 'critical') {
     if (!has('hardware')) open.push({ kind: 'hardware', value: null, threshold: null, detail: hardwareDetail(report.hardware) });
   } else if (hw === 'ok' && has('hardware')) close.push('hardware');
+  const bn = report.bmcNew;
+  if (bn) {
+    if (bn.count > 0) {
+      if (has('bmclog')) update.push({ kind: 'bmclog', value: bn.count });
+      else if (hw !== 'warning' && hw !== 'critical') open.push({ kind: 'bmclog', value: bn.count, threshold: null, detail: bmcNewDetail(bn) });
+    } else if (has('bmclog')) close.push('bmclog');
+  }
   for (const m of COND_METRICS) {
     const k = `breach:${m}`;
     const th = thresholds?.[m];
@@ -167,6 +178,7 @@ export function falseKinds(report, thresholds) {
   if (report.logs && report.logs.critical === 0) out.push('log');
   if (thresholds?.portErrors == null || (report.network?.errorsDelta != null && report.network.errorsDelta < thresholds.portErrors)) out.push('port_errors');
   if (report.hardware?.health === 'ok') out.push('hardware');
+  if (report.bmcNew && report.bmcNew.count === 0) out.push('bmclog');
   if (report.datastores) {
     const c = datastoreCondition(report.datastores, datastorePct(thresholds));
     if (!c.over.length && !c.inaccessible.length) out.push('datastore');
@@ -235,7 +247,7 @@ export function applyEvents(db, corpId, items, devices, resolve, at) {
     for (const o of d.open) {
       let startedAt = at;
       let value = o.value;
-      if (forMs > 0 && o.kind !== 'cert') {
+      if (forMs > 0 && o.kind !== 'cert' && o.kind !== 'bmclog') {
         const key = `${deviceId}|${o.kind}`;
         const p = pending.get(key);
         if (!p) { pIns.run(deviceId, o.kind, at, o.value); pending.set(key, { since: at, value: o.value }); held += 1; continue; }
@@ -262,7 +274,7 @@ export function applyEvents(db, corpId, items, devices, resolve, at) {
       closed += 1;
     }
     for (const u of d.update) {
-      if (u.kind === 'cert' || u.kind === 'port' || u.kind === 'check' || u.kind === 'log' || u.kind === 'datastore' || u.kind === 'cluster' || u.kind === 'vcalarm' || u.kind === 'appliance') updSet.run(u.value, cur.get(u.kind).id);
+      if (u.kind === 'cert' || u.kind === 'port' || u.kind === 'check' || u.kind === 'log' || u.kind === 'datastore' || u.kind === 'cluster' || u.kind === 'vcalarm' || u.kind === 'appliance' || u.kind === 'bmclog') updSet.run(u.value, cur.get(u.kind).id);
       else upd.run(u.value, u.value, cur.get(u.kind).id);
     }
   }
@@ -311,4 +323,4 @@ export function pruneEvents(db, at = Date.now()) {
     .run(at - EVENT_RETENTION_MS).changes;
 }
 
-export const KIND_LABEL = { down: '장애', stale: '보고 끊김', 'breach:cpu': 'CPU 임계 초과', 'breach:memory': '메모리 임계 초과', 'breach:disk': '디스크 임계 초과', 'breach:ready': 'CPU 준비율 임계 초과', 'breach:latency': '디스크 지연 임계 초과', hardware: '하드웨어 이상', cert: '인증서 만료 임박', forecast: '용량 가득 참 예고', port: '스위치 포트 err-disabled', port_errors: '스위치 포트 오류 증가', check: '서비스 점검 실패', log: '심각 로그(syslog)', datastore: '데이터스토어 용량', cluster: '클러스터 N+1 부족', vcalarm: 'vCenter 경보', appliance: 'vCenter 어플라이언스 상태' };
+export const KIND_LABEL = { down: '장애', stale: '보고 끊김', 'breach:cpu': 'CPU 임계 초과', 'breach:memory': '메모리 임계 초과', 'breach:disk': '디스크 임계 초과', 'breach:ready': 'CPU 준비율 임계 초과', 'breach:latency': '디스크 지연 임계 초과', hardware: '하드웨어 이상', cert: '인증서 만료 임박', forecast: '용량 가득 참 예고', port: '스위치 포트 err-disabled', port_errors: '스위치 포트 오류 증가', check: '서비스 점검 실패', log: '심각 로그(syslog)', datastore: '데이터스토어 용량', cluster: '클러스터 N+1 부족', vcalarm: 'vCenter 경보', appliance: 'vCenter 어플라이언스 상태', bmclog: 'BMC 새 위험 기록' };
