@@ -172,6 +172,18 @@ CREATE TABLE IF NOT EXISTS events (
   acked_at INTEGER,
   muted INTEGER NOT NULL DEFAULT 0
 );
+-- 사건(incident) — 같은 데이터센터에서 짧은 간격으로 이어 열린 이벤트 묶음. 알림 묶기와 장애 요약의 단위.
+CREATE TABLE IF NOT EXISTS incidents (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  corp_id INTEGER NOT NULL REFERENCES corporations(id) ON DELETE CASCADE,
+  datacenter_id INTEGER,
+  opened_at INTEGER NOT NULL,
+  last_event_at INTEGER NOT NULL,
+  closed_at INTEGER,
+  event_count INTEGER NOT NULL DEFAULT 0,
+  notified_count INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_incidents_corp ON incidents(corp_id, closed_at);
 -- 지속 시간(forMinutes) 대기 — 조건이 처음 보인 시각. 시간이 차면 이벤트로 옮기고 지운다.
 CREATE TABLE IF NOT EXISTS pending_conditions (
   device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
@@ -264,6 +276,9 @@ function migrate(db) {
       ALTER TABLE metrics_rollup ADD COLUMN power_n INTEGER NOT NULL DEFAULT 0; ALTER TABLE metrics_rollup ADD COLUMN power_max REAL;`);
   }
   if (!has('events', 'muted')) db.exec('ALTER TABLE events ADD COLUMN muted INTEGER NOT NULL DEFAULT 0');
+  if (!has('events', 'incident_id')) db.exec('ALTER TABLE events ADD COLUMN incident_id INTEGER');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_events_incident ON events(incident_id)');
+  if (!has('notify_channels', 'group_incidents')) db.exec('ALTER TABLE notify_channels ADD COLUMN group_incidents INTEGER NOT NULL DEFAULT 1');
 }
 
 /** fn 을 하나의 트랜잭션으로 실행한다. 던지면 ROLLBACK. */

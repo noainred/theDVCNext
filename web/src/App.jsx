@@ -8,6 +8,7 @@ import DatacenterPage from './views/corp/DatacenterPage.jsx';
 import DevicePage from './views/corp/DevicePage.jsx';
 import PoliciesPage from './views/PoliciesPage.jsx';
 import AdminPage from './views/AdminPage.jsx';
+import IncidentPage from './views/corp/IncidentPage.jsx';
 
 const useHash = () => {
   const read = () => window.location.hash.replace(/^#/, '') || '/';
@@ -53,6 +54,7 @@ export default function App() {
     section = 'corps';
     const corpId = Number(seg[1]);
     if (seg[2] === 'dc' && seg[3]) view = <DatacenterPage key={path} corpId={corpId} dcId={Number(seg[3])} me={me} />;
+    else if (seg[2] === 'incidents' && seg[3]) view = <IncidentPage key={path} corpId={corpId} incidentId={Number(seg[3])} />;
     else if (seg[2] === 'devices' && seg[3]) view = <DevicePage key={path} corpId={corpId} deviceId={Number(seg[3])} me={me} />;
     else view = <CorpPage key={corpId} corpId={corpId} tab={seg[2] || 'overview'} me={me} tags={query.get('tags') || ''} />;
   } else if (seg[0] === 'corps') {

@@ -82,12 +82,13 @@ test('점검 시간 — 권한·범위, 무음이면 이벤트는 남고 알림�
   assert.equal(r.eventsOpened, 1);
   assert.equal(r.eventsClosed, 1); // db-1 CPU 복구. lab-1 CPU 초과는 값이 없어 그대로 열려 있다
   const after1 = outbox();
-  // 열린 lab-1 down 은 무음 → 대기열에 없고, db-1 복구는 알림
+  // 열린 lab-1 down 은 무음 → 대기열에 없다
   const ev = (await t.call(s.tok.krview, 'GET', `${base()}/events`)).body;
   const labDown = ev.find((x) => x.deviceName === 'lab-1' && x.kind === 'down');
   assert.equal(labDown.muted, true);
   assert.equal(t.db.prepare('SELECT COUNT(*) n FROM notify_outbox WHERE event_id = ?').get(labDown.id).n, 0);
-  assert.ok(after1 > before);
+  // db-1 복구는 lab-1 CPU 초과와 같은 사건(같은 데이터센터·10분 안)이라, 사건이 다 닫히기 전에는 따로 알리지 않는다(사건 묶기)
+  assert.equal(after1, before);
   // 장비 목록·상세에 무음 표시
   const list = (await t.call(s.tok.krview, 'GET', `${base()}/devices?tags=env:dev`)).body;
   assert.equal(list[0].muted.reason, '랩 점검');
