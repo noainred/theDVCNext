@@ -6,6 +6,7 @@ import { HealthBadge, pct, ago } from '../../components/health.jsx';
 import Table from '../../components/Table.jsx';
 import { DeviceForm } from './parts.jsx';
 import EventsTable from '../../components/EventsTable.jsx';
+import { DeviceMetrics } from '../../components/MetricsPanel.jsx';
 
 const METRICS = [['cpu', 'CPU'], ['memory', '메모리'], ['disk', '디스크']];
 
@@ -91,6 +92,9 @@ export default function DevicePage({ corpId, deviceId }) {
           </dl>
         </Card>
       </div>
+      <Card title="추이">
+        <DeviceMetrics corpId={corp.id} deviceId={d.id} />
+      </Card>
       <Card title={`이벤트 ${d.events.length}건`}>
         <EventsTable rows={d.events} showDevice={false} canAck={() => d.canManage} onChange={load} empty="이 장비에 기록된 이벤트가 없습니다." />
       </Card>

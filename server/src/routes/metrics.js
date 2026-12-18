@@ -1,0 +1,55 @@
+// 지표 추이 조회. 범위: readCorpOr404(범위 밖 법인 404) — 조회 전용이라 쓰기 판정은 없다.
+//   GET /api/corps/:corpId/metrics?range=24h&metric=cpu&datacenterId=   법인(또는 데이터센터) 추이 + 상위 장비
+//   GET /api/corps/:corpId/devices/:id/metrics?range=24h               장비 추이
+import express from 'express';
+import { requireAuth } from '../auth/access.js';
+import { readCorpOr404 } from './corps.js';
+import { policiesForCorp } from '../policy/store.js';
+import { effectiveMonitoring } from '../policy/engine.js';
+import { rangeSpec, deviceSeries, corpSeries, METRICS, RANGES } from '../metrics/rollup.js';
+import { wrap, bad, notFound, intId } from '../validate.js';
+
+function specOf(q) {
+  const range = q.range === undefined ? '24h' : String(q.range);
+  const spec = rangeSpec(range);
+  if (!spec) throw bad(`range 는 ${Object.keys(RANGES).join(', ')} 중 하나입니다.`);
+  return spec;
+}
+
+/**
+ * 임계치와 '이어 그릴 빈 칸 수' — 수집 주기가 해상도보다 길면(예: 10분 주기 · 5분 칸) 칸이 하나씩 비는 게 정상이므로
+ * 주기의 1.5배까지는 이어 그리고, 그보다 긴 공백만 끊김으로 보인다.
+ */
+function withMonitoring(db, corpId, spec, out) {
+  const mon = effectiveMonitoring(policiesForCorp(db, corpId));
+  const poll = mon.pollIntervalSec || 300;
+  return { ...out, thresholds: mon.thresholds, pollIntervalSec: poll, gapBuckets: Math.max(1, Math.ceil((poll * 1.5) / spec.res) - 1) };
+}
+
+export function metricsRouter(db) {
+  const r = express.Router();
+  r.use(requireAuth);
+
+  r.get('/corps/:corpId/metrics', wrap((req, res) => {
+    const c = readCorpOr404(db, req.user, req.params.corpId);
+    const metric = req.query.metric === undefined ? 'cpu' : String(req.query.metric);
+    if (!METRICS.includes(metric)) throw bad(`metric 은 ${METRICS.join(', ')} 중 하나입니다.`);
+    let dcId = null;
+    if (req.query.datacenterId !== undefined && req.query.datacenterId !== '') {
+      dcId = intId(req.query.datacenterId, 'datacenterId');
+      if (!db.prepare('SELECT 1 FROM datacenters WHERE id = ? AND corp_id = ?').get(dcId, c.id)) throw notFound();
+    }
+    const spec = specOf(req.query);
+    res.json(withMonitoring(db, c.id, spec, corpSeries(db, c.id, spec, { metric, datacenterId: dcId })));
+  }));
+
+  r.get('/corps/:corpId/devices/:id(\\d+)/metrics', wrap((req, res) => {
+    const c = readCorpOr404(db, req.user, req.params.corpId);
+    const d = db.prepare('SELECT id FROM devices WHERE id = ? AND corp_id = ?').get(Number(req.params.id), c.id);
+    if (!d) throw notFound();
+    const spec = specOf(req.query);
+    res.json(withMonitoring(db, c.id, spec, deviceSeries(db, d.id, spec)));
+  }));
+
+  return r;
+}

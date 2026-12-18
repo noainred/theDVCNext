@@ -10,6 +10,7 @@ import { effectiveMonitoring } from '../policy/engine.js';
 import { pctOrNull, numOrNull } from '../numOrNull.js';
 import { tx, now } from '../db.js';
 import { applyEvents } from './events.js';
+import { rollupWriter } from '../metrics/rollup.js';
 import { wrap, bad, HttpError } from '../validate.js';
 
 export const MAX_REPORT_DEVICES = 20000;
@@ -96,16 +97,23 @@ export function agentApiRouter(db) {
        WHERE excluded.observed_at >= device_status.observed_at`,
     );
     const counts = { up: 0, down: 0, unknown: 0 };
+    const prevObs = new Map(db.prepare('SELECT device_id, observed_at FROM device_status WHERE corp_id = ?').all(c.id).map((r) => [r.device_id, r.observed_at]));
     const monitoring = effectiveMonitoring(policiesForCorp(db, c.id));
     let ev = { opened: 0, closed: 0 };
+    const addRollup = rollupWriter(db);
+    let rolled = 0;
     tx(db, () => {
       for (const [name, s] of rep.items) {
-        up.run(ids.get(name), c.id, s.state, s.cpu, s.memory, s.disk, s.detail, rep.observedAt, receivedAt, req.agent.id);
+        const id = ids.get(name);
+        const changed = up.run(id, c.id, s.state, s.cpu, s.memory, s.disk, s.detail, rep.observedAt, receivedAt, req.agent.id).changes;
+        // 더 새 관측일 때만 추이에 누적(같은 보고 재전송·늦게 온 옛 보고를 두 번 세지 않는다).
+        // 같은 시각 재전송은 device_status 갱신은 되지만(>=) 추이에는 한 번만 — 이전 관측 시각과 비교한다.
+        if (changed && (prevObs.get(id) ?? -1) < rep.observedAt) { addRollup(id, c.id, s, rep.observedAt); rolled += 1; }
         counts[s.state] += 1;
       }
       ev = applyEvents(db, c.id, rep.items, ids, monitoring, rep.observedAt);
     });
-    const summary = { accepted: rep.items.size, ...counts, eventsOpened: ev.opened, eventsClosed: ev.closed, unknownNames: rep.unknownNames, invalid: rep.invalid, observedAt: rep.observedAt };
+    const summary = { accepted: rep.items.size, ...counts, sampled: rolled, eventsOpened: ev.opened, eventsClosed: ev.closed, unknownNames: rep.unknownNames, invalid: rep.invalid, observedAt: rep.observedAt };
     db.prepare('UPDATE edge_agents SET last_report_at = ?, last_summary = ? WHERE id = ?').run(receivedAt, JSON.stringify(summary), req.agent.id);
     // 0건이어도 요약을 남긴다(무음 실패 금지 — 화면에서 '보고는 왔지만 맞는 장비가 없음' 을 볼 수 있게).
     if (!rep.items.size) console.warn(`[agent] ${c.code}/${req.agent.name}: 보고 0건 (모르는 이름 ${rep.unknownNames}, 형식 오류 ${rep.invalid})`);

@@ -1,0 +1,141 @@
+// 지표 롤업 — 엣지 보고를 해상도별 버킷(5분·1시간)에 누적하고, 기간별로 읽어 준다.
+//
+// 규칙
+// - 못 읽은 값(null)은 표본으로 세지 않는다(0 으로 평균을 끌어내리지 않게). 표본이 0 인 버킷의 평균은 null.
+// - 같은 보고가 다시 와도 두 번 세지 않는다 — 호출자는 device_status 가 실제로 갱신된(더 새 관측) 경우에만 add 를 부른다.
+// - 기간이 짧으면 5분, 길면 1시간 해상도. 빈 버킷은 null 로 채워 그래프가 끊겨 보이게 한다(0 으로 메우지 않는다).
+export const RES_5M = 300;
+export const RES_1H = 3600;
+export const RETENTION_MS = { [RES_5M]: 3 * 86400000, [RES_1H]: 35 * 86400000 };
+export const RANGES = { '1h': 3600, '6h': 6 * 3600, '24h': 86400, '7d': 7 * 86400, '30d': 30 * 86400 };
+export const METRICS = ['cpu', 'memory', 'disk'];
+const COL = { cpu: 'cpu', memory: 'mem', disk: 'disk' };
+
+/** 기간 → { res, from, to, buckets }. 시각은 초 단위 버킷 시작. */
+export function rangeSpec(range, nowMs = Date.now()) {
+  const span = RANGES[range];
+  if (!span) return null;
+  const res = span <= 86400 ? RES_5M : RES_1H;
+  const to = Math.floor(nowMs / 1000 / res) * res;
+  const from = to - span + res;
+  return { range, res, from, to, buckets: Math.round(span / res) };
+}
+
+/** 한 트랜잭션 안에서 여러 번 부를 준비된 문장. */
+export function rollupWriter(db) {
+  const stmt = db.prepare(`
+    INSERT INTO metrics_rollup (device_id, res, bucket, corp_id, cpu_sum, cpu_n, cpu_max, mem_sum, mem_n, mem_max, disk_sum, disk_n, disk_max, up_n, down_n, unknown_n)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (device_id, res, bucket) DO UPDATE SET
+      cpu_sum = cpu_sum + excluded.cpu_sum, cpu_n = cpu_n + excluded.cpu_n,
+      cpu_max = CASE WHEN excluded.cpu_max IS NULL THEN cpu_max WHEN cpu_max IS NULL OR excluded.cpu_max > cpu_max THEN excluded.cpu_max ELSE cpu_max END,
+      mem_sum = mem_sum + excluded.mem_sum, mem_n = mem_n + excluded.mem_n,
+      mem_max = CASE WHEN excluded.mem_max IS NULL THEN mem_max WHEN mem_max IS NULL OR excluded.mem_max > mem_max THEN excluded.mem_max ELSE mem_max END,
+      disk_sum = disk_sum + excluded.disk_sum, disk_n = disk_n + excluded.disk_n,
+      disk_max = CASE WHEN excluded.disk_max IS NULL THEN disk_max WHEN disk_max IS NULL OR excluded.disk_max > disk_max THEN excluded.disk_max ELSE disk_max END,
+      up_n = up_n + excluded.up_n, down_n = down_n + excluded.down_n, unknown_n = unknown_n + excluded.unknown_n`);
+  const v = (x) => (x === null || x === undefined ? [0, 0, null] : [x, 1, x]);
+  return function add(deviceId, corpId, s, observedAtMs) {
+    const sec = Math.floor(observedAtMs / 1000);
+    for (const res of [RES_5M, RES_1H]) {
+      stmt.run(deviceId, res, Math.floor(sec / res) * res, corpId, ...v(s.cpu), ...v(s.memory), ...v(s.disk),
+        s.state === 'up' ? 1 : 0, s.state === 'down' ? 1 : 0, s.state === 'up' || s.state === 'down' ? 0 : 1);
+    }
+  };
+}
+
+const round1 = (x) => (x === null || x === undefined ? null : Math.round(x * 10) / 10);
+const avg = (sum, n) => (n > 0 ? round1(sum / n) : null);
+
+/** 빈 버킷을 null 로 채운 시계열 틀. */
+function frame(spec) {
+  const out = [];
+  for (let b = spec.from; b <= spec.to; b += spec.res) out.push(b);
+  return out;
+}
+
+/** 장비 한 대의 추이 — 지표별 평균·최대와 가용률(up / (up+down)). */
+export function deviceSeries(db, deviceId, spec) {
+  const rows = db.prepare('SELECT * FROM metrics_rollup WHERE device_id = ? AND res = ? AND bucket BETWEEN ? AND ?')
+    .all(deviceId, spec.res, spec.from, spec.to);
+  const byB = new Map(rows.map((r) => [r.bucket, r]));
+  const points = frame(spec).map((b) => {
+    const r = byB.get(b);
+    const p = { t: b * 1000 };
+    for (const m of METRICS) {
+      const c = COL[m];
+      p[m] = r ? avg(r[`${c}_sum`], r[`${c}_n`]) : null;
+      p[`${m}Max`] = r ? round1(r[`${c}_max`]) : null;
+    }
+    const known = r ? r.up_n + r.down_n : 0;
+    p.availability = known ? round1((r.up_n / known) * 100) : null;
+    return p;
+  });
+  return { ...specOut(spec), points, summary: summarize(rows) };
+}
+
+/** 법인 전체 추이 — 버킷별 장비 평균의 평균이 아니라 '표본 합 / 표본 수'(가중 평균) + 최대. 상위 장비 목록 포함. */
+export function corpSeries(db, corpId, spec, { top = 10, metric = 'cpu', datacenterId = null } = {}) {
+  const c = COL[metric] || 'cpu';
+  // 데이터센터로 좁히면 장비 표와 잇는다(롤업 표에는 데이터센터를 두지 않는다 — 장비가 옮겨 가면 과거 버킷도 새 위치로 보인다).
+  const dcJoin = datacenterId === null ? '' : ' AND m.device_id IN (SELECT id FROM devices WHERE datacenter_id = ' + Number(datacenterId) + ')';
+  const rows = db.prepare(`SELECT bucket, SUM(cpu_sum) cpu_sum, SUM(cpu_n) cpu_n, SUM(mem_sum) mem_sum, SUM(mem_n) mem_n,
+      SUM(disk_sum) disk_sum, SUM(disk_n) disk_n, SUM(up_n) up_n, SUM(down_n) down_n
+    FROM metrics_rollup m WHERE corp_id = ? AND res = ? AND bucket BETWEEN ? AND ?${dcJoin} GROUP BY bucket`).all(corpId, spec.res, spec.from, spec.to);
+  const maxRows = db.prepare(`SELECT bucket, MAX(cpu_max) cpu, MAX(mem_max) mem, MAX(disk_max) disk FROM metrics_rollup m WHERE corp_id = ? AND res = ? AND bucket BETWEEN ? AND ?${dcJoin} GROUP BY bucket`)
+    .all(corpId, spec.res, spec.from, spec.to);
+  const byB = new Map(rows.map((r) => [r.bucket, r]));
+  const maxB = new Map(maxRows.map((r) => [r.bucket, r]));
+  const points = frame(spec).map((b) => {
+    const r = byB.get(b);
+    const p = { t: b * 1000 };
+    const mx = maxB.get(b);
+    for (const m of METRICS) {
+      p[m] = r ? avg(r[`${COL[m]}_sum`], r[`${COL[m]}_n`]) : null;
+      p[`${m}Max`] = mx ? round1(mx[COL[m]]) : null;
+    }
+    const known = r ? r.up_n + r.down_n : 0;
+    p.availability = known ? round1((r.up_n / known) * 100) : null;
+    return p;
+  });
+  const topRows = db.prepare(`SELECT m.device_id, d.name, d.type, SUM(m.${c}_sum) s, SUM(m.${c}_n) n
+    FROM metrics_rollup m JOIN devices d ON d.id = m.device_id
+    WHERE m.corp_id = ? AND m.res = ? AND m.bucket BETWEEN ? AND ?${dcJoin} GROUP BY m.device_id HAVING n > 0`).all(corpId, spec.res, spec.from, spec.to);
+  const peak = db.prepare(`SELECT device_id, MAX(${c}_max) mx FROM metrics_rollup m WHERE corp_id = ? AND res = ? AND bucket BETWEEN ? AND ?${dcJoin} GROUP BY device_id`)
+    .all(corpId, spec.res, spec.from, spec.to);
+  const peakOf = new Map(peak.map((r) => [r.device_id, r.mx]));
+  const topList = topRows.map((r) => ({ deviceId: r.device_id, name: r.name, type: r.type, avg: avg(r.s, r.n), max: round1(peakOf.get(r.device_id) ?? null), samples: r.n }))
+    .sort((a, b) => b.avg - a.avg || a.name.localeCompare(b.name)).slice(0, top);
+  return { ...specOut(spec), metric, points, top: topList };
+}
+
+function specOut(spec) {
+  return { range: spec.range, resolutionSec: spec.res, from: spec.from * 1000, to: spec.to * 1000 };
+}
+
+function summarize(rows) {
+  const s = {};
+  for (const m of METRICS) {
+    const c = COL[m];
+    let sum = 0; let n = 0; let mx = null;
+    for (const r of rows) {
+      sum += r[`${c}_sum`]; n += r[`${c}_n`];
+      if (r[`${c}_max`] !== null && (mx === null || r[`${c}_max`] > mx)) mx = r[`${c}_max`];
+    }
+    s[m] = { avg: avg(sum, n), max: round1(mx), samples: n };
+  }
+  let up = 0; let down = 0;
+  for (const r of rows) { up += r.up_n; down += r.down_n; }
+  s.availability = up + down ? round1((up / (up + down)) * 100) : null;
+  return s;
+}
+
+/** 보관 기간이 지난 버킷 정리 — 해상도별, 한 번에 5000행까지(이벤트 루프를 오래 잡지 않게). */
+export function pruneMetrics(db, at = Date.now()) {
+  let n = 0;
+  for (const res of [RES_5M, RES_1H]) {
+    const cutoff = Math.floor((at - RETENTION_MS[res]) / 1000);
+    n += db.prepare(`DELETE FROM metrics_rollup WHERE (device_id, res, bucket) IN (SELECT device_id, res, bucket FROM metrics_rollup WHERE res = ? AND bucket < ? LIMIT 5000)`).run(res, cutoff).changes;
+  }
+  return n;
+}

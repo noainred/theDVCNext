@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { get } from '../../api.js';
-import { ErrorBox } from '../../components/ui.jsx';
+import { ErrorBox, Card } from '../../components/ui.jsx';
+import { CorpMetrics } from '../../components/MetricsPanel.jsx';
 import { Crumbs } from '../../components/nav.jsx';
 import { Devices } from './parts.jsx';
 
@@ -28,6 +29,9 @@ export default function DatacenterPage({ corpId, dcId }) {
           <p className="sub">{dc.location || '위치 미입력'} · vCenter {dc.vcenterCount} · 장비 {dc.deviceCount}</p>
         </div>
       </div>
+      <Card title={`추이 — ${dc.code}`}>
+        <CorpMetrics corpId={corp.id} datacenterId={dc.id} />
+      </Card>
       <Devices corp={corp} fixedDc={dc.id} />
     </>
   );
