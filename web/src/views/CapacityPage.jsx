@@ -13,6 +13,20 @@ const gbText = (gb) => (gb >= 1024 ? `${Math.round(gb / 102.4) / 10}TB` : `${gb}
 const pairText = (a, b) => (a == null ? '—' : `${a}% → ${b}%`);
 const qs = (o) => { const p = new URLSearchParams(Object.entries(o).filter(([, v]) => v !== '' && v !== null && v !== undefined)); return p.toString() ? `?${p}` : ''; };
 
+/** 여유 호스트가 있는 클러스터 표 — 용량 화면·질문이 함께 쓴다. */
+export function SpareClusters({ rows }) {
+  return (
+    <Table rows={rows} rowKey={(c) => `${c.vcenterId}|${c.cluster}`} empty="여유 호스트가 있는 클러스터가 없습니다." columns={[
+      { key: 'cluster', title: '클러스터', render: (c) => <a href={`#/compute/virtual${qs({ corpId: c.corpId, vc: c.vcenterId })}`}>{c.corpCode} · {c.vcenter} › {c.cluster}</a> },
+      { key: 'working', title: '일하는 호스트', render: (c) => `${c.working}대` },
+      { key: 'spare', title: '뺄 수 있음', render: (c) => <span title={c.spareHosts.join(', ')}><b>{c.spare}대</b> <span className="muted small">{c.spareHosts.slice(0, 3).join(', ')}{c.spareHosts.length > 3 ? ' …' : ''}</span></span> },
+      { key: 'memN1Now', title: '메모리 N+1 지금 → 뺀 뒤', render: (c) => pairText(c.memN1Now, c.memN1After) },
+      { key: 'cpuN1Now', title: 'CPU N+1 지금 → 뺀 뒤', render: (c) => pairText(c.cpuN1Now, c.cpuN1After) },
+      { key: 'basis', title: '사용량 기준', render: (c) => <span className="muted small">{BASIS[c.basis]}</span> },
+    ]} />
+  );
+}
+
 /** 줄일 수 있는 것(추정) — 서버 capacity/reclaim.js. 클러스터 여유 호스트 · 오래 꺼진 VM · 오래된 스냅숏. */
 function ReclaimCard({ corpId }) {
   const [d, setD] = useState(null);
@@ -33,14 +47,7 @@ function ReclaimCard({ corpId }) {
       {d.clusters.length > 0 && (
         <>
           <h4 className="sub-h">여유 호스트가 있는 클러스터</h4>
-          <Table rows={d.clusters} rowKey={(c) => `${c.vcenterId}|${c.cluster}`} columns={[
-            { key: 'cluster', title: '클러스터', render: (c) => <a href={`#/compute/virtual${qs({ corpId: c.corpId, vc: c.vcenterId })}`}>{c.corpCode} · {c.vcenter} › {c.cluster}</a> },
-            { key: 'working', title: '일하는 호스트', render: (c) => `${c.working}대` },
-            { key: 'spare', title: '뺄 수 있음', render: (c) => <span title={c.spareHosts.join(', ')}><b>{c.spare}대</b> <span className="muted small">{c.spareHosts.slice(0, 3).join(', ')}{c.spareHosts.length > 3 ? ' …' : ''}</span></span> },
-            { key: 'memN1Now', title: '메모리 N+1 지금 → 뺀 뒤', render: (c) => pairText(c.memN1Now, c.memN1After) },
-            { key: 'cpuN1Now', title: 'CPU N+1 지금 → 뺀 뒤', render: (c) => pairText(c.cpuN1Now, c.cpuN1After) },
-            { key: 'basis', title: '사용량 기준', render: (c) => <span className="muted small">{BASIS[c.basis]}</span> },
-          ]} />
+          <SpareClusters rows={d.clusters} />
         </>
       )}
       {off.top.length > 0 && (

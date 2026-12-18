@@ -52,6 +52,8 @@ const VM_TOPIC = /가상\s*머신|(?<![a-z])vms?(?![a-z])|스냅(?:숏|샷)|(?<!
 const DS_TOPIC = /데이터\s*스토어|(?<![a-z])datastores?(?![a-z])/;
 const DS_FULL = /가득\s*(?:찰|차는|참)|언제\s*(?:차|가득)|(?:용량\s*)?예측|(?<![a-z])(?:forecast|full)(?![a-z])/;
 const DS_WORDS = /용량\s*(?:부족|높은|많이\s*찬)|가득\s*찬|꽉\s*찬|접근\s*(?:불가|안\s*되는)|문제\s*(?:있는)?/g;
+// 줄일 수 있는 것 — 여유 호스트(capacity/reclaim.js). '클러스터' 보다 먼저 본다('여유 호스트 있는 클러스터').
+const RC_TOPIC = /줄일\s*수\s*있는|뺄\s*수\s*있는\s*호스트|여유\s*(?:있는\s*)?호스트|남는\s*호스트|(?<![a-z])reclaim(?![a-z])/;
 const CL_TOPIC = /클러스터|n\s*\+\s*1|(?<![a-z])clusters?(?![a-z])/;
 // 과할당 — '클러스터' 가 없어도 이 낱말이면 클러스터 주제('VM' 이 붙으면 VM 주제가 먼저).
 const CL_OVER = /과\s*할당|오버\s*커밋|(?<![a-z])over\s*-?\s*commit(?:ted|ment)?(?![a-z])|vcpu\s*(?:비율|비|과다|많은)/;
@@ -161,6 +163,10 @@ export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now(
     for (const [re, flag, label] of VM_FLAGS) if (!out.vmFlag && re.test(q)) { out.vmFlag = flag; say('점검', VM_FLAG_TEXT[flag] || label); cut(new RegExp(re.source, 'g')); }
     for (const [re, power, label] of VM_POWER) if (!out.vmPower && re.test(q)) { out.vmPower = power; say('전원', label); cut(new RegExp(re.source, 'g')); }
     cut(/가상\s*머신|(?<![a-z])vms?(?![a-z])/g);
+  }
+  if (!out.topic && RC_TOPIC.test(q) && !VM_TOPIC.test(q)) {
+    out.topic = 'reclaim'; say('대상', '여유 호스트가 있는 클러스터(추정)');
+    cut(new RegExp(RC_TOPIC.source, 'g')); cut(new RegExp(CL_TOPIC.source, 'g')); cut(/(?<![가-힣])(?:것|곳|있는|가)(?![가-힣])/g);
   }
   if (!out.topic && (DS_TOPIC.test(q) || CL_TOPIC.test(q) || overHit)) {
     const ds = DS_TOPIC.test(q);
