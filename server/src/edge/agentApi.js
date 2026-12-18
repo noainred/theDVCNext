@@ -9,6 +9,7 @@ import { policiesForCorp } from '../policy/store.js';
 import { effectiveMonitoring } from '../policy/engine.js';
 import { pctOrNull, numOrNull } from '../numOrNull.js';
 import { tx, now } from '../db.js';
+import { applyEvents } from './events.js';
 import { wrap, bad, HttpError } from '../validate.js';
 
 export const MAX_REPORT_DEVICES = 20000;
@@ -95,13 +96,16 @@ export function agentApiRouter(db) {
        WHERE excluded.observed_at >= device_status.observed_at`,
     );
     const counts = { up: 0, down: 0, unknown: 0 };
+    const monitoring = effectiveMonitoring(policiesForCorp(db, c.id));
+    let ev = { opened: 0, closed: 0 };
     tx(db, () => {
       for (const [name, s] of rep.items) {
         up.run(ids.get(name), c.id, s.state, s.cpu, s.memory, s.disk, s.detail, rep.observedAt, receivedAt, req.agent.id);
         counts[s.state] += 1;
       }
+      ev = applyEvents(db, c.id, rep.items, ids, monitoring, rep.observedAt);
     });
-    const summary = { accepted: rep.items.size, ...counts, unknownNames: rep.unknownNames, invalid: rep.invalid, observedAt: rep.observedAt };
+    const summary = { accepted: rep.items.size, ...counts, eventsOpened: ev.opened, eventsClosed: ev.closed, unknownNames: rep.unknownNames, invalid: rep.invalid, observedAt: rep.observedAt };
     db.prepare('UPDATE edge_agents SET last_report_at = ?, last_summary = ? WHERE id = ?').run(receivedAt, JSON.stringify(summary), req.agent.id);
     // 0건이어도 요약을 남긴다(무음 실패 금지 — 화면에서 '보고는 왔지만 맞는 장비가 없음' 을 볼 수 있게).
     if (!rep.items.size) console.warn(`[agent] ${c.code}/${req.agent.name}: 보고 0건 (모르는 이름 ${rep.unknownNames}, 형식 오류 ${rep.invalid})`);

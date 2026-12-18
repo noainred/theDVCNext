@@ -10,6 +10,7 @@ import { policiesRouter } from './routes/policies.js';
 import { overviewRouter } from './routes/overview.js';
 import { agentsRouter } from './edge/agents.js';
 import { agentApiRouter } from './edge/agentApi.js';
+import { eventsRouter } from './routes/events.js';
 import { HttpError } from './validate.js';
 
 export function createApp(db, { webDist = null, secureCookie = false } = {}) {
@@ -43,6 +44,7 @@ export function createApp(db, { webDist = null, secureCookie = false } = {}) {
   app.use('/api/corps', agentsRouter(db));
   app.use('/api/corps', corpsRouter(db));
   app.use('/api/policies', policiesRouter(db));
+  app.use('/api', eventsRouter(db));
   app.use('/api', overviewRouter(db));
   app.use('/api', (_req, res) => res.status(404).json({ error: 'not_found' }));
 

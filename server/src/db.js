@@ -130,6 +130,23 @@ CREATE TABLE IF NOT EXISTS device_status (
   agent_id INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_device_status_corp ON device_status(corp_id);
+-- 장애 이벤트 — 상태가 바뀐 순간(발생)과 돌아온 순간(복구). ended_at 이 NULL 이면 열린 이벤트.
+CREATE TABLE IF NOT EXISTS events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  corp_id INTEGER NOT NULL,
+  device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  started_at INTEGER NOT NULL,
+  ended_at INTEGER,
+  value REAL,
+  threshold REAL,
+  detail TEXT NOT NULL DEFAULT '',
+  acked_by INTEGER,
+  acked_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_events_device ON events(device_id, ended_at);
+CREATE INDEX IF NOT EXISTS idx_events_corp ON events(corp_id, started_at);
+CREATE INDEX IF NOT EXISTS idx_events_ended ON events(ended_at);
 CREATE TABLE IF NOT EXISTS audit_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts INTEGER NOT NULL,

@@ -12,6 +12,7 @@ import {
 import { DEVICE_TYPES, evaluateDevice, effectiveMonitoring } from '../policy/engine.js';
 import { loadStatusMap } from '../edge/status.js';
 import { deviceHealth } from '../edge/health.js';
+import { deviceEvents } from './events.js';
 import { policiesForCorp } from '../policy/store.js';
 import { audit } from '../audit.js';
 import { now, tx } from '../db.js';
@@ -220,7 +221,7 @@ export function corpsRouter(db) {
     ).all(c.id, d.name);
     res.json({
       ...out, datacenter: dcOut(dc), violations: evaluateDevice(out, policies), live: st, health: deviceHealth(st, monitoring, now()),
-      monitoring, history, canManage: canManageDevices(req.user, c.id),
+      monitoring, history, events: deviceEvents(db, d.id), canManage: canManageDevices(req.user, c.id),
     });
   }));
 
@@ -396,10 +397,13 @@ export function corpsRouter(db) {
       `UPDATE devices SET datacenter_id = ?, type = ?, mgmt_address = ?, vendor = ?, model = ?, serial = ?, owner = ?,
                           status = ?, notes = ?, updated_by = ?, updated_at = ? WHERE id = ? AND corp_id = ?`,
     );
+    // 장비마다 변경 기록을 남긴다(장비 상세의 '변경 기록' 이 CSV 로 들어온 장비에도 보이게). 같은 트랜잭션 안에서.
+    const log = db.prepare("INSERT INTO audit_log (ts, user_id, username, corp_id, action, target, detail) VALUES (?, ?, ?, ?, ?, ?, '{\"via\":\"csv\"}')");
     tx(db, () => {
       for (const { cur, d } of plan) {
         if (cur) upd.run(d.datacenterId, d.type, d.mgmtAddress, d.vendor, d.model, d.serial, d.owner, d.status, d.notes, req.user.id, t, cur.id, c.id);
         else ins.run(c.id, d.datacenterId, d.type, d.name, d.mgmtAddress, d.vendor, d.model, d.serial, d.owner, d.status, d.notes, req.user.id, req.user.id, t, t);
+        log.run(t, req.user.id, req.user.username, c.id, cur ? 'device.update' : 'device.create', d.name);
       }
     });
     audit(db, req.user, 'device.import', { corpId: c.id, target: `${created}건 생성 · ${updated}건 수정`, detail: { rows: result.rows, created, updated } });

@@ -6,6 +6,7 @@ import { HealthBar, HealthBadge } from '../../components/health.jsx';
 import Table from '../../components/Table.jsx';
 import { Devices, Datacenters, CorpPolicies, Members, CorpAudit } from './parts.jsx';
 import Agents from './Agents.jsx';
+import EventsTable from '../../components/EventsTable.jsx';
 
 /** 법인 화면 — 탭 넷: 개요 · 장비 · 정책 · 운영(구성원·엣지·기록). */
 export default function CorpPage({ corpId, tab, me }) {
@@ -61,10 +62,11 @@ function reasons(d) {
 function CorpOverview({ corp }) {
   const [dcs, setDcs] = useState(null);
   const [devices, setDevices] = useState([]);
+  const [events, setEvents] = useState([]);
   const [manage, setManage] = useState(false);
   const [error, setError] = useState(null);
-  const load = () => Promise.all([get(`/api/corps/${corp.id}/datacenters`), get(`/api/corps/${corp.id}/devices`)])
-    .then(([d, v]) => { setDcs(d); setDevices(v); }, setError);
+  const load = () => Promise.all([get(`/api/corps/${corp.id}/datacenters`), get(`/api/corps/${corp.id}/devices`), get(`/api/corps/${corp.id}/events?limit=100`)])
+    .then(([d, v, ev]) => { setDcs(d); setDevices(v); setEvents(ev); }, setError);
   useEffect(() => { load(); }, [corp.id]); // eslint-disable-line react-hooks/exhaustive-deps
   if (error) return <ErrorBox error={error} />;
   if (!dcs) return <div className="muted">불러오는 중…</div>;
@@ -112,6 +114,15 @@ function CorpOverview({ corp }) {
             })}
           </div>
         )}
+      </Card>
+      <Card title={`이벤트 — 열림 ${events.filter((e) => e.open).length}건`}>
+        <EventsTable
+          rows={[...events].sort((a, b) => (a.open === b.open ? b.startedAt - a.startedAt : a.open ? -1 : 1))}
+          limit={10}
+          canAck={() => corp.canManageDevices}
+          onChange={load}
+          empty="기록된 이벤트가 없습니다."
+        />
       </Card>
       <Card title={`주의가 필요한 장비 ${attention.length}대`} actions={<a className="btn" href={`#/corps/${corp.id}/devices`}>전체 장비</a>}>
         <Table

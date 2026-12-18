@@ -5,6 +5,7 @@ import { Crumbs } from '../../components/nav.jsx';
 import { HealthBadge, pct, ago } from '../../components/health.jsx';
 import Table from '../../components/Table.jsx';
 import { DeviceForm } from './parts.jsx';
+import EventsTable from '../../components/EventsTable.jsx';
 
 const METRICS = [['cpu', 'CPU'], ['memory', '메모리'], ['disk', '디스크']];
 
@@ -90,6 +91,9 @@ export default function DevicePage({ corpId, deviceId }) {
           </dl>
         </Card>
       </div>
+      <Card title={`이벤트 ${d.events.length}건`}>
+        <EventsTable rows={d.events} showDevice={false} canAck={() => d.canManage} onChange={load} empty="이 장비에 기록된 이벤트가 없습니다." />
+      </Card>
       <Card title={`정책 위반 ${d.violations.length}건`}>
         {d.violations.length === 0 ? <span className="muted">적용 정책을 모두 지키고 있습니다.</span> : (
           <ul>{d.violations.map((v) => <li key={v.policyId}><b>{v.policyName}</b> ({label(v.enforcement)}) — {v.message}</li>)}</ul>
@@ -102,7 +106,7 @@ export default function DevicePage({ corpId, deviceId }) {
           columns={[
             { key: 'ts', title: '시각', render: (r) => fmtTime(r.ts) },
             { key: 'username', title: '사용자' },
-            { key: 'action', title: '동작', render: (r) => ({ 'device.create': '등록', 'device.update': '수정', 'device.import': 'CSV 가져오기' }[r.action] || r.action) },
+            { key: 'action', title: '동작', render: (r) => `${{ 'device.create': '등록', 'device.update': '수정' }[r.action] || r.action}${r.detail.includes('"via":"csv"') ? '(CSV)' : ''}` },
           ]}
         />
       </Card>

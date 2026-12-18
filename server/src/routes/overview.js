@@ -42,6 +42,7 @@ export function buildOverview(db, user) {
       if (h.breaches.length) health.breaching += 1;
     }
     const agents = listAgents(db, c.id, t).filter((a) => !a.revoked);
+    const openEvents = db.prepare('SELECT COUNT(*) AS n FROM events WHERE corp_id = ? AND ended_at IS NULL').get(c.id).n;
     const pendingAcks = policies.filter((p) => p.enabled && (ackMap.get(`${p.id}:${c.id}`) ?? 0) < p.version).length;
     return {
       ...corpOut(c),
@@ -54,6 +55,7 @@ export function buildOverview(db, user) {
       appliedPolicies: policies.filter((p) => p.enabled).length,
       pendingAcks,
       health,
+      openEvents,
       agents: { total: agents.length, online: agents.filter((a) => a.online).length, lastSeenAt: Math.max(0, ...agents.map((a) => a.lastSeenAt || 0)) || null },
     };
   });
@@ -72,6 +74,7 @@ export function buildOverview(db, user) {
       breaching: rows.reduce((a, r) => a + r.health.breaching, 0),
       agentsOnline: rows.reduce((a, r) => a + r.agents.online, 0),
       agents: rows.reduce((a, r) => a + r.agents.total, 0),
+      openEvents: sum('openEvents'),
     },
     generatedAt: Date.now(),
   };
