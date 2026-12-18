@@ -1,6 +1,7 @@
 // 사건 조회 — 범위는 이벤트와 같다(중앙은 전 법인, 법인 사용자는 소속 법인. 범위 밖 법인은 404).
 // 사건 담당자 지정·사건 단위 확인 — 그 법인 소속 관리자·운영자만(중앙 역할은 읽기만). 담당자도 그 법인의 관리자·운영자 중에서만 고른다.
 import express from 'express';
+import { servicesForDevices } from '../service/impact.js';
 import { requireAuth, readableCorpIds, canManageDevices, canManageCorp } from '../auth/access.js';
 import { readCorpOr404 } from '../routes/corps.js';
 import { eventOut } from '../routes/events.js';
@@ -97,6 +98,7 @@ export function incidentsRouter(db) {
       assignee: inc.assignee_id ? { id: inc.assignee_id, username: db.prepare('SELECT username FROM users WHERE id = ?').get(inc.assignee_id)?.username || '(삭제된 사용자)', at: inc.assigned_at } : null,
       assignable: canManageDevices(req.user, c.id) ? assignable(c.id) : [],
       timeline: incidentTimeline(db, inc, { canDelete: (n) => canDeleteNote(req.user, c, n) }),
+      services: servicesForDevices(db, c.id, [...new Set(evs.map((e) => e.deviceId))]),
     });
   }));
 

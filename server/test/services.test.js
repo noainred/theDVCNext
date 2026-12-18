@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import { startServer, seed } from './_helpers.js';
 import { cleanPattern, compileGlob, globMatch, roleStem, roleLabel, candidateOf, suggestGroups } from '../src/service/services.js';
 import { slugOf } from '../src/service/routes.js';
+import { servicesForDevices, impactText } from '../src/service/impact.js';
+import { buildPayload } from '../src/notify/notify.js';
 
 const m = (p, name) => globMatch(compileGlob(p), name.toLowerCase());
 
@@ -113,6 +115,17 @@ test('API — 소속 · 역할 쏠림 · 저장소 · 미지정 묶음 · 직접
     assert.deepEqual(cells.filter((v) => v.svc === erp.body.id).map((v) => v.name).sort(), ['erp-app-01', 'erp-app-02', 'erp-batch-01', 'erp-web-01', 'erp-web-02']);
     assert.equal(cells.find((v) => v.name === 'lonely').svc, null);
 
+    // 영향 서비스 — ESXi 위 VM · vCenter · service 태그 장비. 장비 상세·알림 본문
+    const esxA = t.db.prepare("SELECT id FROM devices WHERE name = 'esx-a'").get().id;
+    assert.deepEqual(servicesForDevices(t.db, kr.id, [esxA]).map((x) => x.name), ['ERP']);
+    assert.deepEqual(servicesForDevices(t.db, kr.id, [vcId]).map((x) => x.name), ['ERP']);
+    assert.deepEqual(servicesForDevices(t.db, kr.id, [dbDev]).map((x) => x.name), ['ERP']);
+    assert.deepEqual((await t.call(tok.krview, 'GET', `/api/corps/${kr.id}/devices/${esxA}`)).body.services.map((x) => x.key), ['erp']);
+    const pay = buildPayload('json', 'open', { id: 1, kind: 'down', corpCode: 'KR', deviceName: 'esx-a', services: impactText(servicesForDevices(t.db, kr.id, [esxA])), serviceList: [{ id: 1, name: 'ERP' }] });
+    assert.match(pay.text, /영향 서비스 ERP/); assert.equal(pay.event.services[0].name, 'ERP');
+    assert.doesNotMatch(buildPayload('slack', 'close', { id: 1, kind: 'down', corpCode: 'KR', deviceName: 'esx-a', services: 'ERP' }).text, /영향 서비스/);
+    assert.equal(impactText([1, 2, 3, 4, 5, 6].map((i) => ({ name: `s${i}` }))), 's1, s2, s3, s4 외 2');
+
     // 더 긴 패턴이 이긴다 · 미리보기의 '다른 서비스가 가져감'
     assert.equal((await t.call(tok.kradmin, 'POST', '/api/services', { corpId: kr.id, name: 'Batch', key: 'erp-batch', vmPatterns: ['erp-batch-*'] })).status, 201);
     p = (await t.call(tok.krop, 'POST', '/api/services/preview', { corpId: kr.id, id: erp.body.id, vmPatterns: ['erp-*'] })).body;
@@ -139,6 +152,9 @@ test('API — 소속 · 역할 쏠림 · 저장소 · 미지정 묶음 · 직접
     assert.deepEqual([list.unassigned.count, list.unassigned.loose], [3, 1]);
     assert.deepEqual(list.writableCorps.map((c) => c.id), [kr.id]);
     assert.equal(t.db.prepare('SELECT COUNT(*) AS n FROM service_pins').get().n, 0);
+    // 색인은 서비스가 바뀌면(수·고친 시각) 다시 만든다 — HR 을 지웠으니 esx-b 의 영향 서비스에서 빠짐
+    const esxB = t.db.prepare("SELECT id FROM devices WHERE name = 'esx-b'").get().id;
+    assert.deepEqual(servicesForDevices(t.db, kr.id, [esxB]).map((x) => x.name), ['ERP', 'Batch']); // 등급(핵심) 먼저
 
     // 키 중복 409 · 다른 법인 404 · 범위 목록
     assert.equal((await t.call(tok.krop, 'PATCH', `/api/services/${erp.body.id}`, { key: 'erp-batch' })).status, 409);
