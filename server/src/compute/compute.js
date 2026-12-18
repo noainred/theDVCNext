@@ -17,7 +17,7 @@ import { buildMixOf, buildLabel } from '../cluster/builds.js';
 import { hostSecurityOf, ntpDriftOf, securityChecks, securityCounts, SECURE_SINCE_FIELDS } from './hostSecurity.js';
 import { bootOf, bootChecks, bootCounts } from './hostBoot.js';
 import { hostNicsOf, nicOf, nicChecks, nicCounts, NIC_STALE_MIN } from '../hostnet/nics.js';
-import { hostPathsOf, pathOf, pathChecks } from '../hoststor/paths.js';
+import { hostPathsOf, pathOf, pathChecks, pathCounts } from '../hoststor/paths.js';
 import { pgDriftOf, pgDriftChecks, driftCounts } from '../hostnet/portgroups.js';
 import { applianceOf, applianceChecks, applianceView, applianceCondition, applianceCounts } from '../appliance/appliance.js';
 import { colToTags } from '../tags.js';
@@ -450,7 +450,7 @@ export function logs7dOf(logs, at) {
 
 /** 머리 요약 — 탭 수와 숫자 칸. */
 export function computeSummary(db, corps, at = Date.now()) {
-  if (!corps.length) return { vcenters: 0, clusters: 0, clusterIssues: 0, clusterImbalanced: 0, hosts: 0, maintHosts: 0, vms: 0, vmsOn: 0, servers: 0, esxi: 0, hwIssues: 0, services: 0, secureWarn: 0, rebootNeeded: 0, vmOsEol: 0, vmOsEolSoon: 0, vcApplianceIssues: 0, vcBackupIssues: 0, nicIssues: 0, netDrift: 0, vmMemReclaim: 0, vmConnBad: 0, vmConsolidate: 0 };
+  if (!corps.length) return { vcenters: 0, clusters: 0, clusterIssues: 0, clusterImbalanced: 0, hosts: 0, maintHosts: 0, vms: 0, vmsOn: 0, servers: 0, esxi: 0, hwIssues: 0, services: 0, secureWarn: 0, rebootNeeded: 0, vmOsEol: 0, vmOsEolSoon: 0, vcApplianceIssues: 0, vcBackupIssues: 0, nicIssues: 0, pathIssues: 0, netDrift: 0, vmMemReclaim: 0, vmConnBad: 0, vmConsolidate: 0 };
   const q = (sql) => db.prepare(sql).get(ids(corps));
   const dev = q(`SELECT SUM(type = 'vcenter') AS vc, SUM(type = 'esxi_host') AS esxi, SUM(type IN ('esxi_host', 'server')) AS servers FROM devices
     WHERE status != 'retired' AND corp_id IN (SELECT value FROM json_each(?))`);
@@ -477,6 +477,8 @@ export function computeSummary(db, corps, at = Date.now()) {
     vcApplianceIssues: ap.health, vcBackupIssues: ap.backup,
     // 물리 NIC 업링크가 끊겼거나(모두·이중화·일부) 속도가 다른 ESXi 호스트 — hostnet/nics.js 판정 그대로(참고 '하나뿐' 은 세지 않음)
     nicIssues: (() => { const n = nicCounts(db, corps.map((c) => c.id), at); return n.bad + n.warn; })(),
+    // 스토리지 경로(멀티패스)가 끊긴 ESXi 호스트(모든 경로 끊긴 LUN·이중화/일부 끊김) — hoststor/paths.js 판정 그대로(참고 '하나뿐'·'꺼 둠' 은 세지 않음)
+    pathIssues: (() => { const n = pathCounts(db, corps.map((c) => c.id), at); return n.bad + n.warn; })(),
     // 같은 클러스터 호스트끼리 포트그룹·VLAN·분산 스위치 연결이 달라 VM 을 옮기지 못하거나 다른 VLAN 에 붙을 수 있는 클러스터 — hostnet/portgroups.js(주의만)
     netDrift: driftCounts(db, corps.map((c) => c.id), at).warn,
     // 메모리 회수(벌룬·스왑) 중인 켜진 VM · 관리 연결 이상(고아·접근 불가) VM · 디스크 통합 필요 VM — vms.js 점검 항목 그대로(엣지 0.19.0+)

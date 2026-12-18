@@ -179,3 +179,48 @@ export function pathChecks(cluster, hosts) {
   }
   return out;
 }
+
+/** 법인들의 ESXi 호스트(퇴역 제외)마다 판정 — 받은 것만. [{ row: { device_id, name, corp_id, datacenter_id, dc_code }, p }] */
+function judgePaths(db, corpIds, at, datacenterIds = []) {
+  if (!corpIds.length) return [];
+  const out = [];
+  for (const r of db.prepare(`SELECT h.device_id, h.data, h.observed_at, d.name, d.corp_id, d.datacenter_id, dc.code AS dc_code FROM host_paths h JOIN devices d ON d.id = h.device_id
+    JOIN datacenters dc ON dc.id = d.datacenter_id WHERE d.type = 'esxi_host' AND d.status != 'retired' AND d.corp_id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(corpIds))) {
+    if (datacenterIds.length && !datacenterIds.includes(r.datacenter_id)) continue;
+    let data = null;
+    try { data = JSON.parse(r.data); } catch { data = null; }
+    if (!validData(data)) continue;
+    out.push({ row: r, p: pathOf({ data, observedAt: r.observed_at }, at) });
+  }
+  return out;
+}
+
+/** 질문 항목 — all: 모든 경로 끊김 · down: 끊김(모두·이중화·일부) · single: 공유 LUN 경로 하나뿐 · off: 꺼 둔 경로 · null: 문제·주의 전부 */
+export const PATH_KEYS = Object.freeze({ all: ['모든 경로 끊김'], down: ['모든 경로 끊김', '경로 이중화 끊김', '경로 일부 끊김'], single: ['경로 하나뿐'], off: ['경로 꺼둠'] });
+
+/**
+ * 스토리지 경로가 걸린 ESXi 호스트 목록(질문 '경로 끊긴 호스트'·'멀티패스 하나뿐'). 나쁜 것 먼저, 이름 순.
+ * → { rows:[{ corpId, deviceId, name, dc, tone, issues, luns, downLuns, degradedLuns, hbas }], total, known(받은 지 60분 안인 호스트) }
+ */
+export function pathList(db, corpIds, { key = null, datacenterIds = [], names = [], limit = 200 } = {}, at = Date.now()) {
+  const all = judgePaths(db, corpIds, at, datacenterIds);
+  const want = key ? new Set(PATH_KEYS[key] || []) : null;
+  const lows = names.map((x) => x.toLowerCase());
+  const rows = [];
+  for (const { row, p } of all) {
+    if (p.stale) continue;
+    const issues = p.issues.filter((i) => (want ? want.has(i.label) : i.level !== 'info'));
+    if (!issues.length) continue;
+    if (lows.length && !lows.some((x) => row.name.toLowerCase().includes(x))) continue;
+    rows.push({ corpId: row.corp_id, deviceId: row.device_id, name: row.name, dc: row.dc_code, tone: issues.some((i) => i.level === 'bad') ? 'bad' : issues.some((i) => i.level === 'warn') ? 'warn' : 'info',
+      issues, luns: p.luns, downLuns: p.downLuns, degradedLuns: p.degradedLuns, hbas: p.hbas });
+  }
+  rows.sort((a, b) => (RANK[b.tone] || 0) - (RANK[a.tone] || 0) || a.name.localeCompare(b.name));
+  return { rows: rows.slice(0, limit), total: rows.length, known: all.filter((x) => !x.p.stale).length };
+}
+
+/** 요약 수 — 받은 지 60분 안인 호스트 중 모든 경로 끊긴 LUN 이 있는(bad)·경로 일부가 끊긴(warn) 호스트 수. */
+export function pathCounts(db, corpIds, at = Date.now()) {
+  const all = judgePaths(db, corpIds, at).filter((x) => !x.p.stale);
+  return { known: all.length, bad: all.filter((x) => x.p.tone === 'bad').length, warn: all.filter((x) => x.p.tone === 'warn').length };
+}

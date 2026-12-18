@@ -85,6 +85,7 @@ export default function ComputePage({ tab, corps, query }) {
           <div className="stat"><div className="l">ESXi 호스트</div><div className="v">{n0(sum.hosts)}{sum.maintHosts > 0 && <small className="warn-text-inline"> 유지보수 {sum.maintHosts}</small>}
             {sum.secureWarn > 0 && <small className="warn-text-inline" title="SSH·ESXi Shell 이 오래 켜져 있거나 NTP 가 없는·멈춘 호스트 — 가상화 탭 '볼 것'"> 보안 구성 {sum.secureWarn}</small>}
             {sum.nicIssues > 0 && <small className="warn-text-inline" title="물리 NIC 업링크가 끊겼거나(모두·이중화·일부) 속도가 다른 호스트 — 가상화 탭 '볼 것'"> 업링크 {sum.nicIssues}</small>}
+            {sum.pathIssues > 0 && <small className="warn-text-inline" title="스토리지 경로(멀티패스)가 끊긴 호스트 — 모든 경로가 끊긴 LUN 이 있거나 경로 일부가 끊김(엣지 0.20.0+). 가상화 탭 '볼 것'"> 스토리지 경로 {sum.pathIssues}</small>}
             {sum.rebootNeeded > 0 && <small title="설치한 패치·구성이 재부팅 뒤에 적용되는 호스트 — 가상화 탭 '볼 것'"> 재부팅 필요 {sum.rebootNeeded}</small>}</div></div>
           <div className="stat"><div className="l">VM</div><div className="v">{n0(sum.vms)}<small> 켜짐 {n0(sum.vmsOn)}</small>
             {sum.vmConnBad > 0 && <small> <a className="bad-text" href={`#/compute/vms${q({ corpId, flag: 'conn' })}`} title="vCenter 관리 연결이 고아·접근 불가·잘못됨인 VM(엣지 0.19.0+)">연결 이상 {sum.vmConnBad}</a></small>}

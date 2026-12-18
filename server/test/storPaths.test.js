@@ -159,5 +159,42 @@ test('가상화 화면·물리 서버·볼 것 — 보고한 경로로 판정, �
     assert.equal(t.db.prepare("SELECT COUNT(*) AS n FROM config_changes WHERE device_id = ? AND field = 'storPaths'").get(srv).n, 0);
     // 범위 — 다른 법인 사람은 이 서버를 못 본다
     assert.equal((await t.call(tok.usadmin, 'GET', `/api/compute/servers/${ids['esx-b']}`)).status, 404);
+    // 요약 수(#176) — 컴퓨팅 요약·아침 요약·주간 리포트
+    assert.equal((await t.call(tok.krview, 'GET', '/api/compute/summary')).body.pathIssues, 1);
+    assert.equal((await t.call(tok.usadmin, 'GET', '/api/compute/summary')).body.pathIssues, 0);
+    const krCorp = t.db.prepare('SELECT * FROM corporations WHERE id = ?').get(kr.id);
+    const { dailyBriefing, buildDailyPayload } = await import('../src/notify/daily.js');
+    const b = dailyBriefing(t.db, [krCorp]);
+    assert.equal(b.compute.pathIssues, 1);
+    assert.match(buildDailyPayload('text', b, '2026-12-19').text, /스토리지 경로 끊긴 호스트 1\(멀티패스\)/);
+    const { buildWeekly, weekStart } = await import('../src/report/weekly.js');
+    const w = buildWeekly(t.db, [krCorp], weekStart(Date.now()));
+    const lc = w.corporations[0].compute.lifecycle;
+    assert.deepEqual([lc.pathKnown, lc.pathDown, lc.pathIssues, w.totals.hostsPathIssues], [2, 0, 1, 1]);
+    assert.ok(w.corporations[0].highlights.some((h) => h.tone === 'warn' && /스토리지 경로\(멀티패스\)가 끊긴 ESXi 호스트 1대 —/.test(h.text)));
+    // 질문 — '스토리지 경로 끊긴 호스트'(장비 종류 '스토리지'·장애로 읽지 않음) · 항목 · 이름 조각 · 범위 · NIC 질문은 그대로
+    const ask = async (tk, qq) => (await t.call(tk, 'POST', '/api/ask', { q: qq })).body;
+    let a = await ask(tok.krview, '스토리지 경로 끊긴 호스트');
+    assert.deepEqual([a.topic, a.total, a.rows.map((r) => [r.name, r.tone, r.degradedLuns, r.hbas, r.corpCode]), a.pathKnown, a.pathKey, a.unknown],
+      ['storpaths', 1, [['esx-b', 'warn', 11, [{ hba: 'vmhba3', luns: 11 }], 'KR']], 2, 'down', []]);
+    assert.equal(a.text, "스토리지 경로가 걸린 ESXi 호스트 1대를 찾았습니다.");
+    a = await ask(tok.krview, '멀티패스 경로 하나뿐인 ESXi 몇 대?');
+    assert.deepEqual([a.topic, a.count, a.total, a.pathKey], ['storpaths', true, 0, 'single']);
+    assert.deepEqual([(await ask(tok.krview, 'APD 호스트')).pathKey, (await ask(tok.krview, 'APD 호스트')).total], ['all', 0]);
+    assert.equal((await ask(tok.krview, 'HBA 경로 끊긴 호스트 esx-a')).total, 0);
+    assert.equal((await ask(tok.krview, '경로 이중화 끊긴 호스트')).total, 1);
+    assert.equal((await ask(tok.usadmin, '스토리지 경로 끊긴 호스트')).total, 0);
+    assert.equal((await ask(tok.krview, '이중화 끊긴 호스트')).topic, 'nics');
   } finally { await t.close(); }
+});
+
+test('질문 주제마다 답 머리글 이름·단위가 있다(없으면 "undefined" 로 보임)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { NOUN, UNIT } = await import('../src/ask/routes.js');
+  const src = readFileSync(new URL('../src/ask/parse.js', import.meta.url), 'utf8');
+  // 직접 정하는 주제 + TOPICS 표의 주제 + 기본 'devices' · 'datastores'·'clusters'(삼항)
+  const table = src.slice(src.indexOf('const TOPICS = ['), src.indexOf('\n];', src.indexOf('const TOPICS = [')));
+  const topics = [...new Set([...src.matchAll(/out\.topic = '([a-z]+)'/g), ...table.matchAll(/^ {2}\[.+, '([a-z]+)', '[^']+'\],$/gm)].map((m) => m[1]).concat(['devices', 'datastores', 'clusters']))];
+  assert.ok(topics.includes('storpaths') && topics.includes('certs') && topics.length > 25, topics.join(','));
+  assert.deepEqual(topics.filter((t) => !NOUN[t] || !UNIT[t]), []);
 });
