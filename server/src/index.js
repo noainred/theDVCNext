@@ -15,6 +15,7 @@ import { pruneDowntimes } from './monitor/downtime.js';
 import { refreshInsights } from './insight/insights.js';
 import { pruneConfigChanges } from './inventory/inventory.js';
 import { refreshSloStates } from './slo/slo.js';
+import { refreshViolationAlerts } from './policy/violationAlerts.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dbFile = process.env.DB_FILE || path.resolve(here, '../data/dvc.db');
@@ -36,6 +37,8 @@ setInterval(() => {
     if (tick % 10 === 9) refreshInsights(db).catch((e) => console.error('[insight] 계산 실패:', e.message));
     // SLO 상태 5분마다 — 나빠지거나 회복하면 알림 채널(종류 'slo')로 보낸다.
     if (tick % 5 === 4) { try { refreshSloStates(db); } catch (e) { console.error('[slo] 계산 실패:', e.message); } }
+    // 정책 위반 알림 10분마다 — 새로 위반·해소된 장비를 법인별 한 건으로.
+    if (tick % 10 === 5) { try { refreshViolationAlerts(db); } catch (e) { console.error('[policy] 위반 알림 실패:', e.message); } }
     if ((++tick % 60) === 0) { pruneEvents(db); pruneOutbox(db); pruneMetrics(db); pruneDowntimes(db); pruneConfigChanges(db); }
   } catch (e) { console.error('[events] 점검 실패:', e.message); }
 }, 60 * 1000).unref();

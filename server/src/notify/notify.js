@@ -29,7 +29,7 @@ export function sealLegacyUrls(db) {
 }
 
 export const FORMATS = Object.freeze(['generic', 'slack', 'teams']);
-export const EVENT_KINDS = Object.freeze(['down', 'stale', 'breach:cpu', 'breach:memory', 'breach:disk', 'breach:ready', 'breach:latency', 'hardware', 'cert', 'port', 'port_errors', 'slo']);
+export const EVENT_KINDS = Object.freeze(['down', 'stale', 'breach:cpu', 'breach:memory', 'breach:disk', 'breach:ready', 'breach:latency', 'hardware', 'cert', 'port', 'port_errors', 'slo', 'policy']);
 const BACKOFF_MIN = [1, 5, 15, 60];
 export const MAX_ATTEMPTS = 5;
 export const SEND_TIMEOUT_MS = 10000;
@@ -96,6 +96,23 @@ export function enqueueSlo(db, corpId, phase, s, at = Date.now()) {
   const ins = db.prepare('INSERT INTO notify_outbox (channel_id, event_id, phase, payload, next_at, created_at) VALUES (?, NULL, ?, ?, ?, ?)');
   let n = 0;
   for (const c of matchingChannels(db, corpId, 'slo', phase)) { ins.run(c.id, phase, JSON.stringify(buildSloPayload(c.format, phase, s)), at, at); n += 1; }
+  return n;
+}
+
+/** 정책 위반 알림 본문 — 법인 단위 요약. */
+export function buildPolicyPayload(format, phase, v) {
+  const head = phase === 'open'
+    ? `[정책 위반] ${v.corpCode} — 새로 위반한 장비 ${v.deviceCount}대(위반 중 전체 ${v.total}대)${v.text ? ` · ${v.text}` : ''}`
+    : `[정책 위반 해소] ${v.corpCode} — ${v.deviceCount}대가 모든 정책을 지킴(위반 중 남은 ${v.total}대)`;
+  if (format === 'slack' || format === 'teams') return { text: head.slice(0, 1500) };
+  return { text: head.slice(0, 1500), phase: phase === 'open' ? 'policy_open' : 'policy_close', policy: { corp: v.corpCode, deviceCount: v.deviceCount, total: v.total, policies: v.policies } };
+}
+
+/** 정책 위반 변화를 대기열에 넣는다(event_id 없음). */
+export function enqueuePolicy(db, corpId, phase, v, at = Date.now()) {
+  const ins = db.prepare('INSERT INTO notify_outbox (channel_id, event_id, phase, payload, next_at, created_at) VALUES (?, NULL, ?, ?, ?, ?)');
+  let n = 0;
+  for (const c of matchingChannels(db, corpId, 'policy', phase)) { ins.run(c.id, phase, JSON.stringify(buildPolicyPayload(c.format, phase, v)), at, at); n += 1; }
   return n;
 }
 
