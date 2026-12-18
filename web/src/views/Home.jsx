@@ -65,6 +65,7 @@ export default function Home({ me, views = [], onViewsChange = () => {} }) {
       <SloCard />
       <CertSummary />
       <BaselineSummary />
+      <ServicesCard />
       <CapacityCard />
       <VmHygiene />
       <InfraSummary />
@@ -121,6 +122,33 @@ function BaselineSummary() {
         ))}
       </div>
       <p className="muted small" style={{ margin: '6px 0 0' }}>중앙이 정한 최소 버전·펌웨어보다 낮은 장비(기준선마다 셈 — 한 장비가 두 기준에 미달이면 2건). 법인을 누르면 미달 장비가 보입니다.</p>
+    </Card>
+  );
+}
+
+/** 서비스 — 문제·주의 서비스를 먼저(나쁜 순으로 6개까지). 서비스가 하나도 없으면 숨긴다. 자세한 것은 #/compute/services. */
+function ServicesCard() {
+  const [d, setD] = useState(null);
+  useEffect(() => { get('/api/services').then(setD, () => setD(null)); }, []);
+  if (!d?.totals.services) return null;
+  const t = d.totals;
+  const hot = d.services.filter((s) => s.status !== 'ok').slice(0, 6);
+  const title = t.bad || t.warn ? `서비스 ${t.services}개 — ${[t.bad && `문제 ${t.bad}`, t.warn && `주의 ${t.warn}`].filter(Boolean).join(' · ')}` : `서비스 ${t.services}개 — 모두 정상`;
+  return (
+    <Card title={title} actions={<a className="btn" href="#/compute/services">서비스 보기</a>}>
+      {hot.length > 0 && (
+        <div className="chips">
+          {hot.map((s) => (
+            <a key={s.id} className={`badge badge-link ${s.status === 'bad' ? 'bad' : 'warn'}`} href={`#/compute/services?svc=${s.id}`} title={s.topInsight?.text || ''}>
+              {s.corpCode} · {s.name}
+            </a>
+          ))}
+          {t.bad + t.warn > hot.length && <span className="muted small">외 {t.bad + t.warn - hot.length}개</span>}
+        </div>
+      )}
+      <p className="muted small" style={{ margin: hot.length ? '6px 0 0' : 0 }}>
+        VM {t.vmsAssigned.toLocaleString()}/{t.vms.toLocaleString()}대가 서비스에 속합니다{t.vms - t.vmsAssigned > 0 ? ` — 미지정 ${(t.vms - t.vmsAssigned).toLocaleString()}대는 '서비스 보기' 에서 묶을 수 있습니다` : ''}. 칩에 마우스를 올리면 가장 급한 사유가 보입니다.
+      </p>
     </Card>
   );
 }

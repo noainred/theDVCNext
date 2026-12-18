@@ -6,6 +6,7 @@ import { cleanPattern, compileGlob, globMatch, roleStem, roleLabel, candidateOf,
 import { slugOf } from '../src/service/routes.js';
 import { servicesForDevices, impactText } from '../src/service/impact.js';
 import { buildPayload } from '../src/notify/notify.js';
+import { parseQuestion } from '../src/ask/parse.js';
 
 const m = (p, name) => globMatch(compileGlob(p), name.toLowerCase());
 
@@ -49,6 +50,22 @@ test('글롭 · 역할 · 후보 · 키', () => {
   assert.equal(slugOf('ERP 시스템'), 'erp');
   assert.equal(slugOf('인사'), '');
   assert.equal(slugOf('Shop Front!'), 'shop-front');
+});
+
+test('질문 해석 — 서비스 주제', () => {
+  let p = parseQuestion('문제 있는 서비스');
+  assert.deepEqual([p.topic, p.svcStatus, p.names, p.unknown], ['services', ['bad', 'warn'], [], []]);
+  p = parseQuestion('ERP 서비스 상태');
+  assert.deepEqual([p.topic, p.svcStatus, p.names], ['services', null, ['erp']]);
+  p = parseQuestion('장애 난 서비스 몇 개?');
+  assert.deepEqual([p.topic, p.svcStatus, p.count, p.states], ['services', ['bad'], true, []]);
+  p = parseQuestion('정상 services');
+  assert.deepEqual([p.topic, p.svcStatus], ['services', ['ok']]);
+  // '서비스 점검' 은 HTTP 점검, service:키 는 태그, VM 낱말이 있으면 VM
+  assert.equal(parseQuestion('서비스 점검 실패').topic, 'checks');
+  p = parseQuestion('service:erp 장애 장비');
+  assert.deepEqual([p.topic, p.tags], ['devices', ['service:erp']]);
+  assert.equal(parseQuestion('erp 서비스 꺼진 VM').topic, 'vms');
 });
 
 test('API — 소속 · 역할 쏠림 · 저장소 · 미지정 묶음 · 직접 지정 · 권한', async () => {
@@ -161,6 +178,20 @@ test('API — 소속 · 역할 쏠림 · 저장소 · 미지정 묶음 · 직접
     assert.equal((await t.call(tok.usadmin, 'GET', `/api/services/${erp.body.id}`)).status, 404);
     assert.equal((await t.call(tok.usadmin, 'GET', `/api/services?corpId=${kr.id}`)).status, 404);
     assert.deepEqual((await t.call(tok.usadmin, 'GET', '/api/services')).body.services, []);
+    // 빠른 찾기 — 이름·키·담당 부분 일치, 범위 밖 법인은 안 보임
+    let hits = (await t.call(tok.krview, 'GET', '/api/search?q=erp')).body.services;
+    assert.equal(hits[0].key, 'erp'); // 키·이름 앞부분 일치가 먼저
+    assert.ok(hits.every((x) => x.corpCode === 'KR'));
+    assert.deepEqual((await t.call(tok.krview, 'GET', `/api/search?q=${encodeURIComponent('김운')}`)).body.services.map((x) => x.key), ['erp']);
+    assert.deepEqual((await t.call(tok.usadmin, 'GET', '/api/search?q=erp')).body.services, []);
+    // 질문 — 서비스 주제
+    let a = (await t.call(tok.krview, 'POST', '/api/ask', { q: '문제 있는 서비스' })).body;
+    assert.equal(a.topic, 'services');
+    assert.ok(a.rows.length && a.rows.every((x) => x.status !== 'ok' && !x.roles));
+    assert.ok(a.rows.some((x) => x.key === 'erp'));
+    a = (await t.call(tok.krview, 'POST', '/api/ask', { q: 'ERP 서비스' })).body;
+    assert.ok(a.rows.length && a.rows.every((x) => /erp/i.test(`${x.name} ${x.key}`)));
+    assert.equal((await t.call(tok.usadmin, 'POST', '/api/ask', { q: '서비스' })).body.total, 0);
     assert.equal((await t.call(tok.usadmin, 'POST', '/api/services/preview', { corpId: us.id, id: erp.body.id, vmPatterns: ['erp-*'] })).status, 404);
     assert.ok(t.db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action LIKE 'service.%'").get().n >= 4);
   } finally { await t.close(); }
