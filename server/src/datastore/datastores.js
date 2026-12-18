@@ -111,11 +111,11 @@ export function hotDatastores(db, corpIds, pct, limit = 20) {
  * datacenterIds 는 vCenter 의 데이터센터, name 은 데이터스토어·vCenter 이름 일부. { total, rows }.
  */
 export const FORECAST_ASK_DAYS = 90;
-export function findDatastores(db, corpIds, { mode = 'hot', pct = DEFAULT_DATASTORE_PCT, datacenterIds = [], name = null, limit = 50 } = {}) {
+export function findDatastores(db, corpIds, { mode = 'hot', pct = DEFAULT_DATASTORE_PCT, days = FORECAST_ASK_DAYS, datacenterIds = [], name = null, limit = 50 } = {}) {
   const where = ["v.status != 'retired'", 's.corp_id IN (SELECT value FROM json_each(?))'];
   const args = [JSON.stringify(corpIds)];
   if (mode === 'hot') { where.push("((s.accessible = 0 AND COALESCE(s.maintenance, '') != 'inMaintenance') OR (s.accessible IS NOT 0 AND s.used_pct >= ?))"); args.push(pct); }
-  if (mode === 'forecast') { where.push('f.days_to_full IS NOT NULL AND f.days_to_full <= ?'); args.push(FORECAST_ASK_DAYS); }
+  if (mode === 'forecast') { where.push('f.days_to_full IS NOT NULL AND f.days_to_full <= ?'); args.push(days); }
   if (datacenterIds.length) { where.push('v.datacenter_id IN (SELECT value FROM json_each(?))'); args.push(JSON.stringify(datacenterIds)); }
   if (name) { where.push('(instr(lower(s.name), ?) > 0 OR instr(lower(v.name), ?) > 0)'); args.push(name.toLowerCase(), name.toLowerCase()); }
   const FROM = `FROM datastores s JOIN devices v ON v.id = s.vcenter_id JOIN corporations c ON c.id = s.corp_id LEFT JOIN datacenters d ON d.id = v.datacenter_id

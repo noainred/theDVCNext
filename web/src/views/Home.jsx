@@ -10,8 +10,7 @@ import EventsTable from '../components/EventsTable.jsx';
 import IncidentsTable from '../components/IncidentsTable.jsx';
 import Insights from '../components/Insights.jsx';
 import { SavedViewStrip } from '../components/SavedViews.jsx';
-import { HotDatastores } from '../components/Datastores.jsx';
-import { HotClusters } from '../components/Clusters.jsx';
+import { capacityChips } from './CapacityPage.jsx';
 
 const n = (v, tone) => (v ? <span className={`badge ${tone}`}>{v}</span> : <span className="muted">0</span>);
 
@@ -35,7 +34,7 @@ export default function Home({ me, views = [], onViewsChange = () => {} }) {
           <h2>{central ? '글로벌 현황' : '내 법인 현황'}</h2>
           <p className="sub">기준 {fmtTime(data.generatedAt)} · 상태는 각 법인 엣지가 보낸 최신 보고입니다.</p>
         </div>
-        <div className="actions"><a className="btn" href="#/hostmap">상태 지도</a><a className="btn" href="#/events">이벤트 찾기</a><a className="btn" href="#/dashboards">대시보드</a><a className="btn" href="#/slos">SLO</a><a className="btn" href="#/reports">주간 리포트</a><button onClick={load}>새로고침</button></div>
+        <div className="actions"><a className="btn" href="#/hostmap">상태 지도</a><a className="btn" href="#/events">이벤트 찾기</a><a className="btn" href="#/capacity">용량</a><a className="btn" href="#/dashboards">대시보드</a><a className="btn" href="#/slos">SLO</a><a className="btn" href="#/reports">주간 리포트</a><button onClick={load}>새로고침</button></div>
       </div>
       <SavedViewStrip views={views} onChange={onViewsChange} />
       <div className="stats">
@@ -64,8 +63,7 @@ export default function Home({ me, views = [], onViewsChange = () => {} }) {
       <SloCard />
       <CertSummary />
       <BaselineSummary />
-      <HotClusters />
-      <HotDatastores />
+      <CapacityCard />
       <VmHygiene />
       <InfraSummary />
       <Card title="인사이트 — 이상 탐지 · 용량 예측">
@@ -121,6 +119,25 @@ function BaselineSummary() {
         ))}
       </div>
       <p className="muted small" style={{ margin: '6px 0 0' }}>중앙이 정한 최소 버전·펌웨어보다 낮은 장비(기준선마다 셈 — 한 장비가 두 기준에 미달이면 2건). 법인을 누르면 미달 장비가 보입니다.</p>
+    </Card>
+  );
+}
+
+/** 용량 — 클러스터 N+1·데이터스토어·곧 가득 찰 것·스토리지 수. 볼 정보가 하나도 없으면 숨긴다. 자세한 것은 #/capacity. */
+function CapacityCard() {
+  const [d, setD] = useState(null);
+  useEffect(() => { get('/api/capacity/summary').then(setD, () => setD(null)); }, []);
+  if (!d) return null;
+  const t = d.totals;
+  if (!t.clusters.total && !t.datastores.total && !t.storage.total && !t.forecasts.soon) return null;
+  const chips = capacityChips(t, d.soonDays);
+  const bad = chips.filter(([, v]) => v);
+  return (
+    <Card title={bad.length ? `용량 — 살펴볼 것 ${bad.reduce((a, [, v]) => a + v, 0)}건` : '용량 — 문제 없음'} actions={<a className="btn" href="#/capacity">용량 보기</a>}>
+      <div className="chips">
+        {(bad.length ? bad : chips.slice(0, 1)).map(([label, v, tone]) => <a key={label} className={`badge badge-link ${v ? tone : ''}`} href="#/capacity">{label} {v}</a>)}
+      </div>
+      <p className="muted small" style={{ margin: '6px 0 0' }}>클러스터 {t.clusters.total}곳 · 데이터스토어 {t.datastores.total}곳 · 스토리지 {t.storage.total}대 기준. 법인별 표와 목록은 '용량 보기' 에서 봅니다.</p>
     </Card>
   );
 }

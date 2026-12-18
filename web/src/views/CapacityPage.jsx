@@ -1,0 +1,68 @@
+import React, { useEffect, useState } from 'react';
+import { get } from '../api.js';
+import { Card, ErrorBox } from '../components/ui.jsx';
+import Table from '../components/Table.jsx';
+import { HotClusters } from '../components/Clusters.jsx';
+import { HotDatastores, DatastoreTable } from '../components/Datastores.jsx';
+import { ForecastTable } from '../components/Insights.jsx';
+
+// 용량 한눈에 — 법인별로 클러스터 N+1 · 데이터스토어 · 곧 가득 찰 것 · 스토리지를 모아 본다. 법인을 누르면 아래 목록이 그 법인만.
+const n = (v, tone) => (v ? <b className={tone}>{v}</b> : <span className="muted">0</span>);
+
+export function capacityChips(t, soonDays) {
+  return [
+    ['클러스터 N+1 부족', t.clusters.over, 'bad'], ['빠듯함', t.clusters.tight, 'warn'], ['1대만 일함', t.clusters.single, 'warn'], ['HA 꺼짐', t.clusters.haOff, 'warn'],
+    ['데이터스토어 85% 이상', t.datastores.hot, 'warn'], ['데이터스토어 접근 불가', t.datastores.inaccessible, 'bad'],
+    [`${soonDays}일 안 가득 참 — 데이터스토어`, t.datastores.soon, 'warn'], [`${soonDays}일 안 가득 참 — 장비`, t.forecasts.soon, 'warn'], ['스토리지 기준 넘음', t.storage.over, 'warn'],
+  ];
+}
+
+export default function CapacityPage({ corpId = '' }) {
+  const [sum, setSum] = useState(null);
+  const [soon, setSoon] = useState(null);
+  const [error, setError] = useState(null);
+  useEffect(() => { get('/api/capacity/summary').then(setSum, setError); }, []);
+  useEffect(() => { setSoon(null); get(`/api/capacity/soon${corpId ? `?corpId=${corpId}` : ''}`).then(setSoon, setError); }, [corpId]);
+  if (error) return <ErrorBox error={error} />;
+  if (!sum) return <div className="muted">불러오는 중…</div>;
+  const corp = corpId ? sum.corps.find((c) => String(c.corpId) === String(corpId)) : null;
+  return (
+    <>
+      <div className="head">
+        <div>
+          <h2>용량{corp ? ` — ${corp.code}` : ''}</h2>
+          <p className="sub">클러스터 N+1 · 데이터스토어 · {sum.soonDays}일 안에 가득 찰 것 · 스토리지를 법인별로 모았습니다. 판정은 각 화면과 같습니다(새로 계산하지 않음).</p>
+        </div>
+        <div className="actions">{corp && <a className="btn" href="#/capacity">전체 법인 보기</a>}<a className="btn" href="#/">현황으로</a></div>
+      </div>
+      <div className="chips" style={{ marginBottom: 12 }}>
+        {capacityChips(corp || sum.totals, sum.soonDays).map(([label, v, tone]) => <span key={label} className={`badge ${v ? tone : ''}`}>{label} {v}</span>)}
+      </div>
+      {!corp && (
+        <Card title="법인별">
+          <Table rows={sum.corps} rowKey={(c) => c.corpId} columns={[
+            { key: 'code', title: '법인', render: (c) => <a href={`#/capacity?corpId=${c.corpId}`}>{c.code} · {c.name}</a> },
+            { key: 'cl', title: '클러스터 부족 · 빠듯 · 1대만', sort: (c) => c.clusters.over * 1000 + c.clusters.tight * 10 + c.clusters.single, render: (c) => (c.clusters.total ? <>{n(c.clusters.over, 'bad-text')} · {n(c.clusters.tight, 'warn-text-inline')} · {n(c.clusters.single, 'warn-text-inline')} <span className="muted small">/ {c.clusters.total}곳</span></> : <span className="muted">—</span>) },
+            { key: 'ha', title: 'HA 꺼짐', sort: (c) => c.clusters.haOff, render: (c) => (c.clusters.total ? n(c.clusters.haOff, 'warn-text-inline') : <span className="muted">—</span>) },
+            { key: 'ds', title: `데이터스토어 ${sum.datastorePct}%+ · 접근 불가`, sort: (c) => c.datastores.inaccessible * 1000 + c.datastores.hot, render: (c) => (c.datastores.total ? <>{n(c.datastores.hot, 'warn-text-inline')} · {n(c.datastores.inaccessible, 'bad-text')} <span className="muted small">/ {c.datastores.total}곳</span></> : <span className="muted">—</span>) },
+            { key: 'soon', title: `${sum.soonDays}일 안 가득 참 (데이터스토어 · 장비)`, sort: (c) => c.datastores.soon + c.forecasts.soon, render: (c) => <>{n(c.datastores.soon, 'warn-text-inline')} · {n(c.forecasts.soon, 'warn-text-inline')}</> },
+            { key: 'st', title: '스토리지 기준 넘음', sort: (c) => c.storage.over, render: (c) => (c.storage.total ? <>{n(c.storage.over, 'warn-text-inline')} <span className="muted small">/ {c.storage.total}대</span></> : <span className="muted">—</span>) },
+          ]} />
+          <p className="muted small" style={{ marginBottom: 0 }}>법인을 누르면 아래 목록이 그 법인만 보입니다. '—' 는 그 법인에 해당 정보를 보낸 장비가 없다는 뜻입니다.</p>
+        </Card>
+      )}
+      <HotClusters corpId={corpId} />
+      <HotDatastores corpId={corpId} />
+      <Card title={`${sum.soonDays}일 안에 가득 찰 것`}>
+        {!soon ? <div className="muted">불러오는 중…</div> : (
+          <>
+            {soon.datastores.length > 0 && <><h4 className="sub-h">데이터스토어 {soon.datastores.length}곳</h4><DatastoreTable rows={soon.datastores} showVcenter /></>}
+            <h4 className="sub-h">장비 디스크·메모리 {soon.devices.length}건</h4>
+            <ForecastTable rows={soon.devices} showCorp limit={20} />
+            <p className="muted small" style={{ marginBottom: 0 }}>최근 30일 하루 값을 직선으로 이은 추정입니다(꾸준히 늘 때만). 정리·이관 같은 계단식 변화는 맞추지 못합니다.</p>
+          </>
+        )}
+      </Card>
+    </>
+  );
+}
