@@ -1,10 +1,11 @@
 // 서버 진입점.
 //   PORT(기본 8080) · DB_FILE(기본 ./data/dvc.db) · WEB_DIST(기본 ../web/dist) · SECURE_COOKIE=1(HTTPS 뒤에서)
-//   INIT_ADMIN_PASSWORD(첫 기동 때만)
+//   INIT_ADMIN_PASSWORD(첫 기동 때만) · DVC_SECRET_KEY(base64 32바이트 — 없으면 DB 옆 secret.key 를 만들어 쓴다)
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openDb } from './db.js';
 import { createApp } from './app.js';
+import { loadSecretKey } from './auth/secretBox.js';
 import { ensureInitialAdmin } from './bootstrap.js';
 import { pruneSessions } from './auth/session.js';
 import { sweepStale, pruneEvents } from './edge/events.js';
@@ -21,6 +22,7 @@ ensureInitialAdmin(db);
 const app = createApp(db, {
   webDist: process.env.WEB_DIST || path.resolve(here, '../../web/dist'),
   secureCookie: process.env.SECURE_COOKIE === '1',
+  secretKey: loadSecretKey(dbFile),
 });
 setInterval(() => pruneSessions(db), 10 * 60 * 1000).unref();
 // 보고 끊김 점검 1분마다, 오래된 이벤트 정리는 60번에 한 번(기동 첫 틱에는 하지 않는다).

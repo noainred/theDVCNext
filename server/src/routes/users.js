@@ -11,7 +11,7 @@ import { wrap, bad, notFound, conflict, reqStr, optStr, oneOf, intId, mapUnique 
 const USERNAME_RE = /^[A-Za-z0-9._-]{3,64}$/;
 
 function listUsers(db) {
-  const users = db.prepare('SELECT id, username, display_name, global_role, disabled, created_at, updated_at FROM users ORDER BY username').all();
+  const users = db.prepare('SELECT id, username, display_name, global_role, disabled, totp_enabled, created_at, updated_at FROM users ORDER BY username').all();
   const mem = db.prepare(
     `SELECT m.user_id, m.corp_id AS corpId, m.role, c.code AS corpCode, c.name AS corpName
        FROM memberships m JOIN corporations c ON c.id = m.corp_id ORDER BY c.code`,
@@ -23,7 +23,7 @@ function listUsers(db) {
   }
   return users.map((u) => ({
     id: u.id, username: u.username, displayName: u.display_name, globalRole: u.global_role,
-    disabled: !!u.disabled, createdAt: u.created_at, updatedAt: u.updated_at, memberships: byUser.get(u.id) || [],
+    disabled: !!u.disabled, otpEnabled: !!u.totp_enabled, createdAt: u.created_at, updatedAt: u.updated_at, memberships: byUser.get(u.id) || [],
   }));
 }
 
@@ -114,6 +114,17 @@ export function usersRouter(db) {
     const list = normalizeMemberships(db, req.body?.memberships);
     tx(db, () => replaceMemberships(db, id, list));
     audit(db, req.user, 'user.memberships', { target: cur.username, detail: list });
+    res.json(listUsers(db).find((u) => u.id === id));
+  }));
+
+  /** OTP 초기화 — 인증 앱을 잃은 사용자를 위해. 다음 로그인부터 비밀번호만으로 들어오고, 다시 등록할 수 있다. */
+  r.post('/:id/otp/reset', wrap((req, res) => {
+    const id = intId(req.params.id);
+    const cur = db.prepare('SELECT username, totp_enabled FROM users WHERE id = ?').get(id);
+    if (!cur) throw notFound('user');
+    db.prepare('UPDATE users SET totp_enabled = 0, totp_secret_enc = NULL, totp_pending_enc = NULL, totp_last_step = NULL, updated_at = ? WHERE id = ?').run(now(), id);
+    revokeUserSessions(db, id); // 인증 앱 분실·탈취가 이유일 수 있으므로 기존 세션도 끊는다
+    audit(db, req.user, 'user.otp_reset', { target: cur.username, detail: { wasEnabled: !!cur.totp_enabled } });
     res.json(listUsers(db).find((u) => u.id === id));
   }));
 

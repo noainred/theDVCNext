@@ -38,7 +38,7 @@ export const label = (k) => LABEL[k] || k;
 export const fmtTime = (ms) => (ms ? new Date(ms).toLocaleString('ko-KR') : '—');
 
 const ACTIONS = {
-  'auth.login': '로그인', 'auth.login_failed': '로그인 실패', 'auth.password_changed': '비밀번호 변경',
+  'auth.login': '로그인', 'auth.login_failed': '로그인 실패', 'auth.password_changed': '비밀번호 변경', 'auth.otp_enabled': 'OTP 등록', 'auth.otp_disabled': 'OTP 해제', 'auth.otp_failed': 'OTP 실패', 'user.otp_reset': 'OTP 초기화',
   'user.create': '사용자 생성', 'user.update': '사용자 수정', 'user.memberships': '법인 소속 변경', 'user.delete': '사용자 삭제',
   'corp.create': '법인 등록', 'corp.update': '법인 수정', 'corp.delete': '법인 삭제',
   'datacenter.create': '데이터센터 등록', 'datacenter.update': '데이터센터 수정', 'datacenter.delete': '데이터센터 삭제',

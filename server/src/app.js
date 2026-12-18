@@ -1,5 +1,6 @@
 // Express 앱 조립 — 테스트가 DB 를 주입할 수 있게 index.js 와 분리한다.
 import express from 'express';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { sessionMiddleware } from './auth/session.js';
@@ -22,7 +23,9 @@ import { insightsRouter } from './insight/routes.js';
 import { notifyRouter } from './notify/routes.js';
 import { HttpError } from './validate.js';
 
-export function createApp(db, { webDist = null, secureCookie = false } = {}) {
+export function createApp(db, { webDist = null, secureCookie = false, secretKey = null } = {}) {
+  // 키를 주지 않으면(테스트) 실행 동안만 쓰는 키 — 재시작하면 OTP 비밀을 풀 수 없으므로 운영(index.js)은 반드시 넘긴다.
+  const key = secretKey || crypto.randomBytes(32);
   const app = express();
   app.disable('x-powered-by');
   app.use((_req, res, next) => {
@@ -47,7 +50,7 @@ export function createApp(db, { webDist = null, secureCookie = false } = {}) {
   });
 
   app.get('/api/health', (_req, res) => res.json({ ok: true }));
-  app.use('/api/auth', authRouter(db, { secureCookie }));
+  app.use('/api/auth', authRouter(db, { secureCookie, secretKey: key }));
   app.use('/api/users', usersRouter(db));
   app.use('/api/agent/v1', agentApiRouter(db));
   app.use('/api/corps', agentsRouter(db));

@@ -51,6 +51,8 @@ export default function UsersAdmin({ corps, me }) {
     await put(`/api/users/${edit.id}/memberships`, { memberships: edit.memberships.map(({ corpId, role }) => ({ corpId, role })) });
   }, '저장했습니다.').then((ok) => ok && setEdit(null));
   const toggle = (u) => run(() => patch(`/api/users/${u.id}`, { disabled: !u.disabled }), u.disabled ? '활성화했습니다.' : '비활성화했습니다(세션 종료).');
+  const resetOtp = (u) => window.confirm(`${u.username} 의 OTP 를 초기화할까요? 기존 로그인 세션도 끊기고, 다음 로그인은 비밀번호만으로 됩니다.`)
+    && run(() => post(`/api/users/${u.id}/otp/reset`), 'OTP 를 초기화했습니다(세션 종료).');
   const remove = (u) => window.confirm(`${u.username} 을(를) 삭제할까요?`) && run(() => del(`/api/users/${u.id}`), '삭제했습니다.');
 
   return (
@@ -101,12 +103,14 @@ export default function UsersAdmin({ corps, me }) {
               key: 'memberships', title: '법인 소속', sort: (u) => u.memberships.map((m) => m.corpCode).join(','),
               render: (u) => (u.memberships.length ? u.memberships.map((m) => `${m.corpCode}(${label(m.role)})`).join(', ') : '—'),
             },
+            { key: 'otpEnabled', title: 'OTP', sort: (u) => (u.otpEnabled ? 1 : 0), render: (u) => (u.otpEnabled ? <span className="badge good">사용</span> : <span className="muted">—</span>) },
             { key: 'disabled', title: '상태', render: (u) => (u.disabled ? <span className="badge bad">비활성</span> : <span className="badge good">활성</span>) },
             {
               key: 'act', title: '', nosort: true,
               render: (u) => (
                 <div className="actions">
                   <button onClick={() => setEdit({ ...u, password: '' })}>수정</button>
+                  {u.otpEnabled && <button onClick={() => resetOtp(u)}>OTP 초기화</button>}
                   {u.id !== me.id && <button onClick={() => toggle(u)}>{u.disabled ? '활성화' : '비활성화'}</button>}
                   {u.id !== me.id && <button className="danger" onClick={() => remove(u)}>삭제</button>}
                 </div>
