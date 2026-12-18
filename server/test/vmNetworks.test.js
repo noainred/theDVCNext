@@ -53,7 +53,7 @@ test('묶음 — 모름은 빼고 세며 켜졌는데 네트워크 없는 VM 은
     { nets: '[]', power: 'on' }, { nets: '[]', power: 'off' }, { nets: null, power: 'on' },
   ]);
   assert.deepEqual([s.known, s.total, s.noneOn, s.count], [5, 6, 1, 2]);
-  assert.deepEqual(s.list, [{ name: 'a', vms: 3, vmsOn: 2, hosts: 2 }, { name: 'b', vms: 1, vmsOn: 1, hosts: 1 }]);
+  assert.deepEqual(s.list, [{ name: 'a', vms: 3, vmsOn: 2, hosts: 2, vlans: null }, { name: 'b', vms: 1, vmsOn: 1, hosts: 1, vlans: null }]);
 });
 
 test('중앙 — 저장·정확히 같은 이름 필터·찾기·가상화 화면·VM 화면·변경 기록', async () => {
@@ -89,7 +89,7 @@ test('중앙 — 저장·정확히 같은 이름 필터·찾기·가상화 화�
     // 가상화 화면 — 네트워크 칸(VM 많은 순), 모름은 빼고 셈, 켜졌는데 없음 1
     const v = (await t.call(tok.krview, 'GET', `/api/compute/vcenters/${vcId}`)).body;
     assert.deepEqual([v.networks.known, v.networks.total, v.networks.noneOn, v.networks.count], [4, 5, 1, 3]);
-    assert.deepEqual(v.networks.list[0], { name: 'dvpg-web-v110', vms: 2, vmsOn: 1, hosts: 1 });
+    assert.deepEqual(v.networks.list[0], { name: 'dvpg-web-v110', vms: 2, vmsOn: 1, hosts: 1, vlans: null });
     const cell = v.clusters.flatMap((c) => c.hosts).flatMap((h) => h.vms).find((x) => x.name === 'db-01');
     assert.deepEqual(cell.nets, ['dvpg-backup-v900', 'dvpg-db-v130']);
 

@@ -162,6 +162,11 @@ function ClusterChips({ c, onBalance, balanceOn, onTrend, trendOn }) {
           보안 구성 {secHosts.length}대
         </span>
       )}
+      {c.netDrift?.items.length > 0 && (() => {
+        const warn = c.netDrift.items.filter((x) => x.level === 'warn');
+        return <span className={`badge ${warn.length ? 'warn' : ''}`} title={`같은 클러스터 호스트끼리 다른 네트워크 구성 — ${c.netDrift.items.slice(0, 6).map((x) => `${NET_DRIFT[x.type]} '${x.name}'`).join(' · ')}${c.netDrift.items.length > 6 ? ' 외' : ''}`}>
+          네트워크 구성 다름 {warn.length || c.netDrift.items.length}</span>;
+      })()}
       {c.ntpDrift && <span className="badge" title={`다수 ${c.ntpDrift.common} (${c.ntpDrift.commonCount}대) · 다른 호스트 ${c.ntpDrift.odd.join(', ')}${c.ntpDrift.oddCount > c.ntpDrift.odd.length ? ' 외' : ''}`}>NTP 설정 {c.ntpDrift.kinds}가지</span>}
       {bal && (
         <button type="button" className={`badge warn cmp-bal-btn ${balanceOn ? 'on' : ''}`} aria-pressed={balanceOn} onClick={() => onBalance(balanceOn ? null : c.key)}
@@ -173,6 +178,7 @@ function ClusterChips({ c, onBalance, balanceOn, onTrend, trendOn }) {
   );
 }
 
+const NET_DRIFT = { dvs: '분산 스위치 빠짐', missing: '포트그룹 일부에만', vlan: 'VLAN 다름' };
 // 물리 NIC · 업링크(엣지 0.16.0) — 스위치마다 업링크 NIC(연결 속도·끊김)와 판정. 판정·글은 서버 hostnet/nics.js 하나.
 const SW_KIND = { vss: '표준 스위치', vds: '분산 스위치' };
 const nicSpeed = (mb) => (mb === null || mb === undefined ? null : mb >= 1000 ? `${Math.round(mb / 100) / 10}G` : `${mb}M`);
@@ -180,7 +186,7 @@ function NicChip({ x }) {
   const t = x.up === true ? nicSpeed(x.speedMb) || '연결' : x.up === false ? '끊김' : '모름';
   return <span className={`badge ${x.up === false ? 'bad' : x.up === true ? 'good' : ''}`} title={x.driver ? `드라이버 ${x.driver}` : undefined}>{x.device} {t}</span>;
 }
-function NicCard({ n, staleMin }) {
+function NicCard({ n, staleMin, drift }) {
   const used = new Set(n.switches.flatMap((sw) => sw.uplinks.map((u) => u.device)));
   const loose = n.nics.filter((x) => !used.has(x.device));
   return (
@@ -198,6 +204,14 @@ function NicCard({ n, staleMin }) {
         </div>
       ) : <p className="muted small" style={{ margin: 0 }}>스위치 정보가 없습니다.</p>}
       {loose.length > 0 && <p className="muted small" style={{ margin: '8px 0 0' }}>업링크에 묶이지 않은 NIC(판정하지 않음): <span className="chips" style={{ display: 'inline-flex' }}>{loose.map((x) => <NicChip key={x.device} x={x} />)}</span></p>}
+      {n.portgroups && (
+        <div className="nic-pgs">
+          <div className="small"><b>표준 포트그룹 {n.portgroups.length}</b> <span className="muted">같은 클러스터 호스트와 비교 — 이름·VLAN 이 다르면 vMotion·HA 재시작 때 드러납니다</span></div>
+          {drift?.length > 0 && <ul className="nic-drift small">{drift.map((x) => <li key={`${x.type}|${x.name}`} className={x.level === 'warn' ? 'warn-text-inline' : 'muted'}>{x.text}</li>)}</ul>}
+          {drift && !drift.length && <div className="small good-text">같은 클러스터 호스트와 포트그룹·VLAN·분산 스위치 연결이 같습니다.</div>}
+          <div className="chips">{n.portgroups.map((g) => <span key={g.name} className="badge" title={g.vswitch ? `스위치 ${g.vswitch}` : undefined}>{g.name}{g.vlan !== null && <span className="muted"> · VLAN {g.vlan}</span>}</span>)}</div>
+        </div>
+      )}
     </section>
   );
 }
@@ -227,10 +241,11 @@ function HostCard({ h, focus, dsFocus, netFocus, picked, onPick, mode, services,
         {h.deviceId ? <a href={`#/compute/server${q({ id: h.deviceId })}`} title="물리 서버 화면(하드웨어·이벤트·VM)"><b>{h.name}</b></a> : <b>{h.name}</b>}
         {tag}
       </div>
-      {(down || hwBad || behind || sec || reboot || nic) && (
+      {(down || hwBad || behind || sec || reboot || nic || h.netOdd) && (
         <div className="chips cmp-host-hw">
           {down && <span className="badge bad">{STATE_LABEL[h.state]}</span>}
           {nic}
+          {h.netOdd && <a className="badge warn" href={`#/compute/server${q({ id: h.deviceId })}`} title="같은 클러스터 다른 호스트와 네트워크 구성이 다릅니다 — VM 을 이 호스트로 옮기거나 HA 로 다시 켤 때 실패하거나 다른 VLAN 에 붙을 수 있습니다">{h.netOdd[0]}{h.netOdd.length > 1 && ` +${h.netOdd.length - 1}`}</a>}
           {reboot}
           {behind}
           {sec}
@@ -386,8 +401,9 @@ function NetworkStrip({ n, focus, onFocus }) {
         <span className="grow" />{n.list.length > NET_SHOW && <button type="button" className="link-btn small" onClick={() => setAll(!all)}>{all ? '접기' : `모두 보기(${n.count})`}</button>}</div>
       <div className="cmp-nets">
         {shown.map((x) => (
-          <button key={x.name} type="button" className={`cmp-chip ${focus === x.name ? 'on' : ''}`} aria-pressed={focus === x.name} onClick={() => onFocus(focus === x.name ? null : x.name)} title={`${x.name} · VM ${x.vms}대(켜짐 ${x.vmsOn}) · 호스트 ${x.hosts}대`}>
-            <span className="cmp-net-name">{x.name}</span> <span className="muted">{x.vms}</span>
+          <button key={x.name} type="button" className={`cmp-chip ${focus === x.name ? 'on' : ''}`} aria-pressed={focus === x.name} onClick={() => onFocus(focus === x.name ? null : x.name)}
+            title={`${x.name} · VM ${x.vms}대(켜짐 ${x.vmsOn}) · 호스트 ${x.hosts}대${x.vlans ? ` · 표준 포트그룹 VLAN ${x.vlans.join('·')}${x.vlans.length > 1 ? '(호스트마다 다름)' : ''}` : ''}`}>
+            <span className="cmp-net-name">{x.name}</span>{x.vlans && <span className={x.vlans.length > 1 ? 'warn-text-inline' : 'muted'}>VLAN {x.vlans.join('·')}</span>} <span className="muted">{x.vms}</span>
           </button>
         ))}
         {n.noneOn > 0 && (
@@ -620,8 +636,8 @@ function VmDetail({ vm, host, cluster, services, vcId }) {
 }
 
 const FLEET_SHOW = 4;
-const SERVER_KINDS = new Set(['hw', 'host', 'secure', 'reboot', 'nic']); // 한 서버로 데려가는 볼 것
-const FLEET_ACT = { balance: '이동안', runway: '추이', n1: '추이', ds: '데이터스토어', hw: '물리 서버', host: '물리 서버', secure: '물리 서버', reboot: '물리 서버', nic: '물리 서버' };
+const SERVER_KINDS = new Set(['hw', 'host', 'secure', 'reboot', 'nic', 'pgdrift']); // 한 서버로 데려가는 볼 것
+const FLEET_ACT = { balance: '이동안', runway: '추이', n1: '추이', ds: '데이터스토어', hw: '물리 서버', host: '물리 서버', secure: '물리 서버', reboot: '물리 서버', nic: '물리 서버', pgdrift: '물리 서버' };
 /** vCenter 전체에서 볼 것 — 문제·주의만(서버 compute.js fleetChecks, '이 vCenter 에서 볼 것' 과 같은 판정). 줄을 누르면 그 vCenter 의 그 자리(패널)로. */
 function FleetChecks({ corpId, cur, vcCount, onOpen }) {
   const [d, err] = useLoad(`/api/compute/checks${q({ corpId })}`);
@@ -1067,7 +1083,7 @@ function ServerPage({ id }) {
           ) : <p className="muted small" style={{ margin: 0 }}>이 호스트에 놓인 VM 이 없습니다{host.vcenterId ? '' : '(VM 목록이 이 장비와 맞지 않았거나 아직 오지 않음)'}.</p>}
         </section>
       )}
-      {host?.nics && <NicCard n={host.nics} staleMin={host.nicStaleMin} />}
+      {host?.nics && <NicCard n={host.nics} staleMin={host.nicStaleMin} drift={host.netDrift} />}
       <section className="card">
         <h3 style={{ marginTop: 0 }}>추이 <span className="muted small">— CPU·메모리·디스크{hw ? '·온도·전력' : ''}·가용률, 이벤트·변경 표시</span></h3>
         <DeviceMetrics corpId={s.corpId} deviceId={s.id} />

@@ -311,12 +311,14 @@ export function hostConfigInventory(c) {
 //   vSphere API PhysicalNic 문서) · vswitch(표준 스위치) · proxySwitch(분산 스위치의 호스트 쪽)의 업링크 목록.
 //   10분에 한 번(연결된 호스트가 바뀌면 바로) 읽는다 — 호스트마다 수 KB. 실시간 끊김은 vCenter 경보('Network uplink redundancy lost')가 먼저 알린다.
 //   PhysicalNic 안의 spec.linkSpeed(설정 속도)·validLinkSpecification(가능한 속도)에도 speedMb 가 있어 그 덩어리를 먼저 걷어 내고 읽는다.
-const HOSTNET_PATHS = ['config.network.pnic', 'config.network.vswitch', 'config.network.proxySwitch'];
+//   0.18.0: config.network.portgroup(표준 포트그룹 — spec 의 이름·VLAN·스위치 이름)도 함께 — 중앙이 같은 클러스터 호스트끼리 포트그룹·VLAN·분산 스위치 연결을 비교한다.
+const HOSTNET_PATHS = ['config.network.pnic', 'config.network.vswitch', 'config.network.proxySwitch', 'config.network.portgroup'];
 const HOSTNET_REFRESH_MS = 10 * 60000;
 const hostNetCache = new Map(); // vCenter url → { at, refs, byRef }
 export const _resetHostNetCache = () => hostNetCache.clear();
 export const MAX_HOST_NICS = 32;
 export const MAX_HOST_SWITCHES = 16;
+export const MAX_HOST_PORTGROUPS = 256;
 const MAX_UPLINKS = 16;
 const PNIC_KEY = 'key-vim.host.PhysicalNic-';
 
@@ -358,7 +360,8 @@ function dropBlocks(s, tag) {
 const first = (s, tag, n = 128) => { const m = new RegExp(`<${tag}(?: [^>]{0,80})?>([^<]{1,${n}})</${tag}>`).exec(s); return m ? unesc(m[1]).trim() : null; };
 const allOf = (s, tag, max) => { const out = []; const re = new RegExp(`<${tag}(?: [^>]{0,80})?>([^<]{1,128})</${tag}>`, 'g'); let m; while ((m = re.exec(s)) && out.length < max) out.push(unesc(m[1]).trim()); return out; };
 
-/** 호스트 네트워크 응답 → { 호스트 ref: { nics:[{ device, up, speedMb, duplex, driver }], switches:[{ name, kind: vss|vds, uplinks:[device] }] } } — pnic 을 못 읽은 호스트는 빠진다. */
+/** 호스트 네트워크 응답 → { 호스트 ref: { nics:[{ device, up, speedMb, duplex, driver }], switches:[{ name, kind: vss|vds, uplinks:[device] }],
+ *  portgroups?:[{ name, vlan, vswitch }] } } — pnic 을 못 읽은 호스트는 빠진다. portgroup 속성이 없으면(옛 vCenter 응답) portgroups 를 싣지 않는다(중앙은 '모름'). */
 export function parseHostNet(xml) {
   const out = {};
   const objRe = /<objects>([\s\S]*?)<\/objects>/g;
@@ -408,7 +411,23 @@ export function parseHostNet(xml) {
       const name = first(one, 'dvsName') || first(one, 'dvsUuid');
       if (name && switches.length < MAX_HOST_SWITCHES) switches.push({ name, kind: 'vds', uplinks: allOf(one, 'pnic', MAX_UPLINKS).map(devOf).filter(Boolean) });
     });
-    out[obj[1]] = { nics, switches };
+    // 표준 포트그룹(HostPortGroup.spec — name·vlanId·vswitchName 순, 그 뒤 policy). computedPolicy·port 에는 spec 이 없다.
+    const pgSeg = seg('config.network.portgroup');
+    let portgroups = null;
+    if (pgSeg !== null) {
+      portgroups = [];
+      eachElement(pgSeg, 'HostPortGroup', MAX_HOST_PORTGROUPS, (one) => {
+        const a = openAt(one, 'spec', 0);
+        if (a < 0) return;
+        const b = one.indexOf('</spec>', a);
+        const spec = one.slice(a, b < 0 ? one.length : b);
+        const name = first(spec, 'name', 80);
+        if (!name) return;
+        const v = Number(first(spec, 'vlanId', 8));
+        portgroups.push({ name, vlan: Number.isInteger(v) && v >= 0 && v <= 4095 ? v : null, vswitch: first(spec, 'vswitchName', 80) });
+      });
+    }
+    out[obj[1]] = { nics, switches, ...(portgroups ? { portgroups } : {}) };
   }
   return out;
 }

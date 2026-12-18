@@ -15,6 +15,8 @@ export const NIC_STALE_MIN = 60;
 const MAX_NICS = 32;
 const MAX_SWITCHES = 16;
 const MAX_UPLINKS = 16;
+export const MAX_PORTGROUPS = 256;
+const PG_RE = /^[^\u0000-\u001f\u007f]{1,80}$/; // 포트그룹 이름 — 제어 문자 없음
 const MIN = 60000;
 const DEV_RE = /^[A-Za-z0-9_.:-]{1,32}$/;
 const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -60,8 +62,22 @@ export function sanitizeHostNics(n, receivedAt = Date.now()) {
     const uplinks = Array.isArray(s.uplinks) ? [...new Set(s.uplinks.map(dev).filter((d) => d && seen.has(d)))].slice(0, MAX_UPLINKS) : [];
     switches.push({ name, kind, uplinks });
   }
+  // 표준 포트그룹(엣지 0.18.0+) — 보내지 않았으면 null(모름). 이름 중복은 앞의 것, VLAN 0~4095 정수만.
+  let portgroups = null;
+  if (Array.isArray(n.portgroups)) {
+    portgroups = [];
+    const pgNames = new Set();
+    for (const g of n.portgroups.slice(0, MAX_PORTGROUPS)) {
+      if (!isObj(g)) continue;
+      const name = typeof g.name === 'string' ? g.name.trim() : '';
+      if (!PG_RE.test(name) || pgNames.has(name)) continue;
+      pgNames.add(name);
+      const v = numOrNull(g.vlan);
+      portgroups.push({ name, vlan: v !== null && Number.isInteger(v) && v >= 0 && v <= 4095 ? v : null, vswitch: str(g.vswitch, 80) });
+    }
+  }
   const r = numOrNull(n.readAt);
-  return { nics, switches, readAt: r === null || r > receivedAt || r < receivedAt - 7 * 86400000 ? receivedAt : Math.floor(r) };
+  return { nics, switches, portgroups, readAt: r === null || r > receivedAt || r < receivedAt - 7 * 86400000 ? receivedAt : Math.floor(r) };
 }
 
 /** 구성 변경 추적 값 — 업링크로 묶인 NIC 만 'vmnic0 25G · vmnic1 끊김'. 업링크가 없으면 null(추적하지 않음). */
@@ -116,6 +132,8 @@ export function nicOf(row, at = Date.now()) {
   return {
     readAt: data.readAt ?? null, observedAt, stale,
     nics: [...data.nics].sort((a, b) => byDevice(a.device, b.device)), switches, issues,
+    // 표준 포트그룹(엣지 0.18.0+) — 모르면 null
+    portgroups: Array.isArray(data.portgroups) ? [...data.portgroups].sort((a, b) => a.name.localeCompare(b.name)) : null,
     tone: stale ? 'stale' : top === 3 ? 'bad' : top === 2 ? 'warn' : top === 1 ? 'info' : 'ok',
     up: upl.filter((x) => x.up).length, total: upl.length,
   };
