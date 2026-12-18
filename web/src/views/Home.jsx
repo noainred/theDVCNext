@@ -47,8 +47,8 @@ export default function Home({ me }) {
         <Stat label="엣지 온라인" value={`${t.agentsOnline}/${t.agents}`} tone={t.agentsOnline < t.agents ? 'warn' : ''} />
       </div>
       {incidents.length > 0 && (
-        <Card title={`진행 중인 사건 ${incidents.length}건`}>
-          <IncidentsTable rows={incidents} showCorp limit={20} />
+        <Card title={`진행 중인 사건 ${incidents.length}건${incidents.some((i) => i.assignee?.id === me.id) ? ` · 내가 담당 ${incidents.filter((i) => i.assignee?.id === me.id).length}건` : ''}`}>
+          <IncidentsTable rows={[...incidents].sort((a, b) => (b.assignee?.id === me.id) - (a.assignee?.id === me.id))} showCorp limit={20} />
         </Card>
       )}
       {events.length > 0 && (
