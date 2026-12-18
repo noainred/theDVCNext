@@ -171,6 +171,35 @@ CREATE TABLE IF NOT EXISTS metrics_group (
   net_sum REAL NOT NULL DEFAULT 0, net_n INTEGER NOT NULL DEFAULT 0, net_max REAL,
   PRIMARY KEY (res, bucket, corp_id, datacenter_id, type)
 ) WITHOUT ROWID;
+-- 묶음 감시 — 법인·데이터센터·종류별 묶음 지표(metrics_group)가 임계를 정한 시간 넘으면 알림. corp_id NULL = 전 법인(중앙 관리자).
+CREATE TABLE IF NOT EXISTS group_monitors (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  corp_id INTEGER REFERENCES corporations(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  metric TEXT NOT NULL,
+  by_kind TEXT NOT NULL,
+  agg TEXT NOT NULL,
+  op TEXT NOT NULL,
+  threshold REAL NOT NULL,
+  for_minutes INTEGER NOT NULL,
+  type_filter TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_by INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+-- 울리는 묶음만(복구되면 지운다). since = 넘기 시작한 칸, muted = 법인 전체 점검 시간 중에 열림(복구 알림도 없음).
+CREATE TABLE IF NOT EXISTS group_monitor_states (
+  monitor_id INTEGER NOT NULL REFERENCES group_monitors(id) ON DELETE CASCADE,
+  group_key TEXT NOT NULL,
+  corp_id INTEGER NOT NULL REFERENCES corporations(id) ON DELETE CASCADE,
+  since INTEGER NOT NULL,
+  value REAL,
+  peak REAL,
+  muted INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (monitor_id, group_key)
+);
 -- 서버 하드웨어(Redfish) 최신값 — 장비별 하나. data 는 정제된 JSON(부속 목록 포함).
 CREATE TABLE IF NOT EXISTS device_hardware (
   device_id INTEGER PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,

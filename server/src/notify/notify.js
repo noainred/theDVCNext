@@ -32,7 +32,7 @@ export function sealLegacyUrls(db) {
 }
 
 export const FORMATS = Object.freeze(['generic', 'slack', 'teams']);
-export const EVENT_KINDS = Object.freeze(['down', 'stale', 'breach:cpu', 'breach:memory', 'breach:disk', 'breach:ready', 'breach:latency', 'hardware', 'cert', 'forecast', 'port', 'port_errors', 'check', 'slo', 'policy', 'agent', 'log', 'datastore', 'cluster', 'vcalarm']);
+export const EVENT_KINDS = Object.freeze(['down', 'stale', 'breach:cpu', 'breach:memory', 'breach:disk', 'breach:ready', 'breach:latency', 'hardware', 'cert', 'forecast', 'port', 'port_errors', 'check', 'slo', 'policy', 'agent', 'log', 'datastore', 'cluster', 'vcalarm', 'group']);
 const BACKOFF_MIN = [1, 5, 15, 60];
 export const MAX_ATTEMPTS = 5;
 export const SEND_TIMEOUT_MS = 10000;
@@ -111,6 +111,29 @@ export function enqueueSlo(db, corpId, phase, s, at = Date.now()) {
   const link = portalLink(getPortalBase(db), routes.slo(corpId, s.sloId));
   let n = 0;
   for (const c of matchingChannels(db, corpId, 'slo', phase)) { ins.run(c.id, phase, JSON.stringify(withLink(c.format, buildSloPayload(c.format, phase, s), link)), at, at); n += 1; }
+  return n;
+}
+
+/** 묶음 감시 알림 본문 — phase: open(발생) · close(복구). g = 감시·묶음 정보(groupmon/groupMonitors.js). */
+export function buildGroupPayload(format, phase, g) {
+  const what = `${g.metricLabel || g.metric} ${g.agg === 'max' ? '최대' : '평균'}`;
+  const val = g.value == null ? '—' : `${g.value}${g.unit}`;
+  const head = phase === 'open'
+    ? `[묶음 감시 발생] ${g.group} — ${what} ${val} (임계 ${g.op} ${g.threshold}${g.unit}, ${g.forMinutes}분 이어짐) · 감시 '${g.name}'`
+    : `[묶음 감시 복구] ${g.group} — ${what} ${val} (임계 ${g.op} ${g.threshold}${g.unit}) · 감시 '${g.name}'${g.minutes != null ? ` · ${g.minutes}분 동안 울림` : ''}${g.peak != null ? ` · 가장 나쁜 값 ${g.peak}${g.unit}` : ''}`;
+  if (format === 'slack' || format === 'teams') return { text: head };
+  return {
+    text: head, phase: phase === 'open' ? 'group_open' : 'group_close',
+    group: { monitorId: g.monitorId, monitor: g.name, group: g.group, corp: g.corpCode, datacenterId: g.datacenterId ?? null, type: g.type ?? null, metric: g.metric, agg: g.agg, op: g.op, threshold: g.threshold, forMinutes: g.forMinutes, value: g.value ?? null, peak: g.peak ?? null, since: g.since ?? null },
+  };
+}
+
+/** 묶음 감시 변화를 대기열에 넣는다(event_id 없음). 링크는 그 묶음을 장비별로 펼친 지표 탐색. */
+export function enqueueGroup(db, corpId, phase, g, at = Date.now()) {
+  const ins = db.prepare('INSERT INTO notify_outbox (channel_id, event_id, phase, payload, next_at, created_at) VALUES (?, NULL, ?, ?, ?, ?)');
+  const link = portalLink(getPortalBase(db), routes.explore({ metric: g.metric, by: 'device', agg: g.agg, range: '6h', corpId, datacenterId: g.datacenterId, type: g.type || g.typeFilter }));
+  let n = 0;
+  for (const c of matchingChannels(db, corpId, 'group', phase)) { ins.run(c.id, phase, JSON.stringify(withLink(c.format, buildGroupPayload(c.format, phase, g), link)), at, at); n += 1; }
   return n;
 }
 

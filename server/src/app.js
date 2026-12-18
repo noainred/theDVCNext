@@ -33,6 +33,7 @@ import { checksRouter } from './checks/checks.js';
 import { scheduleRouter } from './monitor/schedule.js';
 import { inventoryRouter } from './inventory/routes.js';
 import { sloRouter } from './slo/routes.js';
+import { groupMonitorRouter } from './groupmon/routes.js';
 import { baselinesRouter } from './baseline/baselines.js';
 import { vmsRouter } from './vms/routes.js';
 import { datastoresRouter } from './datastore/routes.js';
@@ -136,6 +137,7 @@ export function createApp(db, { webDist = null, secureCookie = false, secretKey 
   app.use('/api', dashboardsRouter(db));
   app.use('/api', logsRouter(db));
   app.use('/api', sloRouter(db));
+  app.use('/api', groupMonitorRouter(db));
   app.use('/api', baselinesRouter(db));
   app.use('/api', vmsRouter(db));
   app.use('/api', datastoresRouter(db));

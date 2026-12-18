@@ -65,5 +65,6 @@ export const routes = Object.freeze({
   policy: (corpId) => `corps/${corpId}/policies`,
   agents: () => 'edges',
   events: () => 'events',
+  explore: (q) => `explore?${Object.entries(q).filter(([, v]) => v !== null && v !== undefined && v !== '').map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&')}`,
   home: () => '',
 });

@@ -18,6 +18,7 @@ import { pruneDowntimes } from './monitor/downtime.js';
 import { refreshInsights } from './insight/insights.js';
 import { pruneConfigChanges } from './inventory/inventory.js';
 import { refreshSloStates } from './slo/slo.js';
+import { refreshGroupMonitors } from './groupmon/groupMonitors.js';
 import { refreshViolationAlerts } from './policy/violationAlerts.js';
 import { runWarrantyLookups } from './warranty/warranty.js';
 import { backupIfDue } from './backup/backup.js';
@@ -51,6 +52,8 @@ setInterval(() => {
     if (tick % 10 === 9) refreshInsights(db).catch((e) => console.error('[insight] 계산 실패:', e.message));
     // SLO 상태 5분마다 — 나빠지거나 회복하면 알림 채널(종류 'slo')로 보낸다.
     if (tick % 5 === 4) { try { refreshSloStates(db); } catch (e) { console.error('[slo] 계산 실패:', e.message); } }
+    // 묶음 감시 — 매분 부르지만 끝난 5분 칸이 바뀐 감시만 실제로 판정한다.
+    try { refreshGroupMonitors(db); } catch (e) { console.error('[groupmon] 판정 실패:', e.message); }
     // 정책 위반 알림 10분마다 — 새로 위반·해소된 장비를 법인별 한 건으로.
     if (tick % 10 === 5) { try { refreshViolationAlerts(db); } catch (e) { console.error('[policy] 위반 알림 실패:', e.message); } }
     // DB 백업 — 10분마다 '주기가 지났는가' 만 본다(기동 첫 틱 제외).
