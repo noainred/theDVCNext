@@ -8,6 +8,7 @@
 //   이벤트(kind 'cluster', vCenter 장비): 메모리 N+1 이 기준(thresholds.clusterN1, 기본 100%, 0 = 끔) 이상인 클러스터가 있으면 열림.
 //   값 = 가장 나쁜 클러스터의 메모리 N+1(최신값). CPU 는 순간 사용량(quickStats)이라 출렁이고, 넘쳐도 경합일 뿐 VM 이 못 뜨지는 않아
 //   화면에만 보인다. 이번 보고에 클러스터 목록이 없으면 판단하지 않는다.
+import { balanceFromHosts, balanceScore } from './balance.js';
 import { numOrNull } from '../numOrNull.js';
 
 export const DEFAULT_CLUSTER_N1 = 100;
@@ -158,11 +159,21 @@ export function overcommitCounts(db, corpIds) {
   return out;
 }
 
-/** 클러스터 행들(hosts_json 포함)에 과할당을 붙인다. */
+/** 클러스터 행들(hosts_json 포함)에 과할당·쏠림을 붙인다(hosts_json 은 한 번만 읽음). */
 function withOvercommit(db, rows) {
   if (!rows.length) return rows;
   const { by, synced } = vmLoad(db, rows.map((r) => r.vcenter_id));
-  return rows.map((r) => ({ r, oc: overcommitOf(JSON.parse(r.hosts_json), by.get(r.vcenter_id) || new Map(), synced.has(r.vcenter_id)) }));
+  return rows.map((r) => {
+    const hosts = JSON.parse(r.hosts_json);
+    return { r, oc: overcommitOf(hosts, by.get(r.vcenter_id) || new Map(), synced.has(r.vcenter_id)), bal: balanceFromHosts(hosts) };
+  });
+}
+
+/** 쏠린 클러스터(cluster/balance.js) — [{ corpId, vcenterId }]. VM 목록 없이 클러스터 보고만으로 판정. 은퇴한 vCenter 제외. */
+export function imbalancedClusters(db, corpIds) {
+  return db.prepare(`SELECT c.corp_id, c.vcenter_id, c.hosts_json FROM clusters c JOIN devices v ON v.id = c.vcenter_id
+    WHERE v.status != 'retired' AND c.corp_id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(corpIds))
+    .filter((r) => balanceFromHosts(JSON.parse(r.hosts_json)).imbalanced).map((r) => ({ corpId: r.corp_id, vcenterId: r.vcenter_id }));
 }
 
 /** 보고 반영용 기록기 — 호출 쪽 트랜잭션 안에서. vCenter 하나의 클러스터 목록을 통째 바꾼다. */
@@ -182,14 +193,14 @@ export function clusterWriter(db, corpId) {
 const OVERCOMMIT_SCAN = 5000; // 과할당 찾기에서 계산해 볼 클러스터 상한(30 vCenter 규모의 수십 배)
 const ORDER = "CASE c.status WHEN 'over' THEN 0 WHEN 'tight' THEN 1 WHEN 'single' THEN 2 WHEN 'unknown' THEN 3 ELSE 4 END, MAX(COALESCE(c.mem_n1, 0), COALESCE(c.cpu_n1, 0)) DESC, c.name";
 const nb = (v) => (v === null ? null : v === 1);
-const clOut = (r, withHosts, overcommit = null) => ({
+const clOut = (r, withHosts, overcommit = null, balance = null) => ({
   vcenterId: r.vcenter_id, key: r.cl_key, name: r.name, ha: nb(r.ha), admission: nb(r.admission), drs: nb(r.drs), drsMode: r.drs_mode,
   hostCount: r.host_count, activeCount: r.active_count, cpuPct: r.cpu_pct, cpuN1: r.cpu_n1, memPct: r.mem_pct, memN1: r.mem_n1, status: r.status, updatedAt: r.updated_at,
   corpId: r.corp_id, corpCode: r.corp_code, vcenterName: r.vcenter_name, datacenterCode: r.dc_code,
   ...(withHosts ? { hosts: JSON.parse(r.hosts_json) } : {}),
-  overcommit,
+  overcommit, balance,
 });
-const outAll = (db, rows, withHosts) => withOvercommit(db, rows).map(({ r, oc }) => clOut(r, withHosts, oc));
+const outAll = (db, rows, withHosts) => withOvercommit(db, rows).map(({ r, oc, bal }) => clOut(r, withHosts, oc, bal));
 
 /** vCenter 하나의 클러스터(나쁜 순, 호스트 포함). 호스트 이름이 같은 법인의 ESXi 장비와 맞으면 deviceId 를 붙인다(장비 상세로 가는 링크). */
 export function vcenterClusters(db, vcenterId) {
@@ -215,7 +226,7 @@ export function hostClusters(db, corpId, hostName) {
  * 조회 범위의 클러스터 — corpIds null = 전체. 요약 수는 범위 전체 기준, matched 는 거른 뒤 수.
  * 거르기: status(상태 목록) · haOff(HA 꺼짐만) · datacenterIds(vCenter 의 데이터센터) · name(클러스터·vCenter 이름 일부).
  */
-export function listClusters(db, corpIds, { status = null, haOff = false, datacenterIds = [], name = null, overcommit = false, limit = 50 } = {}) {
+export function listClusters(db, corpIds, { status = null, haOff = false, datacenterIds = [], name = null, overcommit = false, imbalance = false, limit = 50 } = {}) {
   const where = ["v.status != 'retired'"];
   const args = [];
   if (corpIds !== null) { where.push('c.corp_id IN (SELECT value FROM json_each(?))'); args.push(JSON.stringify(corpIds)); }
@@ -234,6 +245,13 @@ export function listClusters(db, corpIds, { status = null, haOff = false, datace
     const all = outAll(db, db.prepare(`${SEL} ORDER BY ${ORDER} LIMIT ${OVERCOMMIT_SCAN}`).all(...a), false)
       .filter((c) => c.overcommit.known && c.overcommit.high)
       .sort((x, y) => overcommitScore(y.overcommit) - overcommitScore(x.overcommit));
+    return { summary, matched: all.length, rows: all.slice(0, limit) };
+  }
+  if (imbalance) {
+    // 쏠림도 저장하지 않고 호스트 목록에서 계산 — 쏠린 것만, 차이 큰 순.
+    const all = outAll(db, db.prepare(`${SEL} ORDER BY ${ORDER} LIMIT ${OVERCOMMIT_SCAN}`).all(...a), false)
+      .filter((c) => c.balance.imbalanced)
+      .sort((x, y) => balanceScore(y.balance) - balanceScore(x.balance));
     return { summary, matched: all.length, rows: all.slice(0, limit) };
   }
   const matched = db.prepare(`SELECT COUNT(*) AS n ${FROM} WHERE ${w.join(' AND ')}`).get(...a).n;

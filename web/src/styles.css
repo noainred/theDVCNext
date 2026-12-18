@@ -158,7 +158,7 @@ td .chips { flex-wrap: nowrap; }
 .asklarge .askbox input::placeholder { color: #98a2b3; }
 .ask-examples { margin-bottom: 14px; }
 .interp { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 6px; }
-.interp .chip { font-family: inherit; }
+.interp .chip { font-family: inherit; white-space: normal; max-width: 100%; overflow-wrap: anywhere; }
 .strong { font-weight: 700; }
 @media (max-width: 760px) { .top .askbox { order: 10; flex-basis: 100%; margin: 0 0 8px; } .top .askbox input { width: 100%; } }
 .ask-examples .chip { font-family: inherit; }

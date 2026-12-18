@@ -747,6 +747,9 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
   받는 호스트는 장애·보고 끊김·유지보수 아님 · 옮긴 뒤 메모리 ≤ 90%. 안내: 표본 없는 VM 수 · 뜨거운 호스트의 VM 표본 합이 호스트 사용량의 절반 미만 · 기준 아래로 못 내림 · DRS 상태(쏠렸을 때만).
   PowerCLI `Move-VM` 초안(이름 규칙은 `util/powercli.js` — 몰림 풀기와 공유). 화면: 클러스터 머리의 'CPU 쏠림 a↔b%' 표시나 볼 것 줄의 '이동안 보기' → 옆 패널(호스트 전→후 막대·옮길 VM·초안 복사).
   같은 때에 N+1 넘침·빠듯 글이 메모리만 말하던 것을 나쁜 쪽 자원(CPU·메모리)으로 고쳤고, 클러스터 칩에 CPU N+1(90% 초과이면서 메모리보다 나쁠 때)을 더했습니다. 데모: us-sjc1 mgmt(보고서 VM 3대가 esx-05 에).
+- 쏠린 클러스터 한눈에(#131): 클러스터 목록 응답마다 `balance`(호스트 목록에서 그때 계산 — `balanceFromHosts`, 저장 없음) · `GET /api/clusters?imbalance=1`(쏠린 것만 차이 큰 순, 최대 5,000곳 계산) ·
+  `imbalancedClusters` 로 용량 요약 `clusters.imbalanced`·컴퓨팅 요약 `clusterImbalanced`·vCenter 칩 '쏠림 N'. 화면: 용량 '쏠린 클러스터' 카드·칩·법인별 열, 클러스터 표 '호스트 간 차이' 열,
+  클러스터 이름 → `#/compute/virtual?vc=&bal=<key>`(이동안 패널을 연 채로). 질문 주제 clusters 의 infraMode `imbalance`('쏠린·쏠림·불균형' — 과할당 낱말이 있으면 과할당이 먼저).
 
 ## 서비스 (`server/src/service/`, 컴퓨팅 › 서비스 `#/compute/services`)
 

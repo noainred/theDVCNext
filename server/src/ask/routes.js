@@ -337,8 +337,8 @@ export function answer(db, user, q, at = Date.now()) {
     const all = reclaimView(db, corps, at).clusters;
     rows = all.slice(0, SHOW); total = all.length;
   } else if (p.topic === 'clusters') {
-    const status = p.infraMode === 'all' || p.infraMode === 'overcommit' || p.haOff ? null : ['over', 'tight', 'single'];
-    const r = listClusters(db, corps.map((c) => c.id), { status, haOff: p.haOff, overcommit: p.infraMode === 'overcommit', datacenterIds: p.dcIds, name: p.names?.[0], limit: SHOW });
+    const status = p.infraMode === 'all' || p.infraMode === 'overcommit' || p.infraMode === 'imbalance' || p.haOff ? null : ['over', 'tight', 'single'];
+    const r = listClusters(db, corps.map((c) => c.id), { status, haOff: p.haOff, overcommit: p.infraMode === 'overcommit', imbalance: p.infraMode === 'imbalance', datacenterIds: p.dcIds, name: p.names?.[0], limit: SHOW });
     rows = r.rows; total = r.matched;
   }
   else if (p.topic === 'maint') {

@@ -41,6 +41,19 @@ function Overcommit({ oc }) {
   );
 }
 
+const BAL_TEXT = { cpu: 'CPU', mem: '메모리' };
+/** 호스트 간 사용률 차이(가장 높은 − 가장 낮은, 일하는 호스트) — 쏠렸으면 주황(서버 cluster/balance.js 판정 그대로). */
+function Balance({ b }) {
+  if (!b || (!b.cpu && !b.mem)) return <span className="muted">—</span>;
+  const one = (k) => {
+    const x = b[k];
+    if (!x) return null;
+    const on = b.imbalanced && b.metric === k;
+    return <span key={k} title={`${x.hot} ${x.max}% ↔ ${x.cool} ${x.min}%${x.partial ? ' · 값을 못 읽은 호스트는 뺌' : ''}`}>{BAL_TEXT[k]} <span className={on ? 'warn-text-inline' : 'muted'}>{on ? <b>{x.spread}%p</b> : `${x.spread}%p`}</span></span>;
+  };
+  return <span className="cl-oc">{one('cpu')}{one('mem')}</span>;
+}
+
 function Settings({ c }) {
   const out = [];
   if (c.ha === false) out.push(<span key="ha" className="badge warn" title="vSphere HA 꺼짐 — 호스트 장애 때 VM 을 다른 호스트에서 다시 켜지 않습니다">HA 꺼짐</span>);
@@ -57,7 +70,9 @@ export function ClusterTable({ rows, showVcenter = false, onPick = null, picked 
     <Table rows={rows} rowKey={(c) => `${c.vcenterId}-${c.key}`} empty="클러스터 정보가 없습니다." columns={[
       {
         key: 'name', title: '클러스터',
-        render: (c) => (onPick ? <button type="button" className={`linkish ${picked === c.key ? 'on' : ''}`} onClick={() => onPick(picked === c.key ? null : c.key)}><b>{c.name}</b></button> : <b>{c.name}</b>),
+        // 고르기 없는 표는 컴퓨팅 › 가상화 그 vCenter 로(쏠렸으면 이동안 패널을 연 채로)
+        render: (c) => (onPick ? <button type="button" className={`linkish ${picked === c.key ? 'on' : ''}`} onClick={() => onPick(picked === c.key ? null : c.key)}><b>{c.name}</b></button>
+          : <a href={`#/compute/virtual?vc=${c.vcenterId}${c.balance?.imbalanced ? `&bal=${encodeURIComponent(c.key)}` : ''}`} title="컴퓨팅 › 가상화에서 보기"><b>{c.name}</b></a>),
       },
       ...(showVcenter ? [{ key: 'vcenterName', title: 'vCenter', render: (c) => <><a href={`#/corps/${c.corpId}/devices/${c.vcenterId}`}>{c.vcenterName}</a> <span className="muted small">{c.corpCode}{c.datacenterCode ? ` › ${c.datacenterCode}` : ''}</span></> }] : []),
       { key: 'activeCount', title: '호스트', render: (c) => (c.activeCount === c.hostCount ? `${c.hostCount}대` : <span title="연결됨·유지보수 아님인 호스트 / 전체">{c.activeCount}/{c.hostCount}대 일함</span>) },
@@ -65,6 +80,7 @@ export function ClusterTable({ rows, showVcenter = false, onPick = null, picked 
       { key: 'cpuN1', title: 'CPU (지금 → 1대 장애 시)', render: (c) => <N1 pct={c.cpuPct} n1={c.cpuN1} /> },
       { key: 'memN1', title: '메모리 (지금 → 1대 장애 시)', render: (c) => <N1 pct={c.memPct} n1={c.memN1} /> },
       { key: 'overcommit', title: '과할당 (지금 → 1대 장애 시)', sort: (c) => (c.overcommit?.known ? c.overcommit.vcpuRatio : null), render: (c) => <Overcommit oc={c.overcommit} /> },
+      { key: 'balance', title: '호스트 간 차이', sort: (c) => (c.balance?.imbalanced ? c.balance[c.balance.metric].spread : Math.max(c.balance?.cpu?.spread ?? -1, c.balance?.mem?.spread ?? -1)), render: (c) => <Balance b={c.balance} /> },
       { key: 'status', title: '상태', sort: (c) => ['over', 'tight', 'single', 'unknown', 'ok', 'empty'].indexOf(c.status), render: (c) => { const [cls, label] = STATUS[c.status] || ['', c.status]; return <span className={`badge ${cls}`}>{label}</span>; } },
     ]} />
   );
@@ -142,6 +158,26 @@ export function OvercommitClusters({ corpId = '' }) {
       <ClusterTable rows={d.rows} showVcenter />
       {d.matched > d.rows.length && <p className="muted small">큰 순 {d.rows.length}곳만 보입니다.</p>}
       <p className="muted small" style={{ marginBottom: 0 }}>켜진 VM 의 vCPU·메모리 합을 일하는 호스트의 물리 코어·메모리와 견줍니다(VM 목록 기준). 기준을 넘었다고 바로 문제는 아니며, CPU 준비율·메모리 회수가 함께 오르면 VM 을 옮기거나 호스트를 늘릴 때입니다.</p>
+    </Card>
+  );
+}
+
+/** 용량 화면 — 호스트끼리 사용률이 쏠린 클러스터, 차이 큰 순. 없으면 숨긴다. 이름을 누르면 가상화 탭의 이동안 패널로. */
+export function ImbalancedClusters({ corpId = '' }) {
+  const [d, setD] = useState(null);
+  useEffect(() => { get(`/api/clusters?imbalance=1&limit=10${corpId ? `&corpId=${corpId}` : ''}`).then(setD, () => setD(null)); }, [corpId]);
+  if (!d?.rows.length) return null;
+  return (
+    <Card title={`쏠린 클러스터 ${d.matched}곳`} actions={<span className="muted small">호스트 간 차이 30%p 이상 · 가장 높은 곳 70% 이상</span>}>
+      <Table rows={d.rows} rowKey={(c) => `${c.vcenterId}-${c.key}`} columns={[
+        { key: 'name', title: '클러스터', render: (c) => <a href={`#/compute/virtual?vc=${c.vcenterId}&bal=${encodeURIComponent(c.key)}`}><b>{c.name}</b></a> },
+        { key: 'vcenterName', title: 'vCenter', render: (c) => <>{c.vcenterName} <span className="muted small">{c.corpCode}{c.datacenterCode ? ` › ${c.datacenterCode}` : ''}</span></> },
+        { key: 'spread', title: '차이', sort: (c) => c.balance[c.balance.metric].spread, render: (c) => <b className="warn-text-inline">{BAL_TEXT[c.balance.metric]} {c.balance[c.balance.metric].spread}%p</b> },
+        { key: 'hosts', title: '가장 높은 ↔ 가장 낮은 호스트', nosort: true, render: (c) => { const x = c.balance[c.balance.metric]; return <span className="small">{x.hot} <b>{x.max}%</b> ↔ {x.cool} {x.min}%{x.partial && <span className="muted"> · 못 읽은 호스트 뺌</span>}</span>; } },
+        { key: 'ha', title: 'DRS', nosort: true, render: (c) => <Settings c={c} /> },
+      ]} />
+      {d.matched > d.rows.length && <p className="muted small">차이 큰 순 {d.rows.length}곳만 보입니다.</p>}
+      <p className="muted small" style={{ marginBottom: 0 }}>같은 클러스터의 일하는 호스트(연결됨·유지보수 아님)끼리 지금 사용률을 견줍니다. 클러스터 이름을 누르면 가상화 화면에서 어느 VM 을 어디로 옮기면 되는지(추정)와 PowerCLI 초안을 봅니다 — 포탈은 VM 을 옮기지 않습니다.</p>
     </Card>
   );
 }
