@@ -73,3 +73,35 @@ export const asClusterDeviceForecasts = (list) => list.map((f) => ({ deviceId: f
 
 /** 응답용 — 저장된 예측 행 → { resource, current, slopePerDay, daysToFull } | null */
 export const forecastOut = (r) => (r.fc_days == null ? null : { resource: r.fc_resource, current: r.fc_current, slopePerDay: r.fc_slope, daysToFull: r.fc_days });
+
+export const TREND_DAYS = [30, 90];
+const PROJ_MAX_DAYS = 60;
+
+/**
+ * 클러스터 하나의 N+1 하루 최고값 추이 — [오늘−days+1, 오늘] 하루 한 점(없는 날은 null) + 예측이 있으면 그 자원의 추정선(오늘부터 100 을 조금 넘는 날까지, 최대 60일).
+ * → { days, points:[{ t, cpuN1, memN1, cpuProj?, memProj? }], forecast, threshold: 100 } | null(클러스터 없음)
+ */
+export function clusterTrend(db, vcenterId, clKey, days, at = Date.now()) {
+  const c = db.prepare('SELECT name FROM clusters WHERE vcenter_id = ? AND cl_key = ?').get(vcenterId, clKey);
+  if (!c) return null;
+  const rows = new Map(db.prepare('SELECT day, cpu_n1, mem_n1 FROM cluster_daily WHERE vcenter_id = ? AND cl_key = ? AND day >= ?')
+    .all(vcenterId, clKey, ymd(at - (days - 1) * DAY)).map((r) => [r.day, r]));
+  const f = db.prepare('SELECT resource, current, slope_per_day, days_to_full FROM cluster_forecasts WHERE vcenter_id = ? AND cl_key = ?').get(vcenterId, clKey);
+  const forecast = f ? { resource: f.resource, current: f.current, slopePerDay: f.slope_per_day, daysToFull: f.days_to_full } : null;
+  const points = [];
+  for (let i = days - 1; i >= 0; i -= 1) {
+    const day = ymd(at - i * DAY);
+    const r = rows.get(day);
+    points.push({ t: Date.parse(`${day}T00:00:00+09:00`), cpuN1: r?.cpu_n1 ?? null, memN1: r?.mem_n1 ?? null });
+  }
+  if (forecast) {
+    const k = `${forecast.resource}Proj`;
+    points[points.length - 1][k] = forecast.current;
+    const ahead = Math.min(PROJ_MAX_DAYS, Math.ceil(forecast.daysToFull) + 2);
+    const today = points[points.length - 1].t;
+    for (let i = 1; i <= ahead; i += 1) {
+      points.push({ t: today + i * DAY, cpuN1: null, memN1: null, [k]: Math.round((forecast.current + forecast.slopePerDay * i) * 10) / 10 });
+    }
+  }
+  return { name: c.name, days, points, forecast, threshold: 100 };
+}
