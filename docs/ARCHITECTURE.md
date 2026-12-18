@@ -404,3 +404,10 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
 - Arista·Cisco 외 네트워크 장비, Unity·PowerStore 외 스토리지(지금은 도달 여부 + 지표 파일).
 - vCenter·장비 실수집(성능·상태), SSO/LDAP.
 - 로그인 실패 잠금은 메모리 기반이라 재시작 시 초기화됩니다.
+
+## 감사 로그 검색·내보내기
+
+- `GET /api/audit`(중앙 관리자, 전 법인) · `GET /api/corps/:id/audit`(그 법인 관리자·중앙 관리자): `q`(사용자·대상·내용 부분 일치, % _ 는 글자 그대로) · `user`(정확히) ·
+  `action`(`device.` 처럼 점으로 끝나면 분류 전체) · `from`·`to`(epoch ms, to 미포함) · `before`(id 커서) · `limit`(≤500). 응답 `{ rows, nextBefore }`.
+- `…/audit/export.csv`: 같은 조건, 최신순 최대 5만 건(넘으면 `X-Truncated: 1`), 시각은 ISO UTC, 수식 주입 방지(`csvCell`).
+- 화면: 관리 › 감사 로그, 법인 › 감사 로그 모두 `components/AuditSearch.jsx`(기간은 브라우저 시간대의 날짜).

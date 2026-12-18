@@ -17,7 +17,7 @@ import { loadStatusMap } from '../edge/status.js';
 import { deviceHealth } from '../edge/health.js';
 import { deviceEvents } from './events.js';
 import { policiesForCorp } from '../policy/store.js';
-import { audit } from '../audit.js';
+import { audit, auditFilter, searchAudit, exportAudit, sendAuditCsv } from '../audit.js';
 import { now, tx } from '../db.js';
 import { parseCsv, toCsv, unescapeFormula } from '../csv.js';
 import { readXlsx, XlsxError } from '../xlsx.js';
@@ -654,8 +654,16 @@ export function corpsRouter(db) {
   r.get('/:corpId/audit', wrap((req, res) => {
     const c = readCorp(req);
     if (!canManageCorp(req.user, c.id) && !isCentralAdmin(req.user)) throw forbidden('법인 관리자 또는 중앙 관리자만 볼 수 있습니다.');
-    const limit = Math.min(Math.max(Number(req.query.limit) || 200, 1), 1000);
-    res.json(db.prepare('SELECT * FROM audit_log WHERE corp_id = ? ORDER BY id DESC LIMIT ?').all(c.id, limit));
+    const { filter, error } = auditFilter(req.query);
+    if (error) throw bad(error);
+    res.json(searchAudit(db, c.id, filter, req.query.limit));
+  }));
+  r.get('/:corpId/audit/export.csv', wrap((req, res) => {
+    const c = readCorp(req);
+    if (!canManageCorp(req.user, c.id) && !isCentralAdmin(req.user)) throw forbidden('법인 관리자 또는 중앙 관리자만 볼 수 있습니다.');
+    const { filter, error } = auditFilter(req.query);
+    if (error) throw bad(error);
+    sendAuditCsv(res, exportAudit(db, c.id, filter), `audit-${c.code}`);
   }));
 
   return r;

@@ -226,3 +226,9 @@ a.badge-link { text-decoration: none; }
 .dt-row a { overflow-wrap: anywhere; }
 .dt-tog { width: 18px; flex: 0 0 18px; padding: 0; border: 0; background: none; cursor: pointer; color: inherit; font-size: 12px; line-height: 18px; text-align: center; }
 .linkish { border: 0; background: none; padding: 2px 0; color: #1d4ed8; cursor: pointer; font-size: 13px; }
+
+/* 감사 로그 검색 */
+.audit-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+.audit-filters > input { flex: 1 1 160px; min-width: 0; }
+.audit-filters select { max-width: 100%; }
+.audit-filters label { display: inline-flex; align-items: center; gap: 4px; }

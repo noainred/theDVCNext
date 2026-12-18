@@ -7,6 +7,7 @@ import DeviceImport from './DeviceImport.jsx';
 import { TagChips, TagFilter } from '../../components/Tags.jsx';
 import FixSuggestions from './FixSuggestions.jsx';
 import BulkEdit from './BulkEdit.jsx';
+import AuditSearch from '../../components/AuditSearch.jsx';
 
 const DEVICE_TYPES = ['vcenter', 'esxi_host', 'server', 'storage', 'network', 'san_switch', 'other'];
 const HEALTH_ORDER = { down: 0, stale: 1, unknown: 2, unreported: 3, up: 4 };
@@ -299,21 +300,9 @@ export function Members({ corp }) {
 }
 
 export function CorpAudit({ corp }) {
-  const [rows, setRows] = useState([]);
-  const [error, setError] = useState(null);
-  useEffect(() => { get(`/api/corps/${corp.id}/audit`).then(setRows, setError); }, [corp.id]);
   return (
-    <Card title="법인 감사 로그(최근 200건)">
-      <ErrorBox error={error} />
-      <Table
-        rows={rows}
-        columns={[
-          { key: 'ts', title: '시각', render: (r) => fmtTime(r.ts) },
-          { key: 'username', title: '사용자' },
-          { key: 'action', title: '동작', render: (r) => actionLabel(r.action) },
-          { key: 'target', title: '대상' },
-        ]}
-      />
+    <Card title="법인 감사 로그">
+      <AuditSearch base={`/api/corps/${corp.id}/audit`} />
     </Card>
   );
 }
