@@ -65,6 +65,7 @@ for (const c of CORPS) {
   agents.push({ token: agent.token, names, seed: CORPS.indexOf(c) });
 }
 await call(admin, 'POST', '/api/policies', { name: '기본 감시', type: 'monitoring', rules: { pollIntervalSec: 300, thresholds: { cpu: 80, memory: 90, disk: 85 } } });
+await call(admin, 'POST', '/api/group-monitors', { name: '데이터센터 CPU 압박', metric: 'cpu', by: 'datacenter', agg: 'avg', op: '>', threshold: 80, forMinutes: 30 });
 await call(admin, 'POST', '/api/users', { username: 'central.viewer', password: USER_PW, globalRole: 'central_viewer', memberships: [] });
 
 // 지난 24시간, 5분마다 — 값은 demoData.js(실시간 보고 npm run demo:live 와 같은 식)

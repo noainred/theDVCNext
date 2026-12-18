@@ -45,6 +45,11 @@ export function canManageCorp(u, corpId) {
   return corpRole(u, corpId) === 'corp_admin';
 }
 
+/** 전 법인(corpId null)·법인 단위 규칙(SLO·묶음 감시 등) 고치기 — 전 법인 것은 중앙 관리자, 법인 것은 그 법인 관리자. */
+export function canEditScopedRule(u, corpId) {
+  return corpId === null ? isCentralAdmin(u) : canManageCorp(u, corpId);
+}
+
 /** OTP 의무화 대상으로 고를 수 있는 역할. */
 export const OTP_ROLES = Object.freeze(['central_admin', 'central_viewer', 'corp_admin', 'corp_operator', 'corp_viewer']);
 

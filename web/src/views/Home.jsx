@@ -11,6 +11,7 @@ import IncidentsTable from '../components/IncidentsTable.jsx';
 import Insights from '../components/Insights.jsx';
 import { SavedViewStrip } from '../components/SavedViews.jsx';
 import { capacityChips } from './CapacityPage.jsx';
+import { GroupAlertsCard } from './GroupMonitors.jsx';
 
 const n = (v, tone) => (v ? <span className={`badge ${tone}`}>{v}</span> : <span className="muted">0</span>);
 
@@ -60,6 +61,7 @@ export default function Home({ me, views = [], onViewsChange = () => {} }) {
           <EventsTable rows={events} showCorp limit={20} canAck={(e) => me.memberships.some((m) => m.corpId === e.corpId && m.role !== 'corp_viewer')} onChange={load} />
         </Card>
       )}
+      <GroupAlertsCard />
       <SloCard />
       <CertSummary />
       <BaselineSummary />

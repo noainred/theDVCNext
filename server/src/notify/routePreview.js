@@ -11,7 +11,7 @@ import { colToTags } from '../tags.js';
 import { KIND_LABEL } from '../edge/events.js';
 
 /** 장비 이벤트 종류만(법인 요약·SLO·엣지 알림은 장비 단위가 아니라 뺀다). */
-export const DEVICE_EVENT_KINDS = Object.freeze(EVENT_KINDS.filter((k) => !['slo', 'policy', 'agent'].includes(k)));
+export const DEVICE_EVENT_KINDS = Object.freeze(EVENT_KINDS.filter((k) => !['slo', 'policy', 'agent', 'group'].includes(k)));
 const NOT_GROUPED = new Set(['cert', 'forecast', 'datastore', 'cluster']); // 사건에 넣지 않는 예고성 이벤트(데이터스토어는 접근 불가로 열린 것만 사건에 넣는다 — 미리보기는 용량 기준)
 
 /** device: devices 행(+ corp_code) */
