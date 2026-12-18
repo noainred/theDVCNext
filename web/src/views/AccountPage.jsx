@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { get, post, label } from '../api.js';
 import { ErrorBox, Card, Field } from '../components/ui.jsx';
+import QrCode from '../components/QrCode.jsx';
 import { Crumbs } from '../components/nav.jsx';
 
 const group4 = (s) => s.replace(/(.{4})/g, '$1 ').trim();
@@ -63,15 +64,16 @@ export default function AccountPage({ me, onLoggedOut, onChanged = () => {} }) {
         ) : setup ? (
           <>
             <ol className="steps">
-              <li>인증 앱(Google Authenticator · Microsoft Authenticator · 1Password 등)에서 <b>설정 키 입력</b>을 고르고 아래 키를 넣습니다. 계정 이름은 자유, 종류는 <b>시간 기준</b>입니다.</li>
+              <li>인증 앱(Google Authenticator · Microsoft Authenticator · 1Password 등)으로 아래 <b>QR 코드를 스캔</b>합니다. 스캔할 수 없으면 <b>설정 키 입력</b>을 고르고 키를 넣습니다(종류는 <b>시간 기준</b>).</li>
               <li>앱에 나온 6자리 코드와 현재 비밀번호를 입력해 확인합니다. 확인 전까지는 로그인 방식이 바뀌지 않습니다.</li>
             </ol>
+            <QrCode text={setup.uri} size={184} title="OTP 등록 QR 코드" />
             <div className="secret-box">
               <code className="secret">{group4(setup.secret)}</code>
               <button onClick={() => copy(setup.secret)}>키 복사</button>
               <button onClick={() => copy(setup.uri)}>otpauth 주소 복사</button>
             </div>
-            <p className="muted small">이 키는 지금 한 번만 보입니다. 화면을 닫으면 다시 ‘등록 시작’ 으로 새 키를 받으세요.</p>
+            <p className="muted small">QR 코드는 이 브라우저 안에서 그렸습니다(외부로 보내지 않음). 이 키는 지금 한 번만 보입니다. 화면을 닫으면 다시 ‘등록 시작’ 으로 새 키를 받으세요.</p>
             {codeFields}
             <div className="actions" style={{ marginTop: 8 }}>
               <button className="primary" onClick={enable} disabled={!form.password || form.code.length !== 6}>확인하고 켜기</button>
