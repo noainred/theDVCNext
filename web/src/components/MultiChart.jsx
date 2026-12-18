@@ -53,7 +53,8 @@ function paths(values, x, y, gap) {
   return { out, dots };
 }
 
-export default function MultiChart({ t, series, unit, resolutionSec, gap = 1, label }) {
+/** markers: [{ at: ms, label }] — 세로 점선(사건 시작·복구 같은 시각 표시). 범위 밖이면 그리지 않는다. */
+export default function MultiChart({ t, series, unit, resolutionSec, gap = 1, label, markers = [] }) {
   const [ref, w] = useWidth();
   const [hover, setHover] = useState(null);
   const n = t.length;
@@ -70,6 +71,21 @@ export default function MultiChart({ t, series, unit, resolutionSec, gap = 1, la
     setHover(Math.min(Math.max(i, 0), n - 1));
   };
   const tipLeft = hover === null ? 0 : x(hover) > w / 2;
+  // 세로 표시선 — 점은 버킷 시작 시각에 찍히므로, 마지막 버킷 안의 시각(지금 막 열린 사건)은 오른쪽 끝에 붙인다.
+  // 서로 가까운 선(40px 안)은 글을 합쳐 하나로(겹쳐 읽히지 않게).
+  const markLines = [];
+  if (n > 1) {
+    const step = t[1] - t[0];
+    for (const m of markers) {
+      const raw = (m.at - t[0]) / (t[n - 1] - t[0]);
+      const f = m.at > t[n - 1] && m.at < t[n - 1] + step ? 1 : raw;
+      if (!(f >= 0 && f <= 1)) continue;
+      const mx = PAD.l + f * iw;
+      const near = markLines.find((q) => Math.abs(q.x - mx) < 40);
+      if (near) near.label = `${near.label}·${m.label}`;
+      else markLines.push({ x: mx, label: m.label });
+    }
+  }
   return (
     <div className="mchart">
       <div ref={ref} className="trend-plot mchart-plot">
@@ -84,6 +100,15 @@ export default function MultiChart({ t, series, unit, resolutionSec, gap = 1, la
             {ticks.map((i, k) => (
               <text key={k} x={x(i)} y={H - 6} textAnchor={k === 0 ? 'start' : k === ticks.length - 1 ? 'end' : 'middle'} className="trend-ax">{fmtTick(t[i], resolutionSec)}</text>
             ))}
+            {markLines.map((m, k) => {
+              const right = m.x > PAD.l + iw * 0.85;
+              return (
+                <g key={`m${k}`} pointerEvents="none">
+                  <line x1={m.x} x2={m.x} y1={PAD.t} y2={PAD.t + ih} stroke="#667085" strokeDasharray="4 3" />
+                  <text x={right ? m.x - 4 : m.x + 4} y={PAD.t + 10} textAnchor={right ? 'end' : 'start'} className="trend-ax chart-mark">{m.label}</text>
+                </g>
+              );
+            })}
             {series.map((s) => {
               const c = PALETTE[s.slot % PALETTE.length];
               const p = paths(s.values, x, y, gap);

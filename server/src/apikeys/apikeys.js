@@ -18,7 +18,7 @@ export const ALLOWED = [
   '/overview', '/infra/summary', '/agents', '/search', '/hostmap', '/events', '/events/search', '/events/export\\.csv', '/incidents', '/slos', `/slos/${ID}`,
   '/corps', `/corps/${ID}`, `/corps/${ID}/datacenters`, `/corps/${ID}/devices`, `/corps/${ID}/devices/export\\.csv`,
   `/corps/${ID}/devices/${ID}`, `/corps/${ID}/devices/${ID}/metrics`, `/corps/${ID}/devices/${ID}/metrics\\.csv`, `/corps/${ID}/tags`,
-  `/corps/${ID}/events`, `/corps/${ID}/incidents`, `/corps/${ID}/incidents/${ID}`,
+  `/corps/${ID}/events`, `/corps/${ID}/incidents`, `/corps/${ID}/incidents/${ID}`, `/corps/${ID}/incidents/${ID}/metrics`,
 ].map((p) => new RegExp(`^/api${p}/?$`));
 
 const windows = new Map(); // keyId → { start, n }

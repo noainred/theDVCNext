@@ -11,6 +11,7 @@ import { now, tx } from '../db.js';
 import { analyzeIncident } from './incidents.js';
 import { postmortemMarkdown } from './postmortem.js';
 import { validTz } from '../monitor/schedule.js';
+import { incidentMetrics, defaultMetric, INCIDENT_METRICS } from './metrics.js';
 
 const limitOf = (q) => Math.min(Math.max(Number(q) || 100, 1), 500);
 
@@ -65,6 +66,18 @@ export function incidentsRouter(db) {
     if (!inc) throw notFound('incident');
     const tz = typeof req.query.tz === 'string' && validTz(req.query.tz) ? req.query.tz : 'Asia/Seoul';
     res.json({ markdown: postmortemMarkdown(db, inc, { tz }), tz, filename: `incident-${inc.id}-postmortem.md` });
+  }));
+
+  /** 사건 전후 지표 — ?metric=(기본: 사건의 주된 이벤트 종류로). 조회 권한이면 누구나. */
+  r.get('/corps/:corpId/incidents/:id(\\d+)/metrics', wrap((req, res) => {
+    const c = readCorpOr404(db, req.user, req.params.corpId);
+    const inc = db.prepare('SELECT * FROM incidents WHERE id = ? AND corp_id = ?').get(Number(req.params.id), c.id);
+    if (!inc) throw notFound('incident');
+    const a = analyzeIncident(db, inc);
+    const fallback = defaultMetric(a.byKind);
+    const metric = req.query.metric === undefined || req.query.metric === '' ? fallback : String(req.query.metric);
+    if (!INCIDENT_METRICS.includes(metric)) throw bad(`metric 은 ${INCIDENT_METRICS.join(', ')} 중 하나입니다.`);
+    res.json({ ...incidentMetrics(db, inc, a.devices, metric), defaultMetric: fallback, metrics: INCIDENT_METRICS });
   }));
 
   r.get('/corps/:corpId/incidents/:id(\\d+)', wrap((req, res) => {
