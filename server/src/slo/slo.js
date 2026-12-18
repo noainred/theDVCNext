@@ -6,9 +6,11 @@
 //   오류 예산 = (100 − 목표)% × 기간 표본 수. 남은 예산 = 1 − 장애 표본 / 허용 장애 표본.
 //   소진 속도(burn rate) = 최근 1시간·6시간 장애 비율 ÷ 허용 장애 비율(5분 롤업). 1 이면 기간 끝에 예산을 딱 다 쓰는 속도다.
 //   상태: breached(가용성 < 목표) · at_risk(남은 예산 < 25% 또는 6시간 소진 속도 ≥ 6) · ok · no_data(표본 없음)
-//   한계: 점검 시간(무음) 동안의 장애 보고도 그대로 센다 — 계획된 작업을 빼려면 그 장비를 운영 상태 '점검' 으로 두는 대신 태그 범위로 제외한다.
+//   점검 시간(1회성·반복 일정)에 걸친 롤업 칸은 그 장비의 표본에서 뺀다(slo/maint.js — 칸 통째로, 뺀 표본 수 maintSamples 를 함께 보인다).
+//   운영 상태 '점검'·vCenter 유지보수 모드는 지난 기록이 없어 빼지 못한다 — 계획된 작업은 점검 시간으로 등록한다.
 import { parseTagFilter, matchTags, colToTags } from '../tags.js';
 import { enqueueSlo } from '../notify/notify.js';
+import { maintPlan } from './maint.js';
 
 export const WINDOWS = Object.freeze([7, 14, 30]);
 const DAY = 86400000;
@@ -23,17 +25,32 @@ export function targetDevices(db, corpId, slo) {
     .map((d) => d.id));
 }
 
-function sums(db, corpId, res, fromMs, toMs, ids) {
+function sums(db, corpId, res, fromMs, toMs, ids, plan = null) {
   // 장비별로 읽어 JS 에서 대상만 더한다 — 대상 목록이 길어 IN (...) 을 만들지 않는다.
-  const rows = db.prepare(`SELECT device_id, SUM(up_n) AS up, SUM(down_n) AS down FROM metrics_rollup
-    WHERE corp_id = ? AND res = ? AND bucket >= ? AND bucket < ? GROUP BY device_id`).all(corpId, res, Math.floor(fromMs / 1000), Math.ceil(toMs / 1000));
-  let up = 0; let down = 0; const per = [];
-  for (const r of rows) {
-    if (!ids.has(r.device_id)) continue;
-    up += r.up; down += r.down;
-    if (r.down > 0) per.push({ deviceId: r.device_id, up: r.up, down: r.down });
+  const q = db.prepare(`SELECT device_id, SUM(up_n) AS up, SUM(down_n) AS down FROM metrics_rollup
+    WHERE corp_id = ? AND res = ? AND bucket >= ? AND bucket < ? GROUP BY device_id`);
+  const lo = Math.floor(fromMs / 1000); const hi = Math.ceil(toMs / 1000);
+  const by = new Map();
+  for (const r of q.all(corpId, res, lo, hi)) if (ids.has(r.device_id)) by.set(r.device_id, { up: r.up, down: r.down });
+  // 점검 칸 빼기 — 같은 칸 범위를 쓰는 장비 묶음마다 범위별로 한 번 읽는다(칸은 묶음 안에서 이미 합쳐 두어 두 번 빼지 않는다).
+  let maint = 0;
+  if (plan) {
+    for (const g of plan.groups(res, lo, hi)) {
+      for (const [b0, b1] of g.ranges) {
+        for (const r of q.all(corpId, res, b0, b1)) {
+          const p = g.devices.has(r.device_id) && by.get(r.device_id);
+          if (!p) continue;
+          p.up -= r.up; p.down -= r.down; maint += r.up + r.down;
+        }
+      }
+    }
   }
-  return { up, down, per };
+  let up = 0; let down = 0; const per = [];
+  for (const [id, p] of by) {
+    up += p.up; down += p.down;
+    if (p.down > 0) per.push({ deviceId: id, up: p.up, down: p.down });
+  }
+  return { up, down, per, maint };
 }
 
 /** 순수 함수 — 표본 수 → 지표 */
@@ -56,10 +73,11 @@ export function sloMath({ up, down }, target, burn1h, burn6h) {
 export function evaluateSlo(db, corpId, slo, { at = Date.now(), detail = false } = {}) {
   const ids = targetDevices(db, corpId, slo);
   const from = at - slo.windowDays * DAY;
-  const win = sums(db, corpId, 3600, from, at, ids);
-  const b1 = sums(db, corpId, 300, at - 3600000, at, ids);
-  const b6 = sums(db, corpId, 300, at - 6 * 3600000, at, ids);
-  const out = { corpId, devices: ids.size, ...sloMath(win, slo.target, b1, b6) };
+  const plan = maintPlan(db, corpId, ids, from, at);
+  const win = sums(db, corpId, 3600, from, at, ids, plan);
+  const b1 = sums(db, corpId, 300, at - 3600000, at, ids, plan);
+  const b6 = sums(db, corpId, 300, at - 6 * 3600000, at, ids, plan);
+  const out = { corpId, devices: ids.size, ...sloMath(win, slo.target, b1, b6), maintSamples: win.maint, maintDevices: plan ? plan.devices : 0 };
   if (detail) {
     const names = new Map(db.prepare('SELECT id, name, type FROM devices WHERE corp_id = ?').all(corpId).map((d) => [d.id, d]));
     out.contributors = win.per.sort((a, b) => b.down - a.down).slice(0, 10).map((p) => ({
@@ -71,7 +89,7 @@ export function evaluateSlo(db, corpId, slo, { at = Date.now(), detail = false }
       .all(corpId, Math.floor(from / 1000), Math.ceil(at / 1000));
     const byDay = new Map();
     for (const r of rows) {
-      if (!ids.has(r.device_id)) continue;
+      if (!ids.has(r.device_id) || plan?.excludes(r.device_id, 3600, r.bucket)) continue;
       const day = new Date(r.bucket * 1000 + KST).toISOString().slice(0, 10);
       const d = byDay.get(day) || { up: 0, down: 0 };
       d.up += r.up_n; d.down += r.down_n; byDay.set(day, d);
