@@ -6,6 +6,9 @@ import EventsTable from '../../components/EventsTable.jsx';
 import Table from '../../components/Table.jsx';
 import { CONF } from '../../components/IncidentsTable.jsx';
 
+/** 사건 첫 이벤트 기준 상대 시각 — '35분 전' · '3분 뒤' */
+const rel = (ms) => { const m = Math.round(Math.abs(ms) / 60000); return m === 0 ? '거의 같은 때' : ms < 0 ? `${m}분 전` : `${m}분 뒤`; };
+
 /** 사건 상세 — 요약 · 원인 후보(규칙·통계 추정과 근거) · 영향 장비 · 이벤트 순서. */
 export default function IncidentPage({ corpId, incidentId }) {
   const [d, setD] = useState(null);
@@ -79,6 +82,21 @@ export default function IncidentPage({ corpId, incidentId }) {
           ]}
         />
       </Card>
+      {d.recentChanges?.length > 0 && (
+        <Card title={`사건 직전 변경 ${d.recentChanges.length}건`}>
+          <p className="muted">사건의 첫 이벤트 2시간 전부터 10분 뒤까지, 영향 장비와 같은 데이터센터 장비에서 관측된 구성 변경과 포탈에서 한 변경입니다. 원인을 단정하지는 않습니다.</p>
+          <Table
+            rows={d.recentChanges}
+            rowKey={(c) => `${c.ts}-${c.deviceId}-${c.source}-${c.title}`}
+            columns={[
+              { key: 'ts', title: '시각', render: (c) => <>{fmtTime(c.ts)} <span className="muted">({rel(c.offsetMs)})</span></> },
+              { key: 'deviceName', title: '장비', render: (c) => <><a href={`#/corps/${d.corpId}/devices/${c.deviceId}`}>{c.deviceName}</a>{c.affected && <span className="badge warn" style={{ marginLeft: 6 }}>영향 장비</span>}</> },
+              { key: 'title', title: '변경', render: (c) => <>{c.title}{c.detail && <span className="muted"> · {c.detail}</span>}</> },
+              { key: 'user', title: '누가', render: (c) => c.user || <span className="muted">관측</span> },
+            ]}
+          />
+        </Card>
+      )}
       <Card title={`이벤트 순서 ${d.events.length}건`}>
         <EventsTable rows={d.events} limit={50} canAck={() => d.canManage} onChange={load} />
       </Card>
