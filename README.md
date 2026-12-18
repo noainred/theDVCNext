@@ -18,7 +18,7 @@ git clone https://github.com/noainred/theDVCNext.git
 cd theDVCNext
 npm run install:all
 npm run build     # 웹 화면 빌드
-npm run demo      # 데모 DB 생성(법인 3곳·장비 36대·지난 24시간 지표, 합성 값). DB 가 이미 있으면 멈춥니다.
+npm run demo      # 데모 DB 생성(법인 3곳·장비 72대·지난 24시간 지표, 합성 값). DB 가 이미 있으면 멈춥니다.
 npm start         # http://localhost:8080
 ```
 
