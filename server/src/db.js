@@ -257,6 +257,22 @@ CREATE TABLE IF NOT EXISTS downtimes (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_downtimes_corp ON downtimes(corp_id, ends_at);
+CREATE TABLE IF NOT EXISTS downtime_schedules (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  corp_id INTEGER NOT NULL REFERENCES corporations(id) ON DELETE CASCADE,
+  device_id INTEGER REFERENCES devices(id) ON DELETE CASCADE,
+  tag_filter TEXT NOT NULL DEFAULT '',
+  weekdays TEXT NOT NULL,
+  start_minute INTEGER NOT NULL,
+  duration_minutes INTEGER NOT NULL,
+  timezone TEXT NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_by INTEGER,
+  created_by_name TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_downtime_schedules_corp ON downtime_schedules(corp_id);
 CREATE INDEX IF NOT EXISTS idx_events_device ON events(device_id, ended_at);
 CREATE INDEX IF NOT EXISTS idx_events_corp ON events(corp_id, started_at);
 CREATE INDEX IF NOT EXISTS idx_events_ended ON events(ended_at);

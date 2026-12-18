@@ -52,7 +52,7 @@ const ACTIONS = {
   'user.create': '사용자 생성', 'user.update': '사용자 수정', 'user.memberships': '법인 소속 변경', 'user.delete': '사용자 삭제',
   'check.create': '서비스 점검 추가', 'check.update': '서비스 점검 수정', 'check.delete': '서비스 점검 삭제', 'corp.create': '법인 등록', 'corp.update': '법인 수정', 'corp.delete': '법인 삭제',
   'datacenter.create': '데이터센터 등록', 'datacenter.update': '데이터센터 수정', 'datacenter.delete': '데이터센터 삭제',
-  'device.create': '장비 등록', 'device.bulk_update': '장비 일괄 수정', 'incident.assign': '사건 담당자 지정', 'incident.ack': '사건 확인', 'device.update': '장비 수정', 'device.delete': '장비 삭제', 'device.import': 'CSV 가져오기', 'device.fix_applied': '수정 제안 적용',
+  'device.create': '장비 등록', 'device.bulk_update': '장비 일괄 수정', 'incident.assign': '사건 담당자 지정', 'downtime.schedule_create': '반복 점검 시간 추가', 'downtime.schedule_update': '반복 점검 시간 켜기·끄기', 'downtime.schedule_delete': '반복 점검 시간 삭제', 'incident.ack': '사건 확인', 'device.update': '장비 수정', 'device.delete': '장비 삭제', 'device.import': 'CSV 가져오기', 'device.fix_applied': '수정 제안 적용',
   'transfer.request': '장비 이관 요청', 'transfer.accept': '장비 이관 수락', 'transfer.reject': '장비 이관 거절', 'transfer.cancel': '장비 이관 취소',
   'policy.create': '정책 발행', 'policy.update': '정책 수정', 'policy.delete': '정책 삭제', 'policy.ack': '정책 확인',
   'agent.create': '엣지 토큰 발급', 'event.ack': '이벤트 확인', 'event.note': '조치 기록', 'runbook.create': '대응 가이드 등록', 'runbook.update': '대응 가이드 수정', 'runbook.delete': '대응 가이드 삭제', 'downtime.create': '점검 시간 지정', 'downtime.cancel': '점검 시간 취소', 'notify.create': '알림 채널 생성', 'notify.update': '알림 채널 수정', 'notify.delete': '알림 채널 삭제', 'notify.test': '알림 시험 발송', 'agent.revoke': '엣지 토큰 폐기',
