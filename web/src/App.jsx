@@ -16,6 +16,7 @@ import AskPage, { AskBox } from './views/AskPage.jsx';
 import AccountPage from './views/AccountPage.jsx';
 import SloPage, { SloDetail } from './views/SloPage.jsx';
 import { StarButton } from './components/SavedViews.jsx';
+import DashboardsPage, { DashboardView } from './views/DashboardsPage.jsx';
 
 const useHash = () => {
   const read = () => window.location.hash.replace(/^#/, '') || '/';
@@ -97,6 +98,9 @@ export default function App() {
   } else if (seg[0] === 'slos') {
     section = 'home';
     view = seg[1] ? <SloDetail key={full} id={Number(seg[1])} corpId={query.get('corpId') || ''} /> : <SloPage me={me} />;
+  } else if (seg[0] === 'dashboards') {
+    section = 'home';
+    view = seg[1] ? <DashboardView key={seg[1]} id={Number(seg[1])} corps={corps} edit={query.get('edit') === '1'} /> : <DashboardsPage />;
   } else if (seg[0] === 'edges') {
     section = 'home';
     view = <EdgesPage />;
