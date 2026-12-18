@@ -27,6 +27,7 @@ import { sanitizeClusters, clusterWriter } from '../cluster/clusters.js';
 import { sanitizeAlarms, alarmWriter } from '../vcalarm/alarms.js';
 import { sanitizeAppliance, applianceWriter } from '../appliance/appliance.js';
 import { sanitizeHostNics, hostNicsWriter } from '../hostnet/nics.js';
+import { sanitizeHostPaths, hostPathsWriter } from '../hoststor/paths.js';
 import { maintWriter } from '../hostmaint/hostmaint.js';
 
 export const MAX_REPORT_DEVICES = 20000;
@@ -156,6 +157,7 @@ export function sanitizeReport(body, knownNames, receivedAt) {
       alarms: sanitizeAlarms(d.alarms, receivedAt),
       appliance: sanitizeAppliance(d.appliance, receivedAt),
       nics: sanitizeHostNics(d.nics, receivedAt),
+      paths: sanitizeHostPaths(d.paths, receivedAt),
       // vCenter 유지보수 모드(ESXi 호스트) — 참/거짓만, 그 밖은 '모름'(null, 기록을 건드리지 않는다).
       vcMaintenance: typeof d.vcMaintenance === 'boolean' ? d.vcMaintenance : null,
     });
@@ -247,6 +249,7 @@ export function agentApiRouter(db) {
     const writeAlarms = alarmWriter(db, c.id);
     const writeAppliance = applianceWriter(db, c.id);
     const writeNics = hostNicsWriter(db, c.id);
+    const writePaths = hostPathsWriter(db, c.id);
     const writeMaint = maintWriter(db, c.id);
     const writeBmc = bmcSeenWriter(db);
     let rolled = 0;
@@ -277,6 +280,9 @@ export function agentApiRouter(db) {
         // 물리 NIC 링크는 ESXi 호스트 장비 것만 — 구성 변경 추적(nicLinks)보다 먼저 거른다.
         if (s.nics && !isEsxi.has(id)) s.nics = null;
         if (s.nics) writeNics(id, s.nics, rep.observedAt);
+        // 스토리지 경로(멀티패스)도 ESXi 호스트 장비 것만 — 구성 변경 추적(storPaths)보다 먼저 거른다.
+        if (s.paths && !isEsxi.has(id)) s.paths = null;
+        if (s.paths) writePaths(id, s.paths, rep.observedAt);
         writeConfig(id, s, rep.observedAt);
         if (s.storage) stUp.run(id, c.id, JSON.stringify(s.storage), rep.observedAt);
         if (s.network) netUp.run(id, c.id, JSON.stringify(s.network), rep.observedAt);

@@ -432,6 +432,98 @@ export function parseHostNet(xml) {
   return out;
 }
 
+// 스토리지 경로(멀티패스, 0.20.0, conf.hostStorage !== false) — HostSystem config.storageDevice.multipathInfo 의 LUN 마다 경로 상태
+//   (HostMultipathInfoPath.state: active·standby·disabled·dead·unknown — 4.0 전 pathState 는 대신 씀).
+//   10분에 한 번(연결된 호스트가 바뀌면 바로) 읽는다. LUN 이 많으면 호스트마다 수백 KB 가 될 수 있어 LUN 은 MAX_HOST_LUNS 개까지만 센다.
+//   경로의 transport xsi:type 으로 공유 스토리지(FC·FCoE·iSCSI)와 로컬(SAS·블록·병렬 SCSI)을 가른다 — '경로 하나뿐' 은 공유 LUN 만 센다.
+//   중앙에는 요약(LUN 수·공유 LUN 수·공유인데 경로 하나뿐인 수)과 끊김·꺼둠 경로가 있는 LUN 만(최대 MAX_PATH_PROBLEMS) 보낸다.
+const HOSTSTOR_PATHS = ['config.storageDevice.multipathInfo'];
+const HOSTSTOR_REFRESH_MS = 10 * 60000;
+const hostStorCache = new Map(); // vCenter url → { at, refs, byRef }
+export const _resetHostStorCache = () => hostStorCache.clear();
+export const MAX_HOST_LUNS = 1024;
+export const MAX_PATH_PROBLEMS = 32;
+const MAX_LUN_PATHS = 32;
+const TRANSPORT = { HostFibreChannelTargetTransport: 'fc', HostFibreChannelOverEthernetTargetTransport: 'fcoe', HostInternetScsiTargetTransport: 'iscsi',
+  HostSerialAttachedTargetTransport: 'sas', HostBlockAdapterTargetTransport: 'block', HostParallelScsiTargetTransport: 'pscsi' };
+const SHARED = new Set(['fc', 'fcoe', 'iscsi']);
+const PATH_STATES = new Set(['active', 'standby', 'disabled', 'dead', 'unknown']);
+const LUN_START = '<lun><key>';
+const LUN_START_T = '<lun xsi:type="HostMultipathInfoLogicalUnit"><key>';
+
+/** 다음 LUN 시작 위치(두 모양 중 앞의 것). 없으면 -1. */
+function nextLun(seg, from) {
+  const a = seg.indexOf(LUN_START, from);
+  const b = seg.indexOf(LUN_START_T, from);
+  return a < 0 ? b : b < 0 ? a : Math.min(a, b);
+}
+
+/** 경로 이름 'vmhba2:C0:T1:L5' → HBA 'vmhba2' · LUN 번호 5 (모양이 다르면 null) */
+export function pathParts(name) {
+  const m = /^(vmhba\d{1,4}):C\d{1,4}:T\d{1,5}:L(\d{1,5})$/.exec(name || '');
+  return m ? { hba: m[1], lunNo: Number(m[2]) } : { hba: null, lunNo: null };
+}
+
+/**
+ * 호스트 스토리지 경로 응답 → { 호스트 ref: { luns, shared, single, downLuns, degradedLuns,
+ *   problems:[{ id, lunNo, transport, total, active, standby, dead, disabled, unknown, downPaths:[이름] }] } }.
+ * downLuns = 쓸 수 있는 경로(active·standby)가 없고 끊긴 경로(dead·unknown)가 있는 LUN 수 · degradedLuns = 끊긴 경로가 있지만 남은 경로도 있는 LUN 수
+ * (problems 는 상한까지만이라 수는 따로 센다).
+ * multipathInfo 를 못 읽은 호스트는 빠진다. LUN 안에도 <lun>(ScsiLun 키) 자식이 있어 LUN 은 '<lun><key>' 로 시작하는 곳끼리 자른다(선형).
+ */
+export function parseHostPaths(xml) {
+  const out = {};
+  const objRe = /<objects>([\s\S]*?)<\/objects>/g;
+  let m;
+  while ((m = objRe.exec(xml))) {
+    const body = m[1];
+    const obj = /<obj type="HostSystem">([^<]*)<\/obj>/.exec(body);
+    if (!obj) continue;
+    const i = body.indexOf('<name>config.storageDevice.multipathInfo</name>');
+    if (i < 0) continue;
+    const e = body.indexOf('</propSet>', i);
+    const seg = body.slice(i, e < 0 ? body.length : e);
+    let luns = 0; let shared = 0; let single = 0; let downLuns = 0; let degradedLuns = 0;
+    const problems = [];
+    let a = nextLun(seg, 0);
+    while (a >= 0 && luns < MAX_HOST_LUNS) {
+      const b = nextLun(seg, a + 1);
+      const one = seg.slice(a, b < 0 ? seg.length : b);
+      a = b;
+      const p0 = openAt(one, 'path', 0);
+      const id = (first(p0 < 0 ? one : one.slice(0, p0), 'id', 128) || '').slice(0, 80) || null;
+      const cnt = { total: 0, active: 0, standby: 0, dead: 0, disabled: 0, unknown: 0 };
+      const down = [];
+      let transport = null; let lunNo = null;
+      eachElement(one, 'path', MAX_LUN_PATHS, (p) => {
+        const name = first(p, 'name', 64);
+        let st = first(p, 'state', 16) ?? first(p, 'pathState', 16);
+        if (!PATH_STATES.has(st)) st = 'unknown';
+        cnt.total += 1;
+        cnt[st] += 1;
+        const t = /<transport xsi:type="([A-Za-z]{1,64})"/.exec(p);
+        if (!transport && t) transport = TRANSPORT[t[1]] || 'other';
+        if (lunNo === null) lunNo = pathParts(name).lunNo;
+        if ((st === 'dead' || st === 'unknown' || st === 'disabled') && name && down.length < 4) down.push(name);
+      });
+      if (!cnt.total) continue;
+      luns += 1;
+      const isShared = SHARED.has(transport);
+      if (isShared) shared += 1;
+      if (isShared && cnt.total === 1) single += 1;
+      const lost = cnt.dead + cnt.unknown;
+      if (lost && cnt.active + cnt.standby === 0) downLuns += 1;
+      else if (lost) degradedLuns += 1;
+      if ((lost || cnt.disabled) && problems.length < MAX_PATH_PROBLEMS * 4) problems.push({ id, lunNo, transport, ...cnt, downPaths: down });
+    }
+    // 모든 경로가 끊긴 LUN 먼저, 그다음 끊긴 경로가 있는 LUN(많은 것 먼저), 꺼 둔 경로만 있는 LUN 은 맨 뒤
+    const rank = (x) => (x.dead + x.unknown ? (x.active + x.standby ? 1 : 0) : 2);
+    problems.sort((x, y) => rank(x) - rank(y) || (y.dead + y.unknown) - (x.dead + x.unknown));
+    out[obj[1]] = { luns, shared, single, downLuns, degradedLuns, problems: problems.slice(0, MAX_PATH_PROBLEMS) };
+  }
+  return out;
+}
+
 // VM 목록(conf.vms !== false) — 이름·전원·호스트·크기·게스트·Tools·디스크·경보 상태·스냅숏(만든 시각) ·
 // 그 순간 사용률(0.10.0+, 켜진 VM 만): CPU = quickStats.overallCpuUsage(MHz) ÷ (vCPU × 호스트 코어 MHz), 메모리 = quickStats.guestMemoryUsage(활성 메모리 MB) ÷ 설정 메모리.
 // 활성 메모리는 vCenter 가 표본으로 추정한 값이라 게스트 OS 가 실제로 쓰는 양보다 낮게 나올 수 있다(중앙 화면에 그렇게 적는다).
@@ -778,7 +870,7 @@ export async function collectVcenter(conf, { deadlineMs = 120000 } = {}) {
     return await Promise.race([(async () => {
       await c.login();
       try {
-        const sum = { version: c.sc.version, build: c.sc.build, ...summarize(await c.retrieve(specsFor({ vms: conf.vms !== false }))), perf: null, perfError: null, clusterList: null, clusterError: null, alarmList: null, alarmError: null, hostConfigError: null, hostNetError: null, appliance: null };
+        const sum = { version: c.sc.version, build: c.sc.build, ...summarize(await c.retrieve(specsFor({ vms: conf.vms !== false }))), perf: null, perfError: null, clusterList: null, clusterError: null, alarmList: null, alarmError: null, hostConfigError: null, hostNetError: null, hostPathsError: null, appliance: null };
         if (conf.clusters !== false) {
           try {
             const parents = [...new Set(sum.hosts.map((h) => h.parent).filter(Boolean))].sort().join(',');
@@ -830,6 +922,24 @@ export async function collectVcenter(conf, { deadlineMs = 120000 } = {}) {
             if (c.aborted) throw e;
             hostNetCache.delete(conf.url);
             sum.hostNetError = String(e.message).slice(0, 120);
+          }
+        }
+        if (conf.hostStorage !== false) {
+          try {
+            const live = sum.hosts.filter((h) => h.connection === 'connected');
+            const refs = live.map((h) => h.ref).sort().join(',');
+            let cached = hostStorCache.get(conf.url);
+            if (!cached || Date.now() - cached.at > HOSTSTOR_REFRESH_MS || cached.refs !== refs) {
+              const byRef = {};
+              if (live.length) await c.retrieveXml([{ type: 'HostSystem', paths: HOSTSTOR_PATHS }], (xml) => { Object.assign(byRef, parseHostPaths(xml)); });
+              cached = { at: Date.now(), refs, byRef };
+              hostStorCache.set(conf.url, cached);
+            }
+            for (const h of live) if (cached.byRef[h.ref]) h.paths = { ...cached.byRef[h.ref], readAt: cached.at };
+          } catch (e) {
+            if (c.aborted) throw e;
+            hostStorCache.delete(conf.url);
+            sum.hostPathsError = String(e.message).slice(0, 120);
           }
         }
         if (conf.alarms !== false) {

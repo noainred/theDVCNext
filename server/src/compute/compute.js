@@ -17,6 +17,7 @@ import { buildMixOf, buildLabel } from '../cluster/builds.js';
 import { hostSecurityOf, ntpDriftOf, securityChecks, securityCounts, SECURE_SINCE_FIELDS } from './hostSecurity.js';
 import { bootOf, bootChecks, bootCounts } from './hostBoot.js';
 import { hostNicsOf, nicOf, nicChecks, nicCounts, NIC_STALE_MIN } from '../hostnet/nics.js';
+import { hostPathsOf, pathOf, pathChecks } from '../hoststor/paths.js';
 import { pgDriftOf, pgDriftChecks, driftCounts } from '../hostnet/portgroups.js';
 import { applianceOf, applianceChecks, applianceView, applianceCondition, applianceCounts } from '../appliance/appliance.js';
 import { colToTags } from '../tags.js';
@@ -153,6 +154,12 @@ export function vcenterView(db, vc, at = Date.now()) {
     const n = id == null ? null : nicOf(nicRows.get(id), at);
     return n ? { tone: n.tone, issues: n.issues, up: n.up, total: n.total, stale: n.stale } : null;
   };
+  // 스토리지 경로(멀티패스, 엣지 0.20.0, hoststor/paths.js) — 칸에는 판정만(LUN 목록은 물리 서버 화면)
+  const pathRows = hostPathsOf(db, devIds);
+  const pathOut = (id) => {
+    const p = id == null ? null : pathOf(pathRows.get(id), at);
+    return p ? { tone: p.tone, issues: p.issues, luns: p.luns, stale: p.stale } : null;
+  };
   const secOf = (id) => {
     const e = id == null ? null : esxiOf.get(id);
     if (!e) return null;
@@ -186,6 +193,7 @@ export function vcenterView(db, vc, at = Date.now()) {
       sec: secOf(h.deviceId),
       boot: bootOut(h.deviceId),
       nic: nicOut(h.deviceId), netOdd: null,
+      path: pathOut(h.deviceId),
     };
   };
   // 클러스터 네트워크 일관성(엣지 0.18.0 표준 포트그룹·분산 스위치 연결, hostnet/portgroups.js) — 쓰는 켜진 VM 수는 VM 칸의 nets(엣지 0.17.0+)
@@ -290,7 +298,7 @@ function vcenterChecks(clusters, rows, sync, at, datastores = [], app = null) {
         ? { level: 'warn', kind: 'build', cluster: c.key, text: `${c.name}: ESXi 빌드가 ${b.groups.length}종 섞여 있습니다 — 최신 ${buildLabel(b.groups[0])} ${b.groups[0].count}대, 뒤처진 호스트 ${b.behindCount}대(${b.behind.slice(0, 3).join(', ')}${b.behindCount > 3 ? ' 외' : ''}) · ${when}.` }
         : { level: 'info', kind: 'build', cluster: c.key, text: `${c.name}: ESXi 업그레이드 진행 중으로 보입니다 — ${b.behindCount}대가 아직 ${buildLabel(b.groups[0])} 이 아님 · ${when}.` });
     }
-    out.push(...securityChecks(c, c.hosts, c.ntpDrift), ...bootChecks(c, c.hosts, at), ...nicChecks(c, c.hosts), ...pgDriftChecks(c, c.netDrift, c.hosts));
+    out.push(...securityChecks(c, c.hosts, c.ntpDrift), ...bootChecks(c, c.hosts, at), ...nicChecks(c, c.hosts), ...pathChecks(c, c.hosts), ...pgDriftChecks(c, c.netDrift, c.hosts));
     if (c.ha === false) out.push({ level: 'warn', kind: 'ha', cluster: c.key, text: `${c.name}: vSphere HA 가 꺼져 있습니다 — 호스트가 멈추면 VM 이 다른 호스트에서 다시 켜지지 않습니다.` });
     if (c.overcommit?.known && c.overcommit.high) out.push({ level: 'warn', kind: 'overcommit', cluster: c.key, text: `${c.name}: 과할당 vCPU ${c.overcommit.vcpuRatio ?? '—'}:1 · 메모리 ${c.overcommit.vramPct ?? '—'}% (참고 기준 4:1 · 100%).` });
     if (c.balance?.imbalanced) {
