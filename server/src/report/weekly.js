@@ -21,6 +21,7 @@ import { securityCounts } from '../compute/hostSecurity.js';
 import { bootCounts } from '../compute/hostBoot.js';
 import { osEolCounts } from '../vms/vms.js';
 import { OS_SOON_DAYS } from '../vms/guestOs.js';
+import { applianceCounts } from '../appliance/appliance.js';
 
 const METRIC_KO = { cpu: 'CPU', memory: '메모리', disk: '디스크' };
 const DAY = 86400000;
@@ -176,9 +177,11 @@ function computeStats(db, corp, from, to, at, cap) {
   const os = vmKnown ? osEolCounts(db, [corp.id], at) : null;
   const sec = securityCounts(db, [corp.id], at);
   const boot = bootCounts(db, [corp.id], at);
-  const lifecycle = sec.known || boot.known || os ? {
+  const ap = applianceCounts(db, [corp.id], at);
+  const lifecycle = sec.known || boot.known || os || ap.known ? {
     secureKnown: sec.known, secureWarn: sec.warn, bootKnown: boot.known, rebootNeeded: boot.rebootRequired,
     osEol: os ? os.ended : null, osEolSoon: os ? os.soon : null, osSoonDays: OS_SOON_DAYS,
+    applianceKnown: ap.known, applianceIssues: ap.health, backupIssues: ap.backup,
   } : null;
   return { vmChanges, rightsize, clusters, lifecycle };
 }
@@ -239,6 +242,8 @@ function highlights(c) {
   if (lc?.osEol) out.push({ tone: 'warn', text: `벤더 지원이 끝난 게스트 OS 를 쓰는 VM ${lc.osEol}대 — 무상 보안 업데이트가 나오지 않습니다(유상 연장 지원 계약이 있으면 무시).${lc.osEolSoon ? ` ${lc.osSoonDays}일 안에 끝나는 VM 도 ${lc.osEolSoon}대 있습니다.` : ''}` });
   else if (lc?.osEolSoon) out.push({ tone: '', text: `게스트 OS 지원이 ${lc.osSoonDays}일 안에 끝나는 VM ${lc.osEolSoon}대 — 옮길 계획을 세우세요.` });
   if (lc?.secureWarn) out.push({ tone: 'warn', text: `보안 구성 주의 ESXi 호스트 ${lc.secureWarn}대(SSH·ESXi Shell 오래 켜짐·NTP 없음/멈춤).` });
+  if (lc?.applianceIssues) out.push({ tone: 'warn', text: `vCenter 어플라이언스 상태(저장소·메모리·DB 등)가 주황·빨강인 vCenter ${lc.applianceIssues}곳 — 컴퓨팅 › 가상화에서 항목을 보세요.` });
+  if (lc?.backupIssues) out.push({ tone: 'warn', text: `vCenter 파일 백업이 실패했거나 7일 넘게 성공하지 못한 vCenter ${lc.backupIssues}곳 — vCenter 를 다시 설치할 때 복원할 백업이 없을 수 있습니다.` });
   if (lc?.rebootNeeded) out.push({ tone: '', text: `재부팅이 필요한 ESXi 호스트 ${lc.rebootNeeded}대 — 설치한 패치·구성이 재부팅 뒤에 적용됩니다.` });
   const vc = cm?.vmChanges;
   if (vc && vc.added + vc.removed >= 10) out.push({ tone: '', text: `VM 이 많이 바뀐 주입니다 — 새로 보임 ${vc.added}대 · 목록에서 빠짐 ${vc.removed}대.` });
@@ -300,6 +305,7 @@ export function buildWeekly(db, corps, start, at = Date.now()) {
       reclaimVcpu: sum((c) => c.compute?.rightsize?.reclaimVcpu || 0), reclaimMemGb: sum((c) => c.compute?.rightsize?.reclaimMemGb || 0),
       clustersOver: sum((c) => c.compute?.clusters?.over || 0), clustersImbalanced: sum((c) => c.compute?.clusters?.imbalanced || 0),
       vmOsEol: sum((c) => c.compute?.lifecycle?.osEol || 0), hostsSecureWarn: sum((c) => c.compute?.lifecycle?.secureWarn || 0), hostsRebootNeeded: sum((c) => c.compute?.lifecycle?.rebootNeeded || 0),
+      vcApplianceIssues: sum((c) => c.compute?.lifecycle?.applianceIssues || 0), vcBackupIssues: sum((c) => c.compute?.lifecycle?.backupIssues || 0),
       hwEventsOpened: sum((c) => c.hardware?.events.opened || 0), inletOverAllowed: sum((c) => c.hardware?.inlet.overAllowed || 0),
       refreshPast: sum((c) => c.hardware?.refresh.past || 0), refreshSoon: sum((c) => c.hardware?.refresh.soon || 0),
       riskForecasts: sum((c) => c.risks.forecasts.length), hardware: sum((c) => c.risks.hardware.length), violatingDevices: sum((c) => c.policy.violatingDevices),

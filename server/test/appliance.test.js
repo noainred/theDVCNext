@@ -128,6 +128,16 @@ test('보고 → 이벤트(vCenter 장비만)·가상화 화면·vCenter 목록 
     assert.ok(v.checks.some((c) => c.kind === 'backup' && c.level === 'info'));
     const list = (await t.call(tok.krview, 'GET', '/api/compute/vcenters')).body;
     assert.equal((list.vcenters || list).find((x) => x.id === vc).appliance, 'bad');
+    // 요약 수(일정 없음은 참고라 백업 수에 안 셈) · 질문
+    const sum = (await t.call(tok.krview, 'GET', '/api/compute/summary')).body;
+    assert.deepEqual([sum.vcApplianceIssues, sum.vcBackupIssues], [1, 0]);
+    let a = (await t.call(tok.krview, 'POST', '/api/ask', { q: 'vCenter 백업' })).body;
+    assert.deepEqual([a.topic, a.total, a.apKnown, a.rows[0].level, a.rows[0].issues[0].kind], ['appliance', 1, 1, 'info', 'backup']);
+    a = (await t.call(tok.krview, 'POST', '/api/ask', { q: '백업 실패한 vCenter 몇 곳?' })).body;
+    assert.deepEqual([a.topic, a.total], ['appliance', 0]);
+    a = (await t.call(tok.krview, 'POST', '/api/ask', { q: '어플라이언스 문제 있는 vCenter' })).body;
+    assert.deepEqual([a.total, a.rows[0].level, a.rows[0].corpCode], [1, 'bad', 'KR']);
+    assert.equal((await t.call(tok.usadmin, 'POST', '/api/ask', { q: 'vCenter 백업' })).body.total, 0); // 다른 법인 것은 안 보임
     // 값이 늘면 최신값, 못 읽은 보고(오류)는 판단하지 않음, 모두 정상이면 닫힘
     await report([{ name: 'kr-vc-01', state: 'up', appliance: app({ storage: 'red', mem: 'orange' }) }]);
     assert.equal(open()[0].value, 2);

@@ -30,6 +30,7 @@ import { belowRows } from '../baseline/baselines.js';
 import { listVms, FLAGS as VM_FLAGS } from '../vms/vms.js';
 import { listMaintHosts } from '../hostmaint/hostmaint.js';
 import { listVcAlarms } from '../vcalarm/alarms.js';
+import { applianceList } from '../appliance/appliance.js';
 import { getAlerting } from '../settings.js';
 import { buildServices, summarize, byBadness } from '../service/services.js';
 import { serviceSlos } from '../service/slo.js';
@@ -300,8 +301,8 @@ export function josa(word, a, b) {
   return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? a : b;
 }
 
-const NOUN = { devices: '장비', violations: '정책 위반 장비', events: '이벤트', incidents: '사건', anomalies: '평소와 다른 지표', forecasts: '용량 예측', certs: '인증서', lifecycle: '보증·EOL 장비', changes: '구성 변경', baselines: '버전 기준 미달', slos: 'SLO 결과', storage: '스토리지', ports: '스위치', checks: '서비스 점검', vms: '가상 머신', datastores: '데이터스토어', clusters: '클러스터', maint: '유지보수 모드 호스트', vcalarms: 'vCenter 경보', services: '서비스', reclaim: '여유 호스트가 있는 클러스터', vmchanges: 'VM 변경', rightsize: '크기를 맞출 VM', headroom: 'VM 을 놓을 수 있는 클러스터', hostsec: '보안 구성이 걸린 ESXi 호스트' };
-const UNIT = { devices: '대', violations: '대', events: '건', incidents: '건', anomalies: '건', forecasts: '건', certs: '건', lifecycle: '대', changes: '건', baselines: '건', slos: '건', storage: '대', ports: '대', checks: '개', vms: '대', datastores: '곳', clusters: '곳', maint: '대', vcalarms: '건', services: '개', reclaim: '곳', vmchanges: '건', rightsize: '대', headroom: '곳', hostsec: '대' };
+const NOUN = { devices: '장비', violations: '정책 위반 장비', events: '이벤트', incidents: '사건', anomalies: '평소와 다른 지표', forecasts: '용량 예측', certs: '인증서', lifecycle: '보증·EOL 장비', changes: '구성 변경', baselines: '버전 기준 미달', slos: 'SLO 결과', storage: '스토리지', ports: '스위치', checks: '서비스 점검', vms: '가상 머신', datastores: '데이터스토어', clusters: '클러스터', maint: '유지보수 모드 호스트', vcalarms: 'vCenter 경보', services: '서비스', reclaim: '여유 호스트가 있는 클러스터', vmchanges: 'VM 변경', rightsize: '크기를 맞출 VM', headroom: 'VM 을 놓을 수 있는 클러스터', hostsec: '보안 구성이 걸린 ESXi 호스트', appliance: 'vCenter 어플라이언스' };
+const UNIT = { devices: '대', violations: '대', events: '건', incidents: '건', anomalies: '건', forecasts: '건', certs: '건', lifecycle: '대', changes: '건', baselines: '건', slos: '건', storage: '대', ports: '대', checks: '개', vms: '대', datastores: '곳', clusters: '곳', maint: '대', vcalarms: '건', services: '개', reclaim: '곳', vmchanges: '건', rightsize: '대', headroom: '곳', hostsec: '대', appliance: '곳' };
 
 export function answer(db, user, q, at = Date.now()) {
   const scope = scopeOf(db, user);
@@ -350,6 +351,12 @@ export function answer(db, user, q, at = Date.now()) {
     const r = hostSecurityList(db, corps.map((c) => c.id), { key: p.secKey, datacenterIds: p.dcIds, names: p.names || [], limit: SHOW }, at);
     rows = r.rows.map((x) => ({ ...x, corpCode: code.get(x.corpId) || '' })); total = r.total;
     extra = { secKnown: r.known, secKey: p.secKey };
+  } else if (p.topic === 'appliance') {
+    // 이름 조각은 vCenter 이름에 들어 있으면 맞음. 상태를 받은 vCenter 수를 함께(엣지 0.15.0 미만이면 0).
+    const code = new Map(corps.map((c) => [c.id, c.code]));
+    const r = applianceList(db, corps.map((c) => c.id), { kind: p.apKind, onlyIssues: p.apIssues, datacenterIds: p.dcIds, names: p.names || [], limit: SHOW }, at);
+    rows = r.rows.map((x) => ({ ...x, corpCode: code.get(x.corpId) || '' })); total = r.total;
+    extra = { apKnown: r.known, apKind: p.apKind, apIssues: p.apIssues };
   } else if (p.topic === 'reclaim') {
     const all = reclaimView(db, corps, at).clusters;
     rows = all.slice(0, SHOW); total = all.length;

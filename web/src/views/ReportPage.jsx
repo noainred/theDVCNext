@@ -37,7 +37,9 @@ function ComputeFacts({ c }) {
   const lcParts = lc ? dots([lc.osEol > 0 && <a key="e" className="warn-fact" href={`#/compute/vms?${corp}&flag=osEol`}>지원 끝난 OS VM {lc.osEol}</a>,
     lc.osEolSoon > 0 && <a key="s" href={`#/compute/vms?${corp}&flag=osEolSoon`}>{lc.osSoonDays}일 안 끝나는 OS VM {lc.osEolSoon}</a>,
     lc.secureWarn > 0 && <span key="w" className="warn-fact">보안 구성 주의 호스트 {lc.secureWarn}</span>,
-    lc.rebootNeeded > 0 && `재부팅 필요 호스트 ${lc.rebootNeeded}`]) : [];
+    lc.rebootNeeded > 0 && `재부팅 필요 호스트 ${lc.rebootNeeded}`,
+    lc.applianceIssues > 0 && <span key="a" className="warn-fact">vCenter 어플라이언스 이상 {lc.applianceIssues}</span>,
+    lc.backupIssues > 0 && <span key="b" className="warn-fact">vCenter 파일 백업 실패·오래됨 {lc.backupIssues}</span>]) : [];
   return (
     <div>
       <h4 className="subh">컴퓨팅</h4>

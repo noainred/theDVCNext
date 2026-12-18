@@ -87,6 +87,9 @@ const INFRA_ALL = /전체|모든|모두|(?<![a-z])all(?![a-z])/;
 const MM_TOPIC = /유지\s*보수\s*(?:모드|중)(?:인|에\s*있는|에\s*들어간)?|메인터넌스\s*모드(?:인)?|(?<![a-z])maintenance\s*mode(?![a-z])/;
 const MM_LONG = /오래(?:된|\s*있는|\s*걸린)?|잊힌|잊혀진|방치(?:된|한)?|(?<![a-z])long(?![a-z])/;
 // vCenter 경보 — 'vCenter' 가 붙어야 이 주제(그냥 '경보' 는 이벤트). 빨강·노랑·확인 안 된 것으로 거른다.
+// vCenter 어플라이언스·파일 백업(appliance/appliance.js) — 'vCenter 백업'·'어플라이언스'·'VCSA'. 'vCenter 상태' 는 장비 주제 그대로 둔다.
+const AP_TOPIC = /어플라이언스|(?<![a-z])(?:appliance|vcsa|vami)(?![a-z])|(?:vcenter|브이센터|v센터)\s*(?:의\s*)?(?:파일\s*)?(?:백업|디스크|저장소)|파일\s*백업/;
+const AP_ISSUE = /실패|문제|이상|주의|오래된|안\s*된|없는|빨간|주황|(?<![a-z])(?:failed|bad)(?![a-z])/;
 const AL_TOPIC = /(?:vcenter|브이센터|v센터)\s*(?:의\s*)?(?:경보|알람|(?<![a-z])alarms?(?![a-z]))/;
 const AL_RED = /빨간|빨강|위험|심각|(?<![a-z])(?:red|critical)(?![a-z])/;
 const AL_YELLOW = /노란|노랑|(?<![a-z])(?:yellow|warning)(?![a-z])/;
@@ -134,7 +137,7 @@ const LE = /^(?:이하|미만|아래|under|below|보다\s*(?:낮|작|적))/;
 
 // 뜻 없는 낱말(조사 떼고 비교) — 남겨도 해석에 영향이 없다.
 const STOP = new Set(('보여줘 보여 알려줘 알려 줘 주세요 좀 목록 리스트 장비 장비들 기기 있는 있나 있어 있니 있습니까 어디 어느 어떤 뭐 무엇 무슨 중 모든 전체 지금 현재 '
-  + '대 개 건 몇 찾아줘 찾아 찾기 는 은 이 가 를 을 의 에 에서 것 거 들 그리고 및 또는 했던 된 난 생긴 발생 발생한 나는 걸린 사용률 사용량 높은 높 낮은 많은 순 상태 현황 어때 어떻게 돼 되나 '
+  + '대 개 건 곳 몇 찾아줘 찾아 찾기 는 은 이 가 를 을 의 에 에서 것 거 들 그리고 및 또는 했던 된 난 생긴 발생 발생한 나는 걸린 사용률 사용량 높은 높 낮은 많은 순 상태 현황 어때 어떻게 돼 되나 '
   + '만료 임박 만료된 곧 남은 바뀐 변경된 영향 받는 받은 '
   + 'show list me all any which what where how many is are the a an of in on for with that devices device please').split(' '));
 const PARTICLE = /(?:에서는|에서|으로|에는|이랑|하고|까지|부터|보다|은|는|이|가|을|를|의|에|도|만|와|과|로|랑)$/;
@@ -147,7 +150,7 @@ function kstMidnight(t) { return Math.floor((t + KST) / DAY) * DAY - KST; }
  */
 export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now()) {
   let q = ` ${String(qRaw || '').slice(0, MAX_LEN).toLowerCase().replace(/[?？!.,，、]/g, ' ').replace(/\s+/g, ' ').trim()} `;
-  const out = { topic: null, secKey: null, vmFlag: null, vmPower: null, infraMode: null, haOff: false, maintLong: false, alarmStatus: null, alarmUnacked: false, svcStatus: null, sloService: false, vmChangeKind: null, count: false, corpIds: [], dcIds: [], types: [], states: [], conds: [], top: null, tags: [], since: null, until: null, open: false, interpretation: [], unknown: [] };
+  const out = { topic: null, secKey: null, apKind: null, apIssues: false, vmFlag: null, vmPower: null, infraMode: null, haOff: false, maintLong: false, alarmStatus: null, alarmUnacked: false, svcStatus: null, sloService: false, vmChangeKind: null, count: false, corpIds: [], dcIds: [], types: [], states: [], conds: [], top: null, tags: [], since: null, until: null, open: false, interpretation: [], unknown: [] };
   const say = (k, v) => out.interpretation.push({ k, v });
   const cut = (re) => { q = q.replace(re, ' '); };
 
@@ -176,6 +179,16 @@ export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now(
     for (const [re, key, label] of SEC_KEYS) if (!out.secKey && re.test(q)) { out.secKey = key; say('항목', label); }
     if (!out.secKey) say('항목', 'SSH·ESXi Shell 켜짐 · NTP 서버 없음·서비스 멈춤');
     cut(new RegExp(SEC_TOPIC.source, 'g')); cut(SEC_WORDS); cut(/esxi|호스트|(?<![a-z])hosts?(?![a-z])|서버(?!\s*실)|서비스/g);
+  }
+
+  if (!out.topic && (AP_TOPIC.test(q) || (/백업/.test(q) && /vcenter|브이센터|v센터/.test(q)))) {
+    out.topic = 'appliance'; say('대상', 'vCenter 어플라이언스');
+    out.apKind = /백업/.test(q) ? 'backup' : /디스크|저장소/.test(q) ? 'health' : null;
+    say('항목', out.apKind === 'backup' ? '파일 백업' : out.apKind === 'health' ? '상태 색(저장소·메모리·DB 등)' : '상태 색·파일 백업');
+    out.apIssues = AP_ISSUE.test(q);
+    if (out.apIssues) say('보기', '문제·주의만');
+    cut(new RegExp(AP_TOPIC.source, 'g')); cut(new RegExp(AP_ISSUE.source, 'g'));
+    cut(/(?:vcenter|브이센터|v센터)|백업|상태|(?<![가-힣])(?:것|한|된|있는|난|어때|어떤가요?)(?![가-힣])/g);
   }
 
   // 과할당 낱말은 지표 낱말보다 먼저 뗀다 — 'vCPU 비율' 의 cpu 를 지표로 읽지 않게.

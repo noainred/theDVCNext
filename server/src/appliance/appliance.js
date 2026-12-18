@@ -100,3 +100,42 @@ export function applianceView(app, at = Date.now()) {
     backup: app.backup ? { ...app.backup, staleDays: BACKUP_STALE_DAYS, lastSuccessDays: app.backup.lastSuccessAt ? daysAgo(app.backup.lastSuccessAt, at) : null } : null,
   };
 }
+
+const LEVEL_RANK = { bad: 0, warn: 1, info: 2, ok: 3 };
+
+/**
+ * 법인들의 vCenter 어플라이언스 — 질문('vCenter 백업'·'어플라이언스')·요약 수. 퇴역 장비 제외, 나쁜 것 먼저.
+ * kind = 'backup'(파일 백업 줄만)|'health'(상태 색 줄만)|null(둘 다) · onlyIssues = 문제·주의가 있는 것만.
+ * → { rows:[{ corpId, vcenterId, name, dc, level, tone, issues:[{ level, kind, text }], backup, error, readAt }], total, known }
+ */
+export function applianceList(db, corpIds, { kind = null, onlyIssues = false, datacenterIds = [], names = [], limit = 200 } = {}, at = Date.now()) {
+  if (!corpIds.length) return { rows: [], total: 0, known: 0 };
+  const all = [];
+  for (const r of db.prepare(`SELECT a.device_id, a.data, a.observed_at, d.name, d.corp_id, d.datacenter_id, dc.code AS dc_code FROM vcenter_appliance a
+    JOIN devices d ON d.id = a.device_id JOIN datacenters dc ON dc.id = d.datacenter_id
+    WHERE d.type = 'vcenter' AND d.status != 'retired' AND d.corp_id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(corpIds))) {
+    if (datacenterIds.length && !datacenterIds.includes(r.datacenter_id)) continue;
+    if (names.length && !names.some((n) => r.name.toLowerCase().includes(n))) continue;
+    let app = null;
+    try { app = JSON.parse(r.data); } catch { app = null; }
+    if (!app) continue;
+    const issues = applianceChecks(app, at).filter((c) => !kind || (kind === 'backup' ? c.kind === 'backup' : c.kind === 'appliance'));
+    const level = issues.reduce((a, c) => (LEVEL_RANK[c.level] < LEVEL_RANK[a] ? c.level : a), 'ok');
+    const v = applianceView(app, at);
+    all.push({ corpId: r.corp_id, vcenterId: r.device_id, name: r.name, dc: r.dc_code, level, tone: v.tone, issues, backup: v.backup, error: v.error, readAt: v.readAt });
+  }
+  const known = all.length;
+  const rows = all.filter((x) => !onlyIssues || x.level === 'bad' || x.level === 'warn')
+    .sort((a, b) => LEVEL_RANK[a.level] - LEVEL_RANK[b.level] || a.name.localeCompare(b.name));
+  return { rows: rows.slice(0, limit), total: rows.length, known };
+}
+
+/** 요약 수 — 상태 색이 걸린 vCenter(문제·주의) · 파일 백업 주의(실패·오래됨)인 vCenter. */
+export function applianceCounts(db, corpIds, at = Date.now()) {
+  const { rows, known } = applianceList(db, corpIds, { limit: 100000 }, at);
+  return {
+    known,
+    health: rows.filter((x) => x.issues.some((c) => c.kind === 'appliance' && (c.level === 'bad' || c.level === 'warn'))).length,
+    backup: rows.filter((x) => x.issues.some((c) => c.kind === 'backup' && c.level === 'warn')).length,
+  };
+}
