@@ -2,6 +2,7 @@
 //
 // 가용률 = 정상 /(정상 + 장애) 보고 수(1시간 롤업 — '모름'·보고 없음은 분모에 넣지 않는다). 롤업 보관(35일)을 넘는 주는 null('자료 없음').
 // 장애 시간 = 장애(down) 이벤트가 그 주 안에 걸친 시간의 합(장비별, 겹침 없음 — 장비당 down 은 한 번에 하나만 열린다).
+// 대응 지표 = 그 주에 열린 이벤트(무음·인증서 제외)의 확인까지·복구까지 걸린 시간(중앙값·평균). 확인 안 됨·안 닫힘은 표본에서 빼고 따로 센다.
 // 위험 장비 = 지금 시점의 용량 예측(30일 안 임계 도달) · 평소와 다름 · 하드웨어 경고/심각. 지난 주를 볼 때도 '지금' 값이다(화면에 밝힌다).
 import { evaluateDevice } from '../policy/engine.js';
 import { listPolicies, policiesForCorp } from '../policy/store.js';
@@ -76,6 +77,36 @@ function eventStats(db, corpId, from, to) {
   };
 }
 
+const median = (a) => { if (!a.length) return null; const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+const min1 = (ms) => (ms === null ? null : Math.round(ms / 6000) / 10); // 분, 소수 1자리
+
+/**
+ * 대응 지표 — 그 주에 열린 이벤트 중 무음·인증서(예고성)를 뺀 것.
+ *   확인까지(MTTA) = acked_at - started_at(확인된 것만) · 복구까지(MTTR) = ended_at - started_at(닫힌 것만). 중앙값·평균(분).
+ *   아직 열려 있거나 확인 안 된 것은 그 지표의 표본에 넣지 않고 따로 센다(모르는 시간을 0 으로도 '지금까지' 로도 치지 않는다).
+ * 원시 표본(_ack·_res)은 전체 합계를 위해 돌려주고, 응답에서는 지운다.
+ */
+export function responseStats(db, corpId, from, to) {
+  const rows = db.prepare("SELECT started_at, acked_at, ended_at FROM events WHERE corp_id = ? AND started_at >= ? AND started_at < ? AND muted = 0 AND kind != 'cert'").all(corpId, from, to);
+  const ack = []; const res = [];
+  let openUnacked = 0;
+  for (const e of rows) {
+    if (e.acked_at !== null && e.acked_at >= e.started_at) ack.push(e.acked_at - e.started_at);
+    if (e.ended_at !== null && e.ended_at >= e.started_at) res.push(e.ended_at - e.started_at);
+    else if (e.acked_at === null) openUnacked += 1;
+  }
+  return summarizeResponse(rows.length, ack, res, openUnacked);
+}
+function summarizeResponse(n, ack, res, openUnacked) {
+  return {
+    events: n, acked: ack.length, ackRate: n ? Math.round((ack.length / n) * 1000) / 10 : null, openUnacked,
+    mttaMedianMin: min1(median(ack)), mttaAvgMin: min1(avg(ack)), resolved: res.length, mttrMedianMin: min1(median(res)), mttrAvgMin: min1(avg(res)),
+    _ack: ack, _res: res,
+  };
+}
+const strip = (r) => { const { _ack, _res, ...rest } = r; return rest; };
+
 function incidentStats(db, corpId, from, to) {
   const rows = db.prepare(`SELECT i.*, dc.code AS dc_code FROM incidents i LEFT JOIN datacenters dc ON dc.id = i.datacenter_id
     WHERE i.corp_id = ? AND i.opened_at >= ? AND i.opened_at < ? ORDER BY i.event_count DESC, i.opened_at LIMIT 200`).all(corpId, from, to);
@@ -116,6 +147,13 @@ function highlights(c) {
   if (c.events.longest && c.events.longest.minutes >= 30) out.push({ tone: 'bad', text: `가장 오래 끈 장애: ${c.events.longest.name} ${c.events.longest.minutes}분.` });
   const rep = c.events.topDown.filter((x) => x.count >= 3);
   if (rep.length) out.push({ tone: 'warn', text: `같은 장비 장애가 3번 이상 반복: ${rep.map((x) => `${x.name}(${x.count}번)`).join(', ')} — 근본 원인 확인 대상입니다.` });
+  const r = c.response;
+  if (r.events >= 5 && r.ackRate !== null && r.ackRate < 50) out.push({ tone: 'warn', text: `새 이벤트(무음·인증서 제외) ${r.events}건 중 ${r.acked}건(${r.ackRate}%)만 '확인' 됐습니다 — 담당 확인이 빠지면 미확인 재알림 채널을 검토하세요.` });
+  const mt = r.mttrMedianMin; const pmt = c.prev.mttrMedianMin;
+  if (mt !== null && pmt !== null && r.resolved >= 3) {
+    if (mt > pmt * 1.5 && mt - pmt >= 10) out.push({ tone: 'bad', text: `복구까지 걸린 시간(중앙값)이 지난주 ${pmt}분 → ${mt}분으로 늘었습니다.` });
+    else if (pmt > mt * 1.5 && pmt - mt >= 10) out.push({ tone: 'good', text: `복구까지 걸린 시간(중앙값)이 지난주 ${pmt}분 → ${mt}분으로 줄었습니다.` });
+  }
   if (c.risks.forecasts.length) out.push({ tone: 'warn', text: `30일 안에 임계에 닿을 것으로 보이는 지표 ${c.risks.forecasts.length}건(추정) — 가장 빠른 것: ${c.risks.forecasts[0].name} ${METRIC_KO[c.risks.forecasts[0].metric] || c.risks.forecasts[0].metric} 약 ${Math.round(c.risks.forecasts[0].daysToThreshold)}일.` });
   if (c.risks.hardware.length) out.push({ tone: 'warn', text: `하드웨어 경고·심각 장비 ${c.risks.hardware.length}대.` });
   if (c.policy.violatingDevices) out.push({ tone: '', text: `정책 위반 장비 ${c.policy.violatingDevices}대 — 법인 › 정책의 수정 제안을 확인하세요.` });
@@ -141,13 +179,18 @@ export function buildWeekly(db, corps, start, at = Date.now()) {
       risks: risks(db, c.id),
       policy: { violatingDevices: violating },
       changes: changes(db, c.id, start, to),
+      response: responseStats(db, c.id, start, to),
       prev: null,
     };
     const pe = eventStats(db, c.id, start - WEEK, start);
-    row.prev = { availability: r3(availability(db, c.id, start - WEEK, start)), downMinutes: pe.downMinutes, opened: pe.opened };
+    const pr = responseStats(db, c.id, start - WEEK, start);
+    row.prev = { availability: r3(availability(db, c.id, start - WEEK, start)), downMinutes: pe.downMinutes, opened: pe.opened, mttaMedianMin: pr.mttaMedianMin, mttrMedianMin: pr.mttrMedianMin, ackRate: pr.ackRate };
     row.highlights = highlights(row);
     return row;
   });
+  const allAck = out.flatMap((c) => c.response._ack); const allRes = out.flatMap((c) => c.response._res);
+  const response = strip(summarizeResponse(out.reduce((a, c) => a + c.response.events, 0), allAck, allRes, out.reduce((a, c) => a + c.response.openUnacked, 0)));
+  for (const c of out) c.response = strip(c.response);
   const sum = (f) => out.reduce((a, c) => a + f(c), 0);
   // 전체 가용률은 법인 가용률의 평균이 아니라 보고 수 가중 — 법인별 합을 다시 모은다.
   let up = 0; let down = 0;
@@ -160,6 +203,7 @@ export function buildWeekly(db, corps, start, at = Date.now()) {
     totals: {
       corporations: out.length, devices: sum((c) => c.devices), availability: up + down ? r3((100 * up) / (up + down)) : null,
       eventsOpened: sum((c) => c.events.opened), downMinutes: sum((c) => c.events.downMinutes), incidents: sum((c) => c.incidents.count),
+      response,
       riskForecasts: sum((c) => c.risks.forecasts.length), hardware: sum((c) => c.risks.hardware.length), violatingDevices: sum((c) => c.policy.violatingDevices),
     },
     corporations: out,
