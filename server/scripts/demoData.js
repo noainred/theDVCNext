@@ -25,24 +25,41 @@ function datastoresOf(name, seed, vi, at) {
 
 // 데모 클러스터(합성) — vCenter 마다 prod(ESXi 4대)·mgmt(나머지). 첫 법인 첫 vCenter 의 prod 는 호스트 1대 장애 시 메모리가 넘치고(승인 제어 꺼짐),
 // 둘째 법인 첫 vCenter 의 prod 는 빠듯하다. 셋째 법인 둘째 vCenter 의 mgmt 는 한 대가 유지보수라 '1대만 일함'.
+// 호스트 사용 비율(0~1) — 클러스터 보고(clustersOf)와 ESXi 장비 지표(demoDevices)가 같은 값을 쓴다(실제 엣지는 둘 다 같은 호스트 quickStats).
+//   j = 그 데이터센터 ESXi 중 순서(앞 4대 prod · 나머지 mgmt), vi = 법인 안 vCenter 순서.
+function hostFrac(seed, vi, j, at) {
+  const wobble = (k) => (rnd(seed * 31 + vi * 7 + k + Math.floor(at / STEP)) - 0.5) * 0.02;
+  // 셋째 법인 둘째 vCenter(pl-krk1) prod 는 한가한 클러스터 — '줄일 수 있는 것' 의 여유 호스트를 바로 볼 수 있게
+  const light = seed === 2 && vi === 1;
+  const memF = j >= 4 ? 0.35 : seed === 0 && vi === 0 ? 0.8 : seed === 1 && vi === 0 ? 0.7 : light ? 0.25 : 0.55;
+  // 둘째 법인 둘째 vCenter(us-sjc1) mgmt 는 CPU 가 한 호스트로 쏠렸다(esx-05 86% ↔ esx-06 22%, DRS 수동) — 보고서 VM 3대가 esx-05 에 있다(demoVms).
+  const tilt = seed === 1 && vi === 1 ? { 4: 0.86, 5: 0.22 } : {};
+  return { cpu: (tilt[j] ?? (light && j < 4 ? 0.18 : 0.42)) + wobble(j + 50), mem: memF + wobble(j), tilt: tilt[j] !== undefined };
+}
+
+/** ESXi 장비 이름 → 클러스터 사용 비율(hostFrac) | null(그 데이터센터 vCenter 를 못 찾음) */
+function esxFrac(name, seed, names, at) {
+  const prefix = name.split('-esx-')[0];
+  const vi = names.filter((n) => n.includes('-vc-')).findIndex((v) => v.startsWith(`${prefix}-vc-`));
+  if (vi < 0) return null;
+  return hostFrac(seed, vi, names.filter((n) => n.startsWith(`${prefix}-esx-`)).indexOf(name), at);
+}
+
 function clustersOf(name, seed, vi, names, at) {
   const prefix = name.split('-vc-')[0];
   const esx = names.filter((n) => n.startsWith(`${prefix}-esx-`));
-  const wobble = (k) => (rnd(seed * 31 + vi * 7 + k + Math.floor(at / STEP)) - 0.5) * 0.02;
-  // 셋째 법인 둘째 vCenter(pl-krk1) prod 는 한가한 클러스터 — '줄일 수 있는 것' 의 여유 호스트를 바로 볼 수 있게(demoDevices 의 LIGHT_HOST 와 같은 호스트)
-  const light = seed === 2 && vi === 1;
-  const memF = seed === 0 && vi === 0 ? 0.8 : seed === 1 && vi === 0 ? 0.7 : light ? 0.25 : 0.55;
-  // 둘째 법인 둘째 vCenter(us-sjc1) mgmt 는 CPU 가 한 호스트로 쏠렸다(esx-05 86% ↔ esx-06 22%, DRS 수동) — 보고서 VM 3대가 esx-05 에 있다(demoVms).
-  const tilt = seed === 1 && vi === 1 ? { 4: 0.86, 5: 0.22 } : {};
-  const host = (h, j, cores, mhz, memMb, f, maint = false) => ({
-    name: h, connection: 'connected', maintenance: maint, cores, cpuTotal: cores * mhz, cpuUsed: maint ? 0 : Math.round(cores * mhz * ((tilt[j] ?? (light && j < 4 ? 0.18 : 0.42)) + wobble(j + 50))),
-    memTotalMb: memMb, memUsedMb: maint ? 0 : Math.round(memMb * (f + wobble(j))),
-  });
+  const host = (h, j, cores, mhz, memMb, maint = false) => {
+    const fr = hostFrac(seed, vi, j, at);
+    return {
+      name: h, connection: 'connected', maintenance: maint, cores, cpuTotal: cores * mhz, cpuUsed: maint ? 0 : Math.round(cores * mhz * fr.cpu),
+      memTotalMb: memMb, memUsedMb: maint ? 0 : Math.round(memMb * fr.mem),
+    };
+  };
   return [
     { key: `domain-c${seed}${vi}1`, name: `${prefix}-prod`, ha: true, admission: !(seed === 0 && vi === 0), drs: true, drsMode: 'fullyAutomated',
-      hosts: esx.slice(0, 4).map((h, j) => host(h, j, 64, 2600, 524288, memF)) },
+      hosts: esx.slice(0, 4).map((h, j) => host(h, j, 64, 2600, 524288)) },
     { key: `domain-c${seed}${vi}2`, name: `${prefix}-mgmt`, ha: !(seed === 1 && vi === 1), admission: true, drs: true, drsMode: seed === 1 ? 'manual' : 'fullyAutomated',
-      hosts: esx.slice(4).map((h, j) => host(h, j + 4, 32, 2400, 262144, 0.35, seed === 2 && vi === 1 && j === 1)) },
+      hosts: esx.slice(4).map((h, j) => host(h, j + 4, 32, 2400, 262144, seed === 2 && vi === 1 && j === 1)) },
   ];
 }
 
@@ -100,8 +117,6 @@ function maintHostOf(names, seed) {
   return names.filter((n) => n.startsWith(`${vc.split('-vc-')[0]}-esx-`))[5] || null;
 }
 
-const LIGHT_HOST = /^pl-krk1-esx-0[1-4]$/; // clustersOf 의 한가한 prod 클러스터 호스트 — 장비 지표도 낮게(두 출처가 어긋나지 않게)
-const TILT_HOST = { 'us-sjc1-esx-05': 86, 'us-sjc1-esx-06': 22 }; // clustersOf 의 쏠린 mgmt 클러스터 — 장비 CPU 지표도 맞춘다
 
 /** names 의 장비마다 보고 한 줄. end 는 '지금' 기준(장애 구간 계산용). */
 export function demoDevices(names, seed, at, end = at, { outage = true } = {}) {
@@ -116,10 +131,13 @@ export function demoDevices(names, seed, at, end = at, { outage = true } = {}) {
       return { name, state: 'up', detail: 'vCenter · connected · 유지보수 모드', cpu: 1 + Math.round(rnd(k) * 2), memory: 3 + Math.round(rnd(k + 1) * 2), disk: null,
         inventory: inventoryOf(name, seed, i), hardware: hardwareOf(name, seed, i, at), vcMaintenance: true };
     }
+    // ESXi 는 클러스터 보고와 같은 사용 비율에 하루 주기를 조금 얹는다(쏠린 호스트는 평평하게) — 두 출처가 어긋나지 않게
+    const fr = name.includes('-esx-') ? esxFrac(name, seed, names, at) : null;
+    const clamp = (v) => Math.round(Math.max(1, Math.min(99, v)));
     return {
       name, state: down ? 'down' : 'up', detail: down ? 'TCP 443 연결 거부' : 'ok',
-      cpu: down ? null : TILT_HOST[name] !== undefined ? Math.round(TILT_HOST[name] - 2 + rnd(k) * 4) : LIGHT_HOST.test(name) ? Math.round(14 + daily * 0.2 + rnd(k) * 4) : Math.round(Math.max(2, Math.min(98, 45 + daily + (i % 5) * 6 + rnd(k) * 12))),
-      memory: down ? null : LIGHT_HOST.test(name) ? Math.round(23 + rnd(k + 1) * 3) : Math.round(55 + (i % 4) * 7 + rnd(k + 1) * 6),
+      cpu: down ? null : fr ? clamp(fr.cpu * 100 + (fr.tilt ? 0 : daily * 0.3) + (rnd(k) - 0.5) * 4) : Math.round(Math.max(2, Math.min(98, 45 + daily + (i % 5) * 6 + rnd(k) * 12))),
+      memory: down ? null : fr ? clamp(fr.mem * 100 + (rnd(k + 1) - 0.5) * 2) : Math.round(55 + (i % 4) * 7 + rnd(k + 1) * 6),
       disk: down ? null : Math.round(40 + i * 1.5 + rnd(k + 2) * 2),
       ...(inventoryOf(name, seed, i) ? { inventory: inventoryOf(name, seed, i) } : {}),
       ...(hardwareOf(name, seed, i, at) ? { hardware: hardwareOf(name, seed, i, at) } : {}),

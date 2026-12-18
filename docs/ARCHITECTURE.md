@@ -682,6 +682,13 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
 - 줄일 수 있는 것(추정, `capacity/reclaim.js`, `GET /api/capacity/reclaim?corpId=`): ① 클러스터 여유 호스트 — 일하는 호스트 3대 이상에서 작은 호스트부터 빼도 N+1 사용률(메모리·CPU, CPU 를 못 읽으면 메모리만)이 80% 이하인 만큼.
   사용량은 호스트마다 max(지금, 지난 7일 1시간 최대 % × 용량)의 합(보수적). 남는 호스트 2대 이상. 메모리를 못 읽은 호스트가 있으면 판단하지 않음(`unknownClusters`). HA 예약·DRS 규칙·라이선스·vSAN 은 보지 않습니다.
   ② 30일 넘게 꺼진 VM(vms.js offLong 과 같은 기준) 수·저장(committed)·vCPU·메모리, 저장 큰 순 10대 ③ 스냅숏 3일 넘은 VM 수. 용량 화면 '줄일 수 있는 것' 카드(해당 없으면 숨김). 질문 주제 `reclaim`('여유 호스트'·'뺄 수 있는 호스트'·'줄일 수 있는' — 클러스터 주제보다 먼저, VM 낱말이 있으면 VM 주제). 데모는 pl-krk1 prod 를 한가하게, 꺼진 VM 을 45일 전부터로 합성.
+- VM 놓을 곳(#149, 추정, `capacity/headroom.js`, `GET /api/capacity/headroom?vcpu=&memGb=&count=&corpId=&datacenterId=` — 기본 4 vCPU·16GB·1대, 정수만):
+  크기가 정해진 새 VM 을 클러스터마다 몇 대 더 놓을 수 있는가. 한 대 장애 시(N+1) 용량의 90%('빠듯함' 경계) 안에서 메모리 자리 = 남는 메모리 ÷ 새 VM 메모리(설정 메모리를 다 쓴다고 봄),
+  CPU 자리 = 남는 MHz ÷ (켜진 VM vCPU 하나당 평균 사용 × vCPU — 코어 하나 MHz 를 넘지 않게 자름), 자리 = 작은 쪽(같으면 더 찬 쪽을 '먼저 막히는 것'으로).
+  사용량은 reclaim.js 와 같은 기준(`hostPeaks`·`peakHost` 공유 — 호스트마다 max(지금, 7일 1시간 최대)). 일하는 호스트 2대 미만·메모리 못 읽음은 판단하지 않음, CPU 는 VM 목록이 없거나 vCPU 를 모르면 메모리만(이유를 `cpuNote` 로).
+  응답: 클러스터 줄(자리 많은 순, 200곳 상한) · 합계(`fits` = count 대가 다 들어가는 곳) · 데이터센터별 자리 합. HA 승인 제어 예약·DRS 규칙·데이터스토어·라이선스는 보지 않음.
+  화면: 용량 화면 카드와 컴퓨팅 › 가상화 위 접힌 카드(열 때 불러옴) — 같은 `HeadroomFinder`, 크기 입력·자주 쓰는 크기(2·8 / 4·16 / 8·32 / 16·64GB), 클러스터를 누르면 가상화의 1대 장애 시 추이.
+  데모는 ESXi 장비 CPU·메모리 지표를 클러스터 보고와 같은 사용 비율(`hostFrac`)로 맞췄습니다(전에는 따로 놀아 7일 최대 기준 계산이 부풀었음).
 - VM 크기 맞추기(추정, `capacity/rightsize.js`, `GET /api/capacity/rightsize?corpId=`): 엣지 0.10.0 이 VM 목록에 싣는 켜진 VM 의 그 순간 사용률(CPU = quickStats.overallCpuUsage ÷ (vCPU × 호스트 코어 MHz), 메모리 = guestMemoryUsage(활성 메모리) ÷ 설정 메모리)을
   `vms/usage.js` 가 KST 하루 단위 최대·합·수로 모읍니다(`vm_usage_daily`, `applyVms` 와 같은 트랜잭션, 40일). 엣지는 사용률만 바뀐 것을 다시 보낼 이유로 치지 않아 표본은 보통 1시간에 하나입니다.
   판정(`sizeVerdict` 하나 — 용량 카드와 VM 화면이 같이 씀): 최근 30일 중 표본 있는 날이 7일 이상인 켜진 VM 만. 봉우리 = 하루 최대 중 두 번째로 높은 값(가장 바쁜 하루 한 번은 뺌).

@@ -671,3 +671,11 @@ a.badge { text-decoration: none; } a.badge:hover { filter: brightness(.95); }
 .srv-events li:last-child { border-bottom: 0; }
 .svc-views { margin: 12px 0 10px; }
 .svc-views .count.hot { background: #fef0c7; color: #b54708; }
+/* VM 놓을 곳 찾기(#149) */
+.hr-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 10px; }
+.hr-form label { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: #475467; white-space: nowrap; }
+.hr-form input { width: 76px; }
+.hr-sum { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 8px; }
+.hr-dcs { margin-bottom: 8px; }
+.hr-slots { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.hr-cl { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
