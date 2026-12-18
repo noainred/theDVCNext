@@ -14,6 +14,7 @@ import { toCsv } from '../csv.js';
 import { parseTagFilter, matchTags, colToTags } from '../tags.js';
 import { explore, parseBy, UNIT, MAX_SERIES } from '../metrics/explore.js';
 import { DEVICE_TYPES } from '../policy/engine.js';
+import { deviceOverlays } from '../metrics/overlays.js';
 
 function specOf(q) {
   const range = q.range === undefined ? '24h' : String(q.range);
@@ -125,6 +126,7 @@ export function metricsRouter(db) {
         p[`${m}Hi`] = x ? Math.round(x.upper * 10) / 10 : null;
       }
     }
+    out.overlays = deviceOverlays(db, c.id, d.id, spec.from * 1000, (spec.to + spec.res) * 1000); // 그래프 위 이벤트·구성 변경·조치 기록
     res.json(withMonitoring(db, c.id, spec, out, colToTags(d.tags))); // 장비 임계선은 태그 범위 정책까지 반영
   }));
 

@@ -409,6 +409,7 @@ CREATE TABLE IF NOT EXISTS event_notes (
 );
 CREATE INDEX IF NOT EXISTS idx_event_notes_kind ON event_notes(kind, device_type, created_at);
 CREATE INDEX IF NOT EXISTS idx_event_notes_event ON event_notes(event_id);
+CREATE INDEX IF NOT EXISTS idx_event_notes_device ON event_notes(device_id, created_at);
 -- 운영 가이드 — 중앙(corp_id NULL, 전 법인) 또는 법인이 등록한 이벤트별 대응 절차.
 CREATE TABLE IF NOT EXISTS runbooks (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

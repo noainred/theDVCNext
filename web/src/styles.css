@@ -108,6 +108,11 @@ td a { color: #1d4ed8; text-decoration: none; }
 .seg button + button { border-left: 1px solid #e3e8ef; }
 .seg button.on { background: #eff6ff; color: #1d4ed8; font-weight: 600; }
 .trends { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+.check-inline { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.trend-marks { display: flex; flex-wrap: wrap; gap: 4px 14px; min-height: 20px; margin: -4px 0 8px; font-size: 12px; }
+.trend-marks .mk { display: inline-block; width: 10px; height: 4px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
+.trend-marks .mk-config, .trend-marks .mk-note { width: 0; height: 10px; border-left: 2px dashed; border-radius: 0; margin: 0 7px 0 4px; }
+.trend-marks .mk-note { border-left-style: dotted; }
 .trend { border: 1px solid #eef1f5; border-radius: 8px; padding: 8px 10px 4px; min-width: 0; }
 .trend-h { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 12px; margin-bottom: 2px; }
 .trend-t { font-weight: 600; }
