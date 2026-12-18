@@ -8,11 +8,16 @@ export const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 
 const sha = (t) => crypto.createHash('sha256').update(t).digest('hex');
 
-export function createSession(db, userId) {
+/** 세션 화면에 보일 식별자 — 토큰 해시 앞 16자(해시로는 로그인할 수 없다). */
+export const sessionIdOf = (hash) => String(hash).slice(0, 16);
+export const SEEN_EVERY_MS = 60000;
+const clean = (s, max) => String(s || '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, max);
+
+export function createSession(db, userId, { ip = '', ua = '' } = {}) {
   const token = crypto.randomBytes(32).toString('base64url');
   const t = now();
-  db.prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)')
-    .run(sha(token), userId, t, t + SESSION_TTL_MS);
+  db.prepare('INSERT INTO sessions (token_hash, user_id, created_at, expires_at, last_seen_at, ip, ua) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(sha(token), userId, t, t + SESSION_TTL_MS, t, clean(ip, 64), clean(ua, 200));
   return token;
 }
 
@@ -59,8 +64,15 @@ export function sessionMiddleware(db) {
     const token = readToken(req);
     req.sessionToken = token;
     if (token) {
-      const s = db.prepare('SELECT user_id, expires_at FROM sessions WHERE token_hash = ?').get(sha(token));
-      if (s && s.expires_at > now()) req.user = loadUser(db, s.user_id);
+      const h = sha(token);
+      const s = db.prepare('SELECT user_id, expires_at, last_seen_at FROM sessions WHERE token_hash = ?').get(h);
+      const t = now();
+      if (s && s.expires_at > t) {
+        req.user = loadUser(db, s.user_id);
+        req.sessionHash = h;
+        // 마지막 사용 시각 — 요청마다 쓰지 않고 1분에 한 번만
+        if (req.user && (!s.last_seen_at || t - s.last_seen_at >= SEEN_EVERY_MS)) db.prepare('UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?').run(t, h);
+      }
     }
     next();
   };
