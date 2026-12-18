@@ -13,6 +13,16 @@ import VmList from '../components/VmList.jsx';
 const FLAG_LABEL = { snapshot: '오래된 스냅숏', tools: 'Tools 꺼짐·없음', toolsOld: 'Tools 업그레이드 필요', offLong: '오래 꺼짐', alarm: 'vCenter 경보' };
 const PART_LABEL = [['psu', '전원'], ['temp', '온도'], ['fan', '팬'], ['disk', '디스크'], ['memory', 'DIMM']];
 const DAY = 86400000;
+// 'VM 색: 서비스' — 칸은 어느 색끼리도 이웃하므로(모든 쌍 비교) 색맹 구분이 보장되는 앞 세 자리만 쓴다(데이터 시각화 기준 팔레트 1~3).
+// 넷째 서비스부터는 '다른 서비스' 회색 — 범례 칩을 누르면 어느 서비스든 그것만 밝게 본다(색에만 기대지 않음).
+const SVC_COLORS = ['#257de0', '#f47230', '#00b894'];
+const SVC_OTHER = '#667085';
+const SVC_NONE = '#e4e7ec';
+const svcColor = (services, sid) => {
+  if (sid === null || sid === undefined) return SVC_NONE;
+  const i = services.findIndex((x) => x.id === sid);
+  return i >= 0 && i < SVC_COLORS.length ? SVC_COLORS[i] : SVC_OTHER;
+};
 
 export default function ComputePage({ tab, corps, query }) {
   const corpId = query.get('corpId') || '';
@@ -96,7 +106,8 @@ function ClusterChips({ c }) {
   );
 }
 
-function HostCard({ h, corpId, focus, picked, onPick }) {
+function HostCard({ h, corpId, focus, picked, onPick, mode, services }) {
+  const dimOf = (m) => (focus === null ? false : mode === 'svc' ? (focus === 'none' ? m.svc !== null : m.svc !== focus) : focus !== m.tone);
   const tag = h.maintenance ? <span className="badge warn">유지보수</span> : h.connection && h.connection !== 'connected' ? <span className="badge bad">{h.connection}</span>
     : h.cores ? <span className="muted small">{h.cores}코어 · {gb(h.memTotalMb)}</span> : null;
   return (
@@ -108,8 +119,9 @@ function HostCard({ h, corpId, focus, picked, onPick }) {
       {(h.cpuPct !== null || h.memPct !== null) && <div className="cmp-bars"><Bar label="CPU" v={h.cpuPct} /><Bar label="메모리" v={h.memPct} /></div>}
       <div className="cmp-sq-row">
         {h.vms.map((m) => (
-          <button key={m.key} type="button" className={`cmp-sq t-${m.tone} ${picked === m.key ? 'picked' : ''} ${focus && focus !== m.tone ? 'dim' : ''}`}
-            aria-label={`${m.name} · ${TONE_LABEL[m.tone]}`} title={m.name} onClick={() => onPick(picked === m.key ? null : m.key)} />
+          <button key={m.key} type="button" className={`cmp-sq ${mode === 'svc' ? '' : `t-${m.tone}`} ${picked === m.key ? 'picked' : ''} ${dimOf(m) ? 'dim' : ''}`}
+            style={mode === 'svc' ? { background: svcColor(services, m.svc) } : undefined}
+            aria-label={`${m.name} · ${mode === 'svc' ? services.find((x) => x.id === m.svc)?.name || '서비스 없음' : TONE_LABEL[m.tone]}`} title={m.name} onClick={() => onPick(picked === m.key ? null : m.key)} />
         ))}
       </div>
       <div className="muted small">{h.maintenance && h.vmsOn ? <span className="warn-text-inline">유지보수인데 켜진 VM {h.vmsOn}대</span> : `VM ${h.vms.length}대 · 켜짐 ${h.vmsOn} · vCPU ${h.vcpuOn}`}</div>
@@ -117,13 +129,15 @@ function HostCard({ h, corpId, focus, picked, onPick }) {
   );
 }
 
-function VmDetail({ vm, host, cluster }) {
+function VmDetail({ vm, host, cluster, services }) {
+  const svc = services.find((x) => x.id === vm.svc);
   const snapDays = vm.oldestSnapshotAt ? Math.floor((Date.now() - vm.oldestSnapshotAt) / DAY) : null;
   return (
     <>
       <div className="cmp-side-h"><span className={`cmp-sq t-${vm.tone}`} aria-hidden="true" /><h3>{vm.name}</h3></div>
       <p className="muted small">{cluster} › {host}</p>
       <dl className="cmp-dl">
+        <dt>서비스</dt><dd>{svc ? <a href={`#/compute/services${q({ svc: svc.id })}`}>{svc.name}</a> : <span className="muted">없음</span>}</dd>
         <dt>상태</dt><dd>{vm.power === 'on' ? '켜짐' : vm.power === 'off' ? `꺼짐${vm.powerSince ? ` · ${Math.floor((Date.now() - vm.powerSince) / DAY)}일째(본 때부터)` : ''}` : vm.power || '—'}{vm.status === 'red' ? ' · 빨강 경보' : vm.status === 'yellow' ? ' · 노랑 경보' : ''}</dd>
         <dt>vCPU·메모리</dt><dd>{vm.cpu ?? '—'} vCPU · {gb(vm.memMb)}</dd>
         <dt>게스트 OS</dt><dd>{vm.guestOs || '—'}</dd>
@@ -142,6 +156,7 @@ function VirtualTab({ corpId, vcId, onPick }) {
   const cur = vcId && vcs.some((v) => String(v.id) === String(vcId)) ? vcId : vcs[0]?.id ? String(vcs[0].id) : '';
   const [d, err] = useLoad(cur ? `/api/compute/vcenters/${cur}` : null);
   const [focus, setFocus] = useState(null);
+  const [mode, setMode] = useState('tone'); // VM 색: tone(상태) · svc(서비스)
   const [picked, setPicked] = useState(null);
   const sideRef = useReveal(picked);
   const [find, setFind] = useState('');
@@ -161,6 +176,7 @@ function VirtualTab({ corpId, vcId, onPick }) {
   if (!vcs.length) return <div className="card muted">볼 수 있는 vCenter 가 없습니다. 법인 › 장비에서 vCenter 를 등록하고 엣지가 보고하면 여기 나옵니다.</div>;
   const shown = find ? vcs.filter((v) => v.name.toLowerCase().includes(find.toLowerCase()) || v.corpCode.toLowerCase().includes(find.toLowerCase())) : vcs;
   const sel = picked ? index.get(picked) : null;
+  const services = d?.services || [];
   return (
     <>
       <div className="cmp-vcs" role="group" aria-label="vCenter 고르기">
@@ -179,12 +195,27 @@ function VirtualTab({ corpId, vcId, onPick }) {
         <div className="cmp-split">
           <section className="cmp-main">
             <div className="card cmp-legend">
-              <span className="muted small">VM 색</span>
-              {['ok', 'warn', 'bad', 'off'].map((k) => (
+              <span className="seg cmp-mode" role="group" aria-label="VM 색">
+                <button type="button" className={mode === 'tone' ? 'on' : ''} aria-pressed={mode === 'tone'} onClick={() => { setMode('tone'); setFocus(null); }}>상태</button>
+                <button type="button" className={mode === 'svc' ? 'on' : ''} aria-pressed={mode === 'svc'} onClick={() => { setMode('svc'); setFocus(null); }}>서비스</button>
+              </span>
+              {mode === 'tone' ? ['ok', 'warn', 'bad', 'off'].map((k) => (
                 <button key={k} type="button" className={`cmp-chip ${focus === k ? 'on' : ''}`} aria-pressed={focus === k} onClick={() => setFocus(focus === k ? null : k)}>
                   <span className={`cmp-sq t-${k}`} aria-hidden="true" />{TONE_LABEL[k]} <span className="muted">{counts[k]}</span>
                 </button>
-              ))}
+              )) : (
+                <>
+                  {services.map((x) => (
+                    <button key={x.id} type="button" className={`cmp-chip ${focus === x.id ? 'on' : ''}`} aria-pressed={focus === x.id} onClick={() => setFocus(focus === x.id ? null : x.id)}>
+                      <span className="cmp-sq" style={{ background: svcColor(services, x.id) }} aria-hidden="true" />{x.name} <span className="muted">{x.count}</span>
+                    </button>
+                  ))}
+                  <button type="button" className={`cmp-chip ${focus === 'none' ? 'on' : ''}`} aria-pressed={focus === 'none'} onClick={() => setFocus(focus === 'none' ? null : 'none')}>
+                    <span className="cmp-sq" style={{ background: SVC_NONE }} aria-hidden="true" />서비스 없음 <span className="muted">{index.size - services.reduce((a, x) => a + x.count, 0)}</span>
+                  </button>
+                  {services.length > SVC_COLORS.length && <span className="muted small">넷째부터는 회색 — 칩을 누르면 그 서비스만 밝게</span>}
+                </>
+              )}
               <span className="grow" />
               <span className="muted small">{d.vmSync ? `VM 목록 ${fmtTime(d.vmSync.reportedAt)}` : 'VM 목록 없음'}</span>
             </div>
@@ -196,14 +227,14 @@ function VirtualTab({ corpId, vcId, onPick }) {
                   <ClusterChips c={c} />
                 </header>
                 <div className="cmp-hosts">
-                  {c.hosts.map((h) => <HostCard key={h.name} h={h} corpId={d.vcenter.corpId} focus={focus} picked={picked} onPick={setPicked} />)}
+                  {c.hosts.map((h) => <HostCard key={h.name} h={h} corpId={d.vcenter.corpId} focus={focus} picked={picked} onPick={setPicked} mode={mode} services={services} />)}
                 </div>
               </div>
             ))}
           </section>
           <aside className="cmp-side" ref={sideRef}>
             <div className="card">
-              {sel ? <VmDetail {...sel} /> : (
+              {sel ? <VmDetail {...sel} services={services} /> : (
                 <>
                   <h3 style={{ marginTop: 0 }}>VM 칸을 눌러 보세요</h3>
                   <p className="muted small" style={{ marginBottom: 0 }}>색 칩을 누르면 그 색 VM 만 밝아져 어느 호스트에 몰려 있는지 바로 보입니다. 호스트 이름을 누르면 장비 상세로 갑니다.</p>

@@ -105,6 +105,14 @@ test('API — 소속 · 역할 쏠림 · 저장소 · 미지정 묶음 · 직접
     assert.equal(svc.dsKnown, true);
     assert.equal(svc.roles.find((r) => r.kind === 'device').devices[0].id, dbDev);
 
+    // 가상화 화면 'VM 색: 서비스' — VM 칸마다 서비스 id, 이 vCenter 의 서비스 목록(id 순·대수)
+    const vcId = t.db.prepare("SELECT id FROM devices WHERE name = 'kr-vc-01'").get().id;
+    const vv = (await t.call(tok.krview, 'GET', `/api/compute/vcenters/${vcId}`)).body;
+    assert.deepEqual(vv.services.map((x) => [x.name, x.count]), [['ERP', 5]]);
+    const cells = vv.clusters.flatMap((c) => c.hosts.flatMap((h) => h.vms));
+    assert.deepEqual(cells.filter((v) => v.svc === erp.body.id).map((v) => v.name).sort(), ['erp-app-01', 'erp-app-02', 'erp-batch-01', 'erp-web-01', 'erp-web-02']);
+    assert.equal(cells.find((v) => v.name === 'lonely').svc, null);
+
     // 더 긴 패턴이 이긴다 · 미리보기의 '다른 서비스가 가져감'
     assert.equal((await t.call(tok.kradmin, 'POST', '/api/services', { corpId: kr.id, name: 'Batch', key: 'erp-batch', vmPatterns: ['erp-batch-*'] })).status, 201);
     p = (await t.call(tok.krop, 'POST', '/api/services/preview', { corpId: kr.id, id: erp.body.id, vmPatterns: ['erp-*'] })).body;
