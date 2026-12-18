@@ -175,6 +175,8 @@ const EOL_WORD = /지원\s*(?:이\s*)?(?:곧\s*)?(?:종료|끝|만료)|(?<![a-z]
 const VM_FLAGS = [
   [/지원\s*(?:이\s*)?(?:종료|끝|만료)\S*\s*(?:임박|예정|앞둔|가까운|다가오는)|곧\s*지원\s*(?:이\s*)?(?:종료|끝|만료)\S*|지원\s*(?:이\s*)?곧\s*(?:종료|끝|만료)\S*|(?<![a-z])eol\s*(?:임박|예정)/, 'osEolSoon', 'OS 지원 곧 끝남'],
   [/지원\s*(?:이\s*)?(?:종료|끝|만료)\S*|(?<![a-z])eol(?![a-z])|수명\s*(?:종료|끝)\S*|단종\S*/, 'osEol', '지원 끝난 OS'],
+  // 엣지 0.24.0 — 자원 제한(limit) — '메모리 제한 걸린 VM'·'limit 걸린 VM'(회수 낱말보다 먼저)
+  [/(?:(?:자원|메모리|리소스|(?<![a-z])cpu)\s*)?(?:제한|리밋)|(?<![a-z])limits?(?![a-z])/, 'limit', '자원 제한(limit)'],
   // 엣지 0.19.0 — 메모리 회수(벌룬·스왑) · 디스크 통합 필요(스냅숏 낱말보다 먼저) · 관리 연결 이상(고아·접근 불가)
   [/벌룬|풍선|(?<![a-z])balloon\S*|스왑|(?<![a-z])swap\S*|(?:메모리\s*(?:를\s*)?)?회수\S*/, 'memReclaim', '메모리 회수 중'],
   [/(?:디스크\s*)?통합\s*(?:이\s*)?(?:필요|안\s*된|남은)\S*|(?<![a-z])consolidat\S*/, 'consolidate', '디스크 통합 필요'],
@@ -354,19 +356,20 @@ export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now(
   // '포트그룹 dvpg-db' 처럼 VM 낱말 없이 포트그룹만 말해도 그 포트그룹에 붙은 VM
   const pgOnly = /포트\s*그룹|(?<![a-z])port\s*groups?(?![a-z])/.test(q);
   const vlanHit = VM_VLAN.exec(q);
-  const vlanNo = vlanHit && Number(vlanHit[1]) <= 4094 ? Number(vlanHit[1]) : null;
+  const vlanNo = vlanHit ? Number(vlanHit[1]) : null;
   if (!out.topic && (VM_TOPIC.test(q) || pgOnly || vlanNo !== null || (OS_WORD.test(q) && EOL_WORD.test(q)))) {
     out.topic = 'vms'; say('대상', '가상 머신');
     cut(/vmware/g);
     if (VM_NO_NET.test(q)) { out.vmNoNet = true; say('네트워크', '켜졌는데 붙은 네트워크 없음'); cut(new RegExp(VM_NO_NET.source, 'g')); }
     else if (vlanNo !== null) {
-      out.vmVlan = vlanNo; say('네트워크', `VLAN ${vlanNo} 을 쓰는 포트그룹(분산·표준)에 붙은 VM`);
+      out.vmVlan = vlanNo; say('네트워크', vlanNo > 4094 ? `VLAN ${vlanNo} — VLAN 번호는 0~4094 라 맞는 포트그룹 없음` : `VLAN ${vlanNo} 을 쓰는 포트그룹(분산·표준)에 붙은 VM`);
       cut(new RegExp(VM_VLAN.source, 'g')); cut(/포트\s*그룹|네트워크|(?<![가-힣])(?:붙은|연결된|쓰는|에|의|있는)(?![가-힣])/g);
     }
     else if (VM_NET.test(q)) { out.vmNet = true; say('네트워크', '이름 조각으로 찾음(포트그룹)'); cut(new RegExp(VM_NET.source, 'g')); cut(/(?<![가-힣])(?:붙은|연결된|쓰는|에|의)(?![가-힣])/g); }
     for (const [re, flag, label] of VM_FLAGS) if (!out.vmFlag && re.test(q)) { out.vmFlag = flag; say('점검', VM_FLAG_TEXT[flag] || label); cut(new RegExp(re.source, 'g')); }
     for (const [re, power, label] of VM_POWER) if (!out.vmPower && re.test(q)) { out.vmPower = power; say('전원', label); cut(new RegExp(re.source, 'g')); }
     cut(/가상\s*머신|(?<![a-z])vms?(?![a-z])/g);
+    if (out.vmFlag === 'limit') cut(/(?<![가-힣])(?:걸린|걸려\s*있는|있는|된|설정된)(?![가-힣])/g);
     if (out.vmFlag === 'memReclaim' || out.vmFlag === 'consolidate' || out.vmFlag === 'conn') cut(/스냅(?:숏|샷)|메모리|디스크|(?<![가-힣])(?:중인|쓰는|하는|있는|된|난|생긴|필요한|당하는|되는)(?![가-힣])/g);
     if (out.vmFlag === 'osEol' || out.vmFlag === 'osEolSoon') cut(new RegExp(`${OS_WORD.source}|(?<![가-힣])(?:된|쓰는|돌아가는|깔린|설치된)(?![가-힣])`, 'g'));
   }

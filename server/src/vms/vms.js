@@ -9,6 +9,8 @@
 //     memReclaim 켜진 VM 의 메모리를 호스트가 회수 중 — 벌룬(quickStats.balloonedMemory) 또는 호스트 스왑(swappedMemory)이 0 MB 넘음(엣지 0.19.0+).
 //               호스트 메모리가 모자라거나 VM 에 메모리 제한(limit)이 걸린 신호다. 스왑된 양은 압박이 끝난 뒤에도 그 페이지를 다시 쓰거나 vMotion 할 때까지 남는다.
 //     consolidate 디스크 통합 필요(runtime.consolidationNeeded) — 스냅숏을 지웠는데 델타 디스크가 기본 디스크에 합쳐지지 않음(성능·용량).
+//     limit     자원 제한(limit) — 메모리 제한이 설정 메모리보다 낮음 또는 CPU 제한이 걸림(엣지 0.24.0+, resourceConfig.*Allocation.limit, -1 = 없음).
+//               메모리 제한 위쪽은 호스트에 여유가 있어도 벌룬·스왑으로 회수되고, CPU 제한은 준비(ready)·제한 대기(max limited)를 만든다. 일부러 건 경우(개발·과금)도 있다.
 //     conn      관리 연결이 고아·접근 불가·잘못됨(runtime.connectionState orphaned·inaccessible·invalid) — 구성 파일·데이터스토어를 잃었거나 등록이 깨짐.
 //               호스트 연결이 끊겨 생긴 disconnected 는 호스트 상태가 따로 보여 주므로 넣지 않는다.
 //     osEol     게스트 OS 지원 종료(벤더 무상 보안 업데이트 끝남) · osEolSoon  OS_SOON_DAYS(180일) 안에 끝남 — 판정은 guestOs.js 하나.
@@ -30,7 +32,7 @@ export const OFF_DAYS = 30;
 export const SYNC_STALE_MS = 3 * 3600000; // 엣지는 1시간마다 다시 보낸다 — 3시간 넘게 안 오면 '오래된 목록'
 export const FLAGS = Object.freeze({
   snapshot: `스냅숏 ${SNAPSHOT_DAYS}일 넘음`, tools: 'Tools 꺼짐·없음', toolsOld: 'Tools 업그레이드 필요', offLong: `${OFF_DAYS}일 넘게 꺼짐`, alarm: 'vCenter 경보',
-  memReclaim: '메모리 회수 중(벌룬·스왑)', consolidate: '디스크 통합 필요', conn: '관리 연결 이상(고아·접근 불가)',
+  memReclaim: '메모리 회수 중(벌룬·스왑)', consolidate: '디스크 통합 필요', conn: '관리 연결 이상(고아·접근 불가)', limit: '자원 제한(limit)',
   osEol: '지원 끝난 OS', osEolSoon: `OS 지원 ${OS_SOON_DAYS}일 안에 끝남`,
 });
 // VM 관리 연결 상태(VirtualMachineConnectionState) — 점검 항목 conn 은 BAD_CONN 만
@@ -88,6 +90,8 @@ export function sanitizeVms(list, receivedAt) {
       // 메모리 회수(MB) — 엣지 0.19.0+, 켜진 VM 만. 설정 메모리 상한(1e8 MB)과 같게. 디스크 통합 필요(참·거짓) · 관리 연결 상태 — 모르면 null.
       balloonMb: v.power === 'on' ? int(v.balloonMb, 0, 1e8) : null, swapMb: v.power === 'on' ? int(v.swapMb, 0, 1e8) : null,
       consolidate: v.consolidate === true ? 1 : v.consolidate === false ? 0 : null, conn: CONN.has(v.conn) ? v.conn : null,
+      // 자원 제한 — 엣지 0.24.0+. -1 = 제한 없음, 모르면 null. 메모리 MB·CPU MHz.
+      memLimitMb: int(v.memLimitMb, -1, 1e8), cpuLimitMhz: int(v.cpuLimitMhz, -1, 1e8),
     });
     if (items.length >= MAX_VMS) break;
   }
@@ -98,18 +102,19 @@ export function sanitizeVms(list, receivedAt) {
  *  앞 목록과 비교해 바뀐 것을 VM 변경 기록(changes.js)에 같은 트랜잭션으로 남긴다. truncated = 엣지 목록이 상한에 닿아 잘림. */
 export function applyVms(db, corpId, vcenterId, items, at, { truncated = items.length >= MAX_VMS } = {}) {
   return tx(db, () => {
-    const prev = new Map(db.prepare('SELECT vm_key, name, power, power_since, host_name, cpu, mem_mb, ds_keys, nets FROM vms WHERE vcenter_id = ?').all(vcenterId).map((r) => [r.vm_key, r]));
+    const prev = new Map(db.prepare('SELECT vm_key, name, power, power_since, host_name, cpu, mem_mb, ds_keys, nets, mem_limit_mb, cpu_limit_mhz FROM vms WHERE vcenter_id = ?').all(vcenterId).map((r) => [r.vm_key, r]));
     const sync = db.prepare('SELECT reported_at FROM vm_sync WHERE vcenter_id = ?').get(vcenterId);
     const changes = diffVms(prev, items, { first: !sync, truncated });
     const hosts = new Map(db.prepare("SELECT id, name FROM devices WHERE corp_id = ? AND type = 'esxi_host'").all(corpId).map((d) => [d.name, d.id]));
     const up = db.prepare(`INSERT INTO vms (vcenter_id, vm_key, corp_id, name, power, power_since, host_name, host_id, cpu, mem_mb, guest_os, ip, tools, tools_version,
-        committed_gb, status, snapshots, oldest_snapshot_at, ds_keys, first_seen_at, updated_at, cpu_pct, mem_pct, nets, balloon_mb, swap_mb, consolidate, conn)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        committed_gb, status, snapshots, oldest_snapshot_at, ds_keys, first_seen_at, updated_at, cpu_pct, mem_pct, nets, balloon_mb, swap_mb, consolidate, conn, mem_limit_mb, cpu_limit_mhz)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (vcenter_id, vm_key) DO UPDATE SET name = excluded.name, power = excluded.power, power_since = excluded.power_since, host_name = excluded.host_name,
         host_id = excluded.host_id, cpu = excluded.cpu, mem_mb = excluded.mem_mb, guest_os = excluded.guest_os, ip = excluded.ip, tools = excluded.tools,
         tools_version = excluded.tools_version, committed_gb = excluded.committed_gb, status = excluded.status, snapshots = excluded.snapshots,
         oldest_snapshot_at = excluded.oldest_snapshot_at, ds_keys = excluded.ds_keys, updated_at = excluded.updated_at, cpu_pct = excluded.cpu_pct, mem_pct = excluded.mem_pct, nets = excluded.nets,
-        balloon_mb = excluded.balloon_mb, swap_mb = excluded.swap_mb, consolidate = excluded.consolidate, conn = excluded.conn`);
+        balloon_mb = excluded.balloon_mb, swap_mb = excluded.swap_mb, consolidate = excluded.consolidate, conn = excluded.conn,
+        mem_limit_mb = excluded.mem_limit_mb, cpu_limit_mhz = excluded.cpu_limit_mhz`);
     let added = 0;
     for (const v of items) {
       const p = prev.get(v.key);
@@ -118,7 +123,7 @@ export function applyVms(db, corpId, vcenterId, items, at, { truncated = items.l
       const since = !p ? null : v.power !== null && p.power !== null && v.power !== p.power ? at : p.power_since;
       up.run(vcenterId, v.key, corpId, v.name, v.power, since, v.host, v.host ? hosts.get(v.host) ?? null : null, v.cpu, v.memMb, v.guestOs, v.ip, v.tools, v.toolsVersion,
         v.committedGb, v.status, v.snapshots, v.oldestSnapshotAt, v.dsKeys, at, at, v.cpuPct ?? null, v.memPct ?? null, v.nets ?? null,
-        v.balloonMb ?? null, v.swapMb ?? null, v.consolidate ?? null, v.conn ?? null);
+        v.balloonMb ?? null, v.swapMb ?? null, v.consolidate ?? null, v.conn ?? null, v.memLimitMb ?? null, v.cpuLimitMhz ?? null);
     }
     recordVmUsage(db, corpId, vcenterId, items, at);
     const removed = db.prepare('DELETE FROM vms WHERE vcenter_id = ? AND updated_at < ?').run(vcenterId, at).changes;
@@ -183,6 +188,7 @@ export function flagSql(flag, at, osNames = null) {
     case 'memReclaim': return [`(m.power = 'on' AND (m.balloon_mb > 0 OR m.swap_mb > 0))`, []];
     case 'consolidate': return [`(m.consolidate = 1)`, []];
     case 'conn': return [`(m.conn IN (${BAD_CONN.map(() => '?').join(', ')}))`, BAD_CONN];
+    case 'limit': return ['((m.mem_limit_mb >= 0 AND m.mem_mb IS NOT NULL AND m.mem_limit_mb < m.mem_mb) OR m.cpu_limit_mhz >= 0)', []];
     case 'osEol': case 'osEolSoon': return [`(m.guest_os IN (SELECT value FROM json_each(?)))`, [JSON.stringify(osNames?.[flag] ?? [])]];
     default: return null;
   }
@@ -199,9 +205,17 @@ export function flagsOf(r, at) {
   if (r.power === 'on' && (r.balloon_mb > 0 || r.swap_mb > 0)) out.push('memReclaim');
   if (r.consolidate === 1) out.push('consolidate');
   if (BAD_CONN.includes(r.conn)) out.push('conn');
+  if (limitOf(r)) out.push('limit');
   const life = guestOsLife(r.guest_os, at)?.state;
   for (const [f, st] of Object.entries(OS_FLAG_STATE)) if (life === st) out.push(f);
   return out;
+}
+
+/** 자원 제한 — 메모리 제한이 설정 메모리보다 낮거나 CPU 제한이 있으면 { memMb, cpuMhz }(없는 쪽 null), 아니면 null. 판정은 flagSql 'limit' 과 같다. */
+export function limitOf(r) {
+  const mem = r.mem_limit_mb !== null && r.mem_limit_mb !== undefined && r.mem_limit_mb >= 0 && r.mem_mb !== null && r.mem_mb !== undefined && r.mem_limit_mb < r.mem_mb ? r.mem_limit_mb : null;
+  const cpu = r.cpu_limit_mhz !== null && r.cpu_limit_mhz !== undefined && r.cpu_limit_mhz >= 0 ? r.cpu_limit_mhz : null;
+  return mem === null && cpu === null ? null : { memMb: mem, cpuMhz: cpu };
 }
 
 export const vmOut = (r, at) => ({
@@ -217,6 +231,8 @@ export const vmOut = (r, at) => ({
   // 메모리 회수(MB, 엣지 0.19.0+ 켜진 VM) · 디스크 통합 필요 · 관리 연결 상태 — 모르면 null
   balloonMb: r.power === 'on' ? r.balloon_mb ?? null : null, swapMb: r.power === 'on' ? r.swap_mb ?? null : null,
   consolidate: r.consolidate === 1 ? true : r.consolidate === 0 ? false : null, conn: r.conn ?? null,
+  // 자원 제한(엣지 0.24.0+) — -1 = 없음, 모르면 null
+  memLimitMb: r.mem_limit_mb ?? null, cpuLimitMhz: r.cpu_limit_mhz ?? null,
 });
 
 /**

@@ -4,7 +4,7 @@
 import { vcenterClusters, imbalancedClusters } from '../cluster/clusters.js';
 import { balanceOf, balanceText } from '../cluster/balance.js';
 import { vcenterDatastores, DEFAULT_DATASTORE_PCT } from '../datastore/datastores.js';
-import { flagsOf, LIFE_FLAGS, osEolCounts, netsOf, BAD_CONN, CONN_TEXT, vmSignalCounts } from '../vms/vms.js';
+import { flagsOf, LIFE_FLAGS, osEolCounts, netsOf, BAD_CONN, CONN_TEXT, vmSignalCounts, limitOf } from '../vms/vms.js';
 import { networkSummary } from '../vms/networks.js';
 import { dvpgMap, dvpgChecks } from '../hostnet/dvpg.js';
 import { getAlerting } from '../settings.js';
@@ -71,6 +71,8 @@ export function vmCell(r, at) {
     nets: netsOf(r.nets),
     // 메모리 회수 MB(엣지 0.19.0+, 켜진 VM) — 모르면 null
     balloonMb: r.power === 'on' ? r.balloon_mb ?? null : null, swapMb: r.power === 'on' ? r.swap_mb ?? null : null,
+    // 자원 제한(엣지 0.24.0+) — 걸렸으면 { memMb, cpuMhz }, 없거나 모르면 null · limitKnown = 제한 여부를 앎
+    limit: limitOf(r), limitKnown: r.mem_limit_mb !== null && r.mem_limit_mb !== undefined,
   };
 }
 
@@ -283,9 +285,14 @@ export function memReclaimOf(h) {
   const b = sum('balloonMb'); const s = sum('swapMb');
   const parts = [b ? `벌룬 ${gb(b)}` : '', s ? `스왑 ${gb(s)}` : ''].filter(Boolean).join(' · ');
   const names = rec.slice().sort((x, y) => (y.balloonMb || 0) + (y.swapMb || 0) - (x.balloonMb || 0) - (x.swapMb || 0)).map((v) => v.name);
-  const why = h.memPct !== null && h.memPct !== undefined && h.memPct < RECLAIM_HOST_PCT
-    ? `호스트 메모리 사용 ${h.memPct}% — 호스트 부족보다 VM 메모리 제한(limit)이나 지나간 압박에서 남은 스왑일 수 있습니다`
-    : `호스트 메모리가 모자란 신호입니다${h.memPct !== null && h.memPct !== undefined ? `(사용 ${h.memPct}%)` : ''} — VM 을 옮기거나 메모리를 늘리세요`;
+  // 메모리 제한(엣지 0.24.0+)을 알면 원인을 가른다 — 제한이 설정 메모리보다 낮은 VM 은 호스트에 여유가 있어도 회수된다
+  const capped = rec.filter((v) => v.limit?.memMb !== null && v.limit?.memMb !== undefined);
+  const hostLow = h.memPct !== null && h.memPct !== undefined && h.memPct < RECLAIM_HOST_PCT;
+  const hostShort = `호스트 메모리가 모자란 신호입니다${h.memPct !== null && h.memPct !== undefined ? `(사용 ${h.memPct}%)` : ''} — VM 을 옮기거나 메모리를 늘리세요`;
+  const why = capped.length === rec.length ? `메모리 제한(limit)이 설정 메모리보다 낮게 걸려 있습니다 — 호스트 부족이 아니라 제한 때문이니 제한을 풀거나 올리세요`
+    : capped.length ? `${capped.length}대(${capped.slice(0, 2).map((v) => v.name).join(', ')})는 메모리 제한(limit) 때문, 나머지는 ${hostLow ? '지나간 압박에서 남은 스왑일 수 있습니다' : hostShort}`
+      : hostLow ? `호스트 메모리 사용 ${h.memPct}% — ${rec.every((v) => v.limitKnown) ? '메모리 제한도 없어 지나간 압박에서 남은 스왑일 가능성이 큽니다' : '호스트 부족보다 VM 메모리 제한(limit)이나 지나간 압박에서 남은 스왑일 수 있습니다'}`
+        : hostShort;
   return { count: rec.length, balloonMb: b, swapMb: s, vms: names.slice(0, 3), text: `메모리 회수 중인 VM ${rec.length}대(${parts}: ${names.slice(0, 3).join(', ')}${rec.length > 3 ? ' 외' : ''}) — ${why}` };
 }
 
@@ -346,7 +353,7 @@ function vcenterChecks(clusters, rows, sync, at, datastores = [], app = null, dv
     const count = (flag) => rows.filter((r) => flagsOf(r, at).includes(flag)).length;
     const bad = rows.filter((r) => BAD_CONN.includes(r.conn));
     if (bad.length) out.push({ level: 'bad', kind: 'vmconn', text: `관리 연결 이상 VM ${bad.length}대(${bad.slice(0, 3).map((r) => `${r.name} ${CONN_TEXT[r.conn]}`).join(', ')}${bad.length > 3 ? ' 외' : ''}) — 구성 파일·데이터스토어를 잃었거나 등록이 깨졌습니다. vSphere Client 에서 VM 상태를 확인하세요.` });
-    const parts = [['alarm', '경보'], ['snapshot', '오래된 스냅숏'], ['consolidate', '디스크 통합 필요'], ['tools', 'Tools 꺼짐·없음'], ['offLong', '오래 꺼짐'], ['osEol', '지원 끝난 OS']].map(([f, l]) => [l, count(f)]).filter(([, n]) => n);
+    const parts = [['alarm', '경보'], ['snapshot', '오래된 스냅숏'], ['consolidate', '디스크 통합 필요'], ['limit', '자원 제한(limit)'], ['tools', 'Tools 꺼짐·없음'], ['offLong', '오래 꺼짐'], ['osEol', '지원 끝난 OS']].map(([f, l]) => [l, count(f)]).filter(([, n]) => n);
     if (parts.length) out.push({ level: 'info', kind: 'vmflags', text: `VM 점검: ${parts.map(([l, n]) => `${l} ${n}대`).join(' · ')}.` });
   }
   const rank = { bad: 0, warn: 1, info: 2 };

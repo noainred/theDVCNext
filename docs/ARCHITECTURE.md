@@ -904,6 +904,11 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
   (호스트 장비 `vms.host_id`, 이름) 짝) → 그 포트그룹에 붙은 VM. 트렁크(범위·표준 4095)는 게스트 태깅이라 세지 않고 수만(`trunks`), 오래된 보고(분산 120분·표준 60분)는 쓰지 않음, 읽은 vCenter·호스트 수 `knownVcs`·`knownHosts`.
   `listVms` filter.vlan → 응답 `vlan` 정보 · `GET /api/vms?vlan=0..4094`(밖이면 400) · 질문 'VLAN 120 에 붙은 VM'·'VLAN 120'(VM 낱말 없어도) — parse `VM_VLAN`, 이름 조각은 VM 찾기 칸처럼 더 거름.
   웹: VM 목록 'VLAN N ✕' 칩(?vlan=), 네트워크 패널 'VLAN N 의 VM 모두'(태그 VLAN 1~4094 하나일 때만), VM 화면 네트워크 줄 VLAN 링크, 질문 답 아래 찾은 포트그룹 수·트렁크 안내.
+- VM 자원 제한(#189, 엣지 0.24.0 — VM 목록에 `memLimitMb`·`cpuLimitMhz`, -1 = 없음): `vms.mem_limit_mb`·`cpu_limit_mhz`(모르면 null). 판정 하나 `vms.js limitOf`(= `flagSql 'limit'`) —
+  메모리 제한이 설정 메모리보다 낮거나(같거나 크면 실제로 묶지 않아 제외, 설정 메모리를 모르면 제외) CPU 제한이 걸림 → 점검 항목 `limit`(VM 목록 칩·요약 수, 가상화 'VM 점검' 줄).
+  메모리 회수 원인을 가른다: 호스트 줄 `memReclaimOf` — 회수 VM 이 모두 제한이면 '제한 때문', 일부면 대수·이름, 제한이 없다고 아는데 호스트 여유면 '지나간 압박' ·
+  VM 화면 회수 줄 원인 + 회수 없을 때 메모리 제한 줄, CPU 제한은 호스트 코어 MHz × vCPU 에 견준 % · 변경 기록 kind `limit`('메모리/CPU' 글, 둘 다 알 때만) ·
+  질문 '메모리 제한 걸린 VM'·'limit 걸린 VM'(회수 낱말보다 먼저). 정정: 'VLAN 5000 VM' 처럼 0~4094 밖이면 전체 VM 이 아니라 0대(#188 결함). 실제 vCenter 미검증.
 - 네트워크 질문(#170): 주제 `netdrift`('네트워크 구성 다른 클러스터'·'포트그룹 빠진 호스트'·'VLAN 다른 호스트'·'분산 스위치 빠진 호스트' — 업링크 주제 앞, VM 낱말이 있으면 제외)
   = `portgroups.js` `driftList`(법인 범위 클러스터를 한 번에 읽어 비교, 주의 먼저·이름 조각은 클러스터·포트그룹·어긋난 호스트). VM 주제의 '포트그룹·네트워크·VLAN' 은 이름 조각을
   네트워크 이름으로만 찾고(`listVms` `netLike`, VM 낱말 없이 '포트그룹 X' 도), '네트워크 없는 VM' 은 켜졌는데 nets 가 빈 VM(`noNet`), '네트워크 바뀐 VM' 은 변경 kind `network`.

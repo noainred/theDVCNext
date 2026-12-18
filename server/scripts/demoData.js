@@ -350,6 +350,8 @@ export function demoVms(names, seed, at) {
         ...(i % 6 === 1 ? { snapshots: 1 + (i % 3), oldestSnapshotAt: at - Math.round((1 + r * 20) * 86400000) } : { snapshots: 0 }),
         // 엣지 0.19.0 모양 — 관리 연결·디스크 통합(첫 법인 첫 vCenter 의 14번째 VM 은 스냅숏을 지웠는데 통합이 남음)·메모리 회수(켜진 VM 은 0)
         conn: 'connected', consolidate: seed === 0 && vi === 0 && i === 13, ...(off ? {} : { balloonMb: 0, swapMb: 0 }),
+        // 엣지 0.24.0 모양 — 자원 제한(-1 = 없음). kr-pus1 첫 db 는 메모리 제한 16GB(설정 32GB), pl-krk1 첫 batch 는 CPU 제한 4,000MHz
+        memLimitMb: seed === 0 && vi === 1 && i === 2 ? 16384 : -1, cpuLimitMhz: seed === 2 && vi === 1 && i === 3 ? 4000 : -1,
       });
       if (!off) Object.assign(vms[vms.length - 1], vmLoad(vms[vms.length - 1].name, at));
     }
@@ -364,6 +366,8 @@ export function demoVms(names, seed, at) {
           committedGb: 60, status: 'green', snapshots: 0, conn: 'connected', consolidate: false,
           // 과할당 클러스터 — 몇 대는 호스트가 메모리를 회수 중(벌룬), 한 대는 호스트 스왑까지(합성)
           balloonMb: i % 6 === 0 ? 768 + i * 32 : 0, swapMb: i === 12 ? 384 : 0,
+          // 벌룬 중인 개발 VM 은 메모리 제한 4GB(설정 8GB) — 호스트 부족이 아니라 제한 때문임을 보여 준다(엣지 0.24.0 모양)
+          memLimitMb: i % 6 === 0 ? 4096 : -1, cpuLimitMhz: -1,
         });
         Object.assign(vms[vms.length - 1], vmLoad(vms[vms.length - 1].name, at));
       }
@@ -376,7 +380,7 @@ export function demoVms(names, seed, at) {
           key: `${vc}-rpt-${String(i).padStart(3, '0')}`, name: `${prefix}-${svcB}-report-${String(i + 1).padStart(2, '0')}`, datastores: [`datastore-${seed}${vi}${i % 3}`],
           power: 'on', host: hot, cpu: 8, memMb: 16384, guestOs: 'Microsoft Windows Server 2022 (64-bit)', networks: ['dvpg-app-v120'],
           ip: `10.${seed + 1}.${190 + vi}.${10 + i}`, tools: 'guestToolsRunning', toolsVersion: 'guestToolsCurrent',
-          committedGb: 120, status: 'green', snapshots: 0, conn: 'connected', consolidate: false, balloonMb: 0, swapMb: 0,
+          committedGb: 120, status: 'green', snapshots: 0, conn: 'connected', consolidate: false, balloonMb: 0, swapMb: 0, memLimitMb: -1, cpuLimitMhz: -1,
         });
         Object.assign(vms[vms.length - 1], vmLoad(vms[vms.length - 1].name, at));
       }
