@@ -45,6 +45,7 @@ export default function ComputePage({ tab, corps, query }) {
   const [sum, , reloadSum] = useLoad(`/api/compute/summary${q({ corpId })}`);
   const go = (t, extra = {}) => { window.location.hash = `#/compute/${t}${q({ corpId, ...extra })}`; };
   const hostsHref = (col) => `#/compute/servers${q({ corpId, view: 'hosts', col })}`;
+  const clustersHref = (col) => `#/compute/virtual${q({ corpId, view: 'clusters', col })}`;
   const setCorp = (v) => { window.location.hash = `#/compute/${tab}${q({ corpId: v })}`; };
   const TABS = [
     ['services', '서비스', sum ? n0(sum.services) : ''],
@@ -81,8 +82,9 @@ export default function ComputePage({ tab, corps, query }) {
           <div className="stat"><div className="l">vCenter</div><div className="v">{n0(sum.vcenters)}
             {sum.vcApplianceIssues > 0 && <small className="warn-text-inline" title="어플라이언스 상태(저장소·메모리·DB 등)가 주황·빨강인 vCenter"> 어플라이언스 {sum.vcApplianceIssues}</small>}
             {sum.vcBackupIssues > 0 && <small className="warn-text-inline" title="파일 백업이 실패했거나 7일 넘게 성공하지 못한 vCenter"> 백업 {sum.vcBackupIssues}</small>}</div></div>
-          <div className={`stat ${sum.clusterIssues || sum.clusterImbalanced || sum.netDrift ? 'warn' : ''}`}><div className="l">클러스터</div><div className="v">{n0(sum.clusters)}{sum.clusterIssues > 0 && <small> N+1 문제 {sum.clusterIssues}</small>}{sum.clusterImbalanced > 0 && <small> 쏠림 {sum.clusterImbalanced}</small>}
-            {sum.netDrift > 0 && <small title="같은 클러스터 호스트끼리 포트그룹·VLAN·분산 스위치 연결이 달라 VM 을 옮기거나 HA 로 다시 켤 때 실패할 수 있는 클러스터 — 가상화 탭 '볼 것'"> 네트워크 구성 {sum.netDrift}</small>}</div></div>
+          <div className={`stat ${sum.clusterIssues || sum.clusterImbalanced || sum.netDrift ? 'warn' : ''}`}><div className="l">클러스터</div><div className="v">{n0(sum.clusters)}{sum.clusterIssues > 0 && <small> <a className="warn-text-inline" href={clustersHref('n1')} title="호스트 1대 장애 시 남은 호스트가 받지 못하거나(100% 넘음) 빠듯한 클러스터·일하는 호스트 1대뿐 — 누르면 클러스터 점검표">N+1 문제 {sum.clusterIssues}</a></small>}
+            {sum.clusterImbalanced > 0 && <small> <a className="warn-text-inline" href={clustersHref('balance')} title="호스트 간 사용률 차이가 큰 클러스터 — 누르면 클러스터 점검표">쏠림 {sum.clusterImbalanced}</a></small>}
+            {sum.netDrift > 0 && <small> <a className="warn-text-inline" href={clustersHref('net')} title="같은 클러스터 호스트끼리 포트그룹·VLAN·분산 스위치 연결이 달라 VM 을 옮기거나 HA 로 다시 켤 때 실패할 수 있는 클러스터 — 누르면 클러스터 점검표">네트워크 구성 {sum.netDrift}</a></small>}</div></div>
           <div className="stat"><div className="l">ESXi 호스트</div><div className="v">{n0(sum.hosts)}{sum.maintHosts > 0 && <small className="warn-text-inline"> 유지보수 {sum.maintHosts}</small>}
             {sum.secureWarn > 0 && <small> <a className="warn-text-inline" href={hostsHref('sec')} title="SSH·ESXi Shell 이 오래 켜져 있거나 NTP 가 없는·멈춘 호스트 — 누르면 ESXi 점검표">보안 구성 {sum.secureWarn}</a></small>}
             {sum.nicIssues > 0 && <small> <a className="warn-text-inline" href={hostsHref('nic')} title="물리 NIC 업링크가 끊겼거나(모두·이중화·일부) 속도가 다른 호스트 — 누르면 ESXi 점검표">업링크 {sum.nicIssues}</a></small>}
@@ -110,7 +112,15 @@ export default function ComputePage({ tab, corps, query }) {
               : <VmList key={`${corpId}-${query.get('q') || ''}-${query.get('flag') || ''}-${query.get('net') || ''}`} corpId={corpId} showCorp={!corpId} initialQ={query.get('q') || ''} initialFlag={query.get('flag') || ''} initialNet={query.get('net') || ''} />}
           </>
         )
-          : tab === 'virtual' ? <VirtualTab key={corpId} corpId={corpId} vcId={query.get('vc') || ''} initialOut={query.get('out') || ''} initialBal={query.get('bal') || ''} initialTrend={query.get('trend') || ''} initialDs={query.get('ds') || ''} initialNet={query.get('net') || ''} onPick={(id) => go('virtual', { vc: id })} onGo={(p) => go('virtual', p)} />
+          : tab === 'virtual' ? (
+            <>
+              <span className="seg cmp-mode srv-view" role="group" aria-label="보기">
+                {VIRT_VIEWS.map(([k, l]) => <button key={k || 'one'} type="button" className={(query.get('view') || '') === k ? 'on' : ''} aria-pressed={(query.get('view') || '') === k} onClick={() => go('virtual', { view: k })}>{l}</button>)}
+              </span>
+              {query.get('view') === 'clusters' ? <ClusterMatrix corpId={corpId} col={query.get('col') || ''} onCol={(c) => go('virtual', { view: 'clusters', col: c })} />
+                : <VirtualTab key={corpId} corpId={corpId} vcId={query.get('vc') || ''} initialOut={query.get('out') || ''} initialBal={query.get('bal') || ''} initialTrend={query.get('trend') || ''} initialDs={query.get('ds') || ''} initialNet={query.get('net') || ''} onPick={(id) => go('virtual', { vc: id })} onGo={(p) => go('virtual', p)} />}
+            </>
+          )
             : <ServicesTab corpId={corpId} svcId={/^\d+$/.test(query.get('svc') || '') ? query.get('svc') : null} view={query.get('view') || 'map'} onOpen={(id) => go('services', { svc: id })}
               onView={(v) => go('services', { svc: query.get('svc'), view: v })} onBack={() => go('services')} onChanged={reloadSum} />}
     </>
@@ -1317,20 +1327,22 @@ function ServerDetail({ s }) {
 // ESXi 호스트 점검표 — 호스트 한 줄 × 신호 칸(장비·BMC 하드웨어·vCenter 센서·업링크·스토리지 경로·보안·재부팅·빌드·네트워크 구성).
 // 칸 판정은 서버 compute.js hostCells(각 모듈 판정 그대로). 머리 칩으로 그 칸이 문제·주의인 호스트만 본다(주소 ?col=).
 const HM_TONE = { bad: '문제', warn: '주의', info: '참고', ok: '정상', stale: '오래됨' };
-function HmCell({ c }) {
+function HmCell({ c, href = null }) {
   if (!c) return <span className="muted small" title="이 값을 받지 못함(엣지 버전·설정·BMC 계정)">—</span>;
-  return <span className={`hx-cell t-${c.tone}`} title={c.title || HM_TONE[c.tone]}>{c.text}</span>;
+  return href ? <a className={`hx-cell t-${c.tone}`} href={href} title={c.title || HM_TONE[c.tone]}>{c.text}</a>
+    : <span className={`hx-cell t-${c.tone}`} title={c.title || HM_TONE[c.tone]}>{c.text}</span>;
 }
 // 좁은 화면 요약 칩 — 칸 글자만으로 뜻이 모자라는 칸에 앞말을 붙인다('이중화 끊김' → '업링크 이중화 끊김')
 // 하드웨어 점검표 칸(전원·온도·팬·디스크·DIMM·흡기·BMC 기록·보증·EOL)은 글자가 짧아('위험'·'35°C') 칸 이름을 앞에 붙인다.
-const SUM_PREFIX = { state: '장비', hw: 'BMC', nic: '업링크', path: '스토리지', boot: '재부팅', build: '빌드', net: '네트워크' };
+const SUM_PREFIX = { state: '장비', hw: 'BMC', nic: '업링크', path: '스토리지', boot: '재부팅', build: '빌드', net: '네트워크', n1: 'N+1' };
 const SUM_SELF = new Set(['sensor', 'sec']);
 const sumText = (k, text, label) => {
   const p = SUM_PREFIX[k] || (SUM_SELF.has(k) ? '' : label);
   return p && !text.startsWith(p) ? `${p} ${text}` : text;
 };
 // 점검표 공용 — 줄 = 호스트·서버, 칸 = 신호. 머리 칩으로 그 칸이 문제·주의인 줄만(주소 ?col=). 칸 판정은 서버(compute.js hostCells · hwMatrix.js serverCells).
-function CheckMatrix({ url, title, unit, sub, col, onCol, empty, note }) {
+const serverHref = (r) => (r.deviceId ? `#/compute/server${q({ id: r.deviceId })}` : null);
+function CheckMatrix({ url, title, unit, counter = '대', hint = '이름을 누르면 물리 서버 화면', href = serverHref, cellHref = null, sub, col, onCol, empty, note }) {
   const [d, err] = useLoad(url);
   const [all, setAll] = useState(false);
   if (err) return <ErrorBox error={err} />;
@@ -1344,7 +1356,7 @@ function CheckMatrix({ url, title, unit, sub, col, onCol, empty, note }) {
   const warn = d.rows.filter((r) => r.worst === 'warn').length;
   return (
     <div className="card">
-      <header><h3>{title} <span className="muted small">{unit} {total}대 · 문제 {bad} · 주의 {warn} — 칸에 마우스를 올리면 내용, 이름을 누르면 물리 서버 화면</span></h3></header>
+      <header><h3>{title} <span className="muted small">{unit} {total}{counter} · 문제 {bad} · 주의 {warn} — 칸에 마우스를 올리면 내용, {hint}</span></h3></header>
       <div className="chips hx-cols">
         <button type="button" className={`cmp-chip ${!col && !all ? 'on' : ''}`} aria-pressed={!col && !all} onClick={() => { onCol(''); setAll(false); }}>문제·주의 있는 {unit} <b>{d.rows.filter((r) => r.issues > 0).length}</b></button>
         <button type="button" className={`cmp-chip ${!col && all ? 'on' : ''}`} aria-pressed={!col && all} onClick={() => { onCol(''); setAll(true); }}>전체 <b>{total}</b></button>
@@ -1354,17 +1366,27 @@ function CheckMatrix({ url, title, unit, sub, col, onCol, empty, note }) {
           return <button key={c.key} type="button" className={`cmp-chip ${col === c.key ? 'on' : ''}`} aria-pressed={col === c.key} onClick={() => onCol(col === c.key ? '' : c.key)}>{c.label} <b className={n.bad ? 'bad-text' : 'warn-text-inline'}>{n.bad + n.warn}</b></button>;
         })}
       </div>
-      <Table rows={rows} rowKey={(r) => `${r.vcenterId ?? ''}|${r.deviceId ?? ''}|${r.name}`} limit={40} empty={`조건에 맞는 ${unit}가 없습니다.`} columns={[
+      <Table rows={rows} rowKey={(r) => `${r.vcenterId ?? ''}|${r.deviceId ?? r.key ?? ''}|${r.name}`} limit={40} empty={`조건에 맞는 ${unit}가 없습니다.`} columns={[
         { key: 'name', title: unit, sort: (r) => r.name, render: (r) => (
-          <div className="hx-host">{r.deviceId ? <a href={`#/compute/server${q({ id: r.deviceId })}`}><b>{r.name}</b></a> : <b>{r.name}</b>}
+          <div className="hx-host">{href(r) ? <a href={href(r)}><b>{r.name}</b></a> : <b>{r.name}</b>}
             <div className="muted small">{sub(r)}</div>
             {r.issues > 0 && <div className="hx-sum">{d.columns.filter((c) => r.cells[c.key] && (r.cells[c.key].tone === 'bad' || r.cells[c.key].tone === 'warn')).map((c) => <HmCell key={c.key} c={{ ...r.cells[c.key], text: sumText(c.key, r.cells[c.key].text, c.label) }} />)}</div>}</div>
         ) },
-        ...d.columns.map((c) => ({ key: c.key, title: c.label, sort: (r) => (r.cells[c.key] ? rank[r.cells[c.key].tone] : null), render: (r) => <HmCell c={r.cells[c.key]} /> })),
+        ...d.columns.map((c) => ({ key: c.key, title: c.label, sort: (r) => (r.cells[c.key] ? rank[r.cells[c.key].tone] : null), render: (r) => <HmCell c={r.cells[c.key]} href={cellHref && r.cells[c.key] ? cellHref(r, c.key) : null} /> })),
       ]} />
       <p className="muted small" style={{ margin: '6px 0 0' }}>{typeof note === 'function' ? note(d) : note}</p>
     </div>
   );
+}
+// 클러스터 점검표 — 이름·N+1 칸은 그 vCenter 의 '1대 장애 시 추이' 패널, 쏠림 칸은 '쏠림 줄이기' 패널로
+const clusterHref = (r) => `#/compute/virtual${q({ vc: r.vcenterId, trend: r.key })}`;
+const clusterCellHref = (r, k) => (k === 'n1' ? clusterHref(r) : k === 'balance' && r.cells.balance.tone === 'warn' ? `#/compute/virtual${q({ vc: r.vcenterId, bal: r.key })}` : null);
+const clusterSub = (r) => <>{r.corpCode} › <a href={`#/compute/virtual${q({ vc: r.vcenterId })}`}>{r.vcenter}</a> · 호스트 {r.hostCount}대{r.vmsOn ? ` · 켜진 VM ${r.vmsOn}` : ''}</>;
+const VIRT_VIEWS = [['', 'vCenter 하나씩'], ['clusters', '클러스터 점검표']];
+function ClusterMatrix({ corpId, col, onCol }) {
+  return <CheckMatrix key="clusters" url={`/api/compute/clusters${q({ corpId })}`} title="클러스터 점검표" unit="클러스터" counter="개" hint="이름·N+1 칸을 누르면 1대 장애 시 추이"
+    href={clusterHref} cellHref={clusterCellHref} sub={clusterSub} col={col} onCol={onCol} empty="볼 수 있는 클러스터가 없습니다. vCenter 를 등록하고 엣지가 보고하면 여기 나옵니다."
+    note={(d) => `N+1 은 가장 큰 호스트 1대가 빠졌을 때 지금 사용량 기준(${d.limits.tightPct}% 넘으면 주의·100% 넘으면 문제, 바닥나는 날(추정)이 ${d.limits.runwayDays}일 안이면 주의), 쏠림은 호스트 간 차이 ${d.limits.spreadPp}%p 이상·가장 높은 호스트 ${d.limits.hotPct}% 이상, 과할당은 참고 기준 vCPU ${d.limits.vcpuRatio}:1 · 메모리 ${d.limits.vramPct}%. 호스트 점검은 BMC 하드웨어·센서·업링크·스토리지 경로·보안 구성·재부팅 중 호스트마다 가장 나쁜 칸입니다. — 는 값을 받지 못한 칸으로 정상으로 세지 않습니다.`} />;
 }
 const hostSub = (r) => <><a href={`#/compute/virtual${q({ vc: r.vcenterId })}`}>{r.vcenter}</a> › {r.cluster}{r.vmsOn ? ` · 켜진 VM ${r.vmsOn}` : ''}</>;
 const hwSub = (r) => <>{r.corpCode} › {r.datacenterCode} · {r.type === 'esxi_host' ? `ESXi${r.cluster ? ` (${r.cluster})` : ''}` : '서버'}{r.model ? ` · ${r.model}` : ''}</>;

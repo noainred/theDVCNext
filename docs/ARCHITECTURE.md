@@ -938,6 +938,12 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
   흡기 · BMC 기록 7일 · 보증 · EOL). 값은 `serversView`(물리 서버 탭 칸) 그대로. 흡기는 `hwFacts.js` 경계(권장 27°C 넘으면 주의 · A1 허용 32°C 넘으면 문제), BMC 기록은 위험 있으면 문제·경고만 있으면 주의,
   보증·EOL 은 지나면 주의 · `SOON_DAYS` 안이면 참고. 응답에 `soonDays`·`inlet` 경계를 실어 화면이 숫자를 박지 않는다. hwFacts → refresh → compute 고리를 피해 compute.js 밖에 둔다.
   웹: 물리 서버 탭 '하드웨어 점검표'(?view=hw) — ESXi 점검표와 같은 `CheckMatrix`(보기마다 key 로 상태를 나눔 — 같은 자리 재사용 시 앞 응답이 다른 보기 글에 섞이던 것 방지), 물리 서버 KPI '하드웨어 N' 링크.
+- 클러스터 점검표(#184, `compute/clusterMatrix.js clusterCells`·`clusterMatrix`, `GET /api/compute/clusters?corpId=`): 클러스터 한 줄 × 칸 여덟(호스트 · N+1 여유 · HA · 쏠림 · 과할당 · ESXi 빌드 · 네트워크 구성 · 호스트 점검).
+  값은 `vcenterView` 클러스터 그대로 — N+1 은 `clusterCapacity` status(over 문제 · tight·single 주의, 바닥나는 날(추정)이 `RUNWAY_WARN_DAYS` 안이면 주의로 올림), HA 꺼짐 주의·승인 제어 꺼짐 참고,
+  쏠림 `balanceOf`, 과할당 `overcommitOf`(VM 목록 없으면 null), 빌드 `buildMixOf`(진행 중 참고·멈춤 주의), 네트워크 `pgDriftOf`(호스트 2대 미만이면 null), 호스트 = 장비 장애·보고 끊김·vCenter 연결 끊김 문제 · 유지보수 참고,
+  호스트 점검 = 호스트마다 `hostCells` 의 BMC 하드웨어·센서·업링크·경로·보안·재부팅 중 가장 나쁜 칸으로 센 대수. 응답 `limits` 에 경계(90%·30일·30%p·70%·4:1·100%)를 실어 화면이 숫자를 박지 않는다.
+  웹: 가상화 탭 'vCenter 하나씩 | 클러스터 점검표'(?view=clusters&col=) — `CheckMatrix` 에 href·cellHref·counter·hint 를 더해 이름·N+1 칸 → 그 vCenter '1대 장애 시 추이'(?trend=), 쏠림 칸 → '쏠림 줄이기'(?bal=);
+  클러스터 KPI 'N+1 문제·쏠림·네트워크 구성' 이 그 칸으로 링크.
 - 여러 종류의 서버(VM · 물리 서버 · 스토리지 · 스위치 …)를 업무 단위(서비스)로 묶어 한 화면에서 봅니다. 서비스는 법인 단위이고, 만들기·고치기는 그 법인 관리자·운영자(장비 쓰기와 같은 범위 — 중앙 역할만으로는 쓰기 없음), 보기는 법인 조회 규칙.
 - 소속(VM 하나는 서비스 하나에만): ① 직접 지정(`service_pins`, VM 이름으로 지정 — 없는 이름은 400) ② VM 이름 패턴(`*` 만 쓰는 글롭, 대소문자 무시 — 여러 서비스가 맞으면 `*` 를 뺀 글자 수가 긴 패턴, 같으면 먼저 만든 서비스).
   물리 장비는 태그 `service:<키>`(역할은 `role:<값>`)로 들어오고 태그가 여럿이면 여러 서비스에 함께 보입니다. 글롭은 정규식을 만들지 않고 조각 비교로 판정해 입력과 무관하게 선형입니다.
