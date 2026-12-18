@@ -1,16 +1,21 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { get, post, put, del } from '../api.js';
+import { get, post, put, del, label } from '../api.js';
 import { ErrorBox, Card, Field } from '../components/ui.jsx';
 import { Crumbs } from '../components/nav.jsx';
 import MultiChart, { PALETTE, fmtVal } from '../components/MultiChart.jsx';
+import { exploreHref } from './ExplorePage.jsx';
 
-// 사용자 정의 대시보드 — 개인 소유. 위젯 둘: 여러 장비 겹쳐 보기 · 법인(태그로 좁힌) 평균·최대.
+// 사용자 정의 대시보드 — 개인 소유. 위젯 셋: 여러 장비 겹쳐 보기 · 법인(태그로 좁힌) 평균·최대 · 묶어 보기(지표 탐색과 같은 조건).
 const METRIC_LABEL = { cpu: 'CPU', memory: '메모리', disk: '디스크', ready: 'CPU 준비율', latency: '디스크 지연', net: '네트워크', temp: '온도', power: '전력' };
 const DEVICE_METRICS = Object.keys(METRIC_LABEL);
 const CORP_METRICS = ['cpu', 'memory', 'disk'];
 const RANGES = [['1h', '1시간'], ['6h', '6시간'], ['24h', '24시간'], ['7d', '7일'], ['30d', '30일']];
 const MAX_SERIES = 8;
 const MAX_WIDGETS = 12;
+const BYS = [['corp', '법인'], ['datacenter', '데이터센터'], ['type', '장비 종류'], ['device', '장비'], ['tag', '태그 값']];
+const TYPES = ['vcenter', 'esxi_host', 'server', 'storage', 'network', 'san_switch', 'other'];
+const byText = (by) => (by?.startsWith('tag:') ? `태그 ${by.slice(4)}` : (BYS.find(([k]) => k === by) || [, by])[1]);
+const gapOf = (res) => Math.max(1, Math.ceil(450 / res) - 1);
 
 export default function DashboardsPage() {
   const [list, setList] = useState(null);
@@ -30,7 +35,7 @@ export default function DashboardsPage() {
       <div className="head">
         <div>
           <h2>대시보드</h2>
-          <p className="sub">여러 장비의 같은 지표를 한 그래프에 겹쳐 보거나 법인 평균을 나란히 둡니다. 나만 보는 화면입니다.</p>
+          <p className="sub">여러 장비의 같은 지표를 한 그래프에 겹쳐 보거나, 법인 평균을 나란히 두거나, 지표 탐색의 묶어 보기를 둡니다. 나만 보는 화면입니다.</p>
         </div>
       </div>
       <ErrorBox error={error} />
@@ -58,6 +63,7 @@ export default function DashboardsPage() {
 /** 위젯 계열 → 그래프 계열(색 slot 은 위젯 안 순서로 고정) */
 function chartSeries(w) {
   if (w.kind === 'devices') return w.series.map((s) => ({ ...s, slot: Math.max(0, w.deviceIds.indexOf(s.deviceId)) }));
+  if (w.kind === 'explore') return w.series.map((s, i) => ({ ...s, label: w.by === 'type' ? label(s.label) : s.label, slot: s.slot ?? i }));
   return w.series.map((s, i) => ({ ...s, slot: i }));
 }
 
@@ -67,13 +73,30 @@ const stat = (values) => {
   return { avg: Math.round((v.reduce((a, b) => a + b, 0) / v.length) * 10) / 10, last: v[v.length - 1] };
 };
 
-function WidgetView({ w, t, resolutionSec, gap }) {
+function defaultTitle(w) {
+  if (w.kind === 'devices') return `${METRIC_LABEL[w.metric]} · 장비 ${w.deviceIds.length}대`;
+  if (w.kind === 'explore') return `${METRIC_LABEL[w.metric]} ${w.agg === 'max' ? '최대' : '평균'} · ${byText(w.by)}별`;
+  return `${METRIC_LABEL[w.metric]} · 법인 평균·최대`;
+}
+
+function WidgetView({ w, t, resolutionSec, range }) {
   const series = chartSeries(w);
-  const title = w.title || (w.kind === 'devices' ? `${METRIC_LABEL[w.metric]} · 장비 ${w.deviceIds.length}대` : `${METRIC_LABEL[w.metric]} · 법인 평균·최대`);
-  const notes = [w.hidden ? `볼 수 없는 ${w.kind === 'corp' ? '법인' : `장비 ${w.hidden}대`}` : '', w.missing ? `지워진 ${w.kind === 'corp' ? '법인' : `장비 ${w.missing}대`}` : ''].filter(Boolean);
+  const title = w.title || defaultTitle(w);
+  // 묶어 보기는 1시간 칸으로 바뀔 수 있어 자기 시각 축을 싣는다
+  const wt = w.t || t;
+  const res = w.resolutionSec || resolutionSec;
+  const notes = w.kind === 'explore'
+    ? [w.hidden ? '고른 법인·데이터센터를 볼 수 없습니다' : '', w.missing ? '고른 법인·데이터센터가 지워졌습니다' : ''].filter(Boolean)
+    : [w.hidden ? `볼 수 없는 ${w.kind === 'corp' ? '법인' : `장비 ${w.hidden}대`}` : '', w.missing ? `지워진 ${w.kind === 'corp' ? '법인' : `장비 ${w.missing}대`}` : ''].filter(Boolean);
+  const actions = (
+    <span className="muted" style={{ fontSize: 12 }}>
+      {METRIC_LABEL[w.metric]} ({w.unit})
+      {w.kind === 'explore' && <> · <a href={exploreHref(w, range)}>탐색에서 열기</a></>}
+    </span>
+  );
   return (
-    <Card title={title} actions={<span className="muted" style={{ fontSize: 12 }}>{METRIC_LABEL[w.metric]} ({w.unit})</span>}>
-      <MultiChart t={t} series={series} unit={w.unit} resolutionSec={resolutionSec} gap={gap} label={title} />
+    <Card title={title} actions={actions}>
+      {w.error ? <p className="muted" style={{ margin: 0 }}>{w.error}</p> : <MultiChart t={wt} series={series} unit={w.unit} resolutionSec={res} gap={gapOf(res)} label={title} />}
       {series.length > 0 && (
         <div className="legend">
           {series.map((s) => {
@@ -88,6 +111,13 @@ function WidgetView({ w, t, resolutionSec, gap }) {
             );
           })}
         </div>
+      )}
+      {w.kind === 'explore' && !w.error && !w.hidden && !w.missing && (
+        <p className="muted" style={{ fontSize: 12, margin: '6px 0 0' }}>
+          장비 {w.deviceCount}대 · 묶음 {w.groupCount}개{series.length < w.groupCount ? ` 중 값 순 위 ${series.length}개` : ''}
+          {[w.scope || '볼 수 있는 법인 전부', w.type ? label(w.type) : '', w.tags ? `태그 ${w.tags}` : ''].filter(Boolean).map((x) => ` · ${x}`).join('')}
+          {w.coarsened ? ' · 장비가 많아 1시간 칸' : ''}
+        </p>
       )}
       {w.kind === 'corp' && w.deviceCount !== null && w.deviceCount !== undefined && <p className="muted" style={{ fontSize: 12, margin: '6px 0 0' }}>태그 {w.tags} — 장비 {w.deviceCount}대</p>}
       {w.kind === 'corp' && w.top?.length > 0 && (
@@ -145,11 +175,32 @@ function WidgetForm({ initial, corps, onSave, onCancel }) {
   const [devices, setDevices] = useState(initial?.devices || []);
   const [corpId, setCorpId] = useState(initial?.corpId || corps[0]?.id || '');
   const [tags, setTags] = useState(initial?.tags || '');
-  const metrics = kind === 'devices' ? DEVICE_METRICS : CORP_METRICS;
-  const ok = kind === 'devices' ? devices.length > 0 : !!corpId;
+  // 묶어 보기 — 법인은 고르지 않아도 된다(볼 때 볼 수 있는 법인 전부)
+  const ex = initial?.kind === 'explore' ? initial : {};
+  const [byKind, setByKind] = useState(ex.by?.startsWith('tag:') ? 'tag' : ex.by || 'corp');
+  const [tagKey, setTagKey] = useState(ex.by?.startsWith('tag:') ? ex.by.slice(4) : 'env');
+  const [agg, setAgg] = useState(ex.agg || 'avg');
+  const [exCorp, setExCorp] = useState(ex.corpId ? String(ex.corpId) : '');
+  const [exDc, setExDc] = useState(ex.datacenterId ? String(ex.datacenterId) : '');
+  const [type, setType] = useState(ex.type || '');
+  const [dcs, setDcs] = useState([]);
+  useEffect(() => {
+    if (kind !== 'explore' || !exCorp) { setDcs([]); return; }
+    get(`/api/corps/${exCorp}/datacenters`).then(setDcs, () => setDcs([]));
+  }, [kind, exCorp]);
+  const metrics = kind === 'corp' ? CORP_METRICS : DEVICE_METRICS;
+  const tagKeyOk = /^[a-z0-9][a-z0-9_.\-/]{0,39}$/.test(tagKey.trim().toLowerCase());
+  const ok = kind === 'devices' ? devices.length > 0 : kind === 'explore' ? (byKind !== 'tag' || tagKeyOk) : !!corpId;
   const save = (e) => {
     e.preventDefault();
     const m = metrics.includes(metric) ? metric : 'cpu';
+    if (kind === 'explore') {
+      onSave({
+        kind, title: title.trim(), metric: m, by: byKind === 'tag' ? `tag:${tagKey.trim().toLowerCase()}` : byKind, agg,
+        corpId: exCorp ? Number(exCorp) : null, datacenterId: exCorp && exDc ? Number(exDc) : null, type, tags: tags.trim(), top: ex.top || MAX_SERIES,
+      });
+      return;
+    }
     onSave(kind === 'devices'
       ? { kind, title: title.trim(), metric: m, deviceIds: devices.map((d) => d.id), devices }
       : { kind, title: title.trim(), metric: m, corpId: Number(corpId), tags: tags.trim() });
@@ -161,6 +212,7 @@ function WidgetForm({ initial, corps, onSave, onCancel }) {
           <select value={kind} onChange={(e) => setKind(e.target.value)}>
             <option value="devices">장비 겹쳐 보기</option>
             <option value="corp">법인 평균·최대</option>
+            <option value="explore">묶어 보기(법인·데이터센터·종류·태그별)</option>
           </select>
         </Field>
         <Field label="지표">
@@ -177,7 +229,46 @@ function WidgetForm({ initial, corps, onSave, onCancel }) {
           </Field>
         )}
         {kind === 'corp' && <Field label="태그로 좁히기(선택)"><input value={tags} onChange={(e) => setTags(e.target.value)} placeholder="env:prod -team:lab" maxLength={300} /></Field>}
+        {kind === 'explore' && (
+          <>
+            <Field label="묶기">
+              <div className="pick">
+                <select value={byKind} onChange={(e) => setByKind(e.target.value)} aria-label="묶기">
+                  {BYS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}
+                </select>
+                {byKind === 'tag' && <input value={tagKey} onChange={(e) => setTagKey(e.target.value)} placeholder="태그 키(예: env)" aria-label="태그 키" maxLength={40} style={{ width: 120 }} />}
+                <select value={agg} onChange={(e) => setAgg(e.target.value)} aria-label="값">
+                  <option value="avg">평균</option>
+                  <option value="max">최대</option>
+                </select>
+              </div>
+            </Field>
+            <Field label="법인(선택)">
+              <div className="pick">
+                <select value={exCorp} onChange={(e) => { setExCorp(e.target.value); setExDc(''); }} aria-label="법인">
+                  <option value="">볼 수 있는 법인 전부</option>
+                  {corps.map((c) => <option key={c.id} value={c.id}>{c.code} · {c.name}</option>)}
+                </select>
+                {exCorp && (
+                  <select value={exDc} onChange={(e) => setExDc(e.target.value)} aria-label="데이터센터">
+                    <option value="">데이터센터 전체</option>
+                    {dcs.map((x) => <option key={x.id} value={x.id}>{x.code} · {x.name}</option>)}
+                    {exDc && !dcs.some((x) => String(x.id) === exDc) && <option value={exDc}>데이터센터 #{exDc}</option>}
+                  </select>
+                )}
+              </div>
+            </Field>
+            <Field label="장비 종류(선택)">
+              <select value={type} onChange={(e) => setType(e.target.value)}>
+                <option value="">전체</option>
+                {TYPES.map((k) => <option key={k} value={k}>{label(k)}</option>)}
+              </select>
+            </Field>
+            <Field label="태그로 거르기(선택)"><input value={tags} onChange={(e) => setTags(e.target.value)} placeholder="env:prod -env:dev" maxLength={300} /></Field>
+          </>
+        )}
       </div>
+      {kind === 'explore' && <p className="muted" style={{ fontSize: 12, margin: '8px 0 0' }}>값이 큰 순으로 위 {MAX_SERIES}개 묶음을 그립니다. 법인·데이터센터·종류별(태그 거르기 없이)은 장비 수와 무관하게 빠르고, 태그 값·장비별은 장비가 많으면 1시간 칸으로 바뀝니다.</p>}
       {kind === 'devices' && <div className="field"><span>장비 (최대 {MAX_SERIES}대, 넣은 순서대로 색이 정해집니다)</span><DevicePicker picked={devices} onChange={setDevices} /></div>}
       <div className="actions" style={{ marginTop: 10 }}>
         <button className="primary" disabled={!ok}>{initial ? '바꾸기' : '추가'}</button>
@@ -225,7 +316,6 @@ export function DashboardView({ id, corps, edit: editInit }) {
   };
   const widgets = dash.widgets;
   const move = (i, dir) => { const a = [...widgets]; [a[i], a[i + dir]] = [a[i + dir], a[i]]; saveWidgets(a); };
-  const gap = Math.max(1, Math.ceil(450 / data.resolutionSec) - 1);
 
   return (
     <>
@@ -265,7 +355,7 @@ export function DashboardView({ id, corps, edit: editInit }) {
           <div key={i} style={{ minWidth: 0 }}>
             {edit && form === i
               ? <WidgetForm initial={withNames(widgets[i], i)} corps={corps} onSave={(nw) => saveWidgets(widgets.map((x, k) => (k === i ? nw : x)))} onCancel={() => setForm(null)} />
-              : <WidgetView w={w} t={data.t} resolutionSec={data.resolutionSec} gap={gap} />}
+              : <WidgetView w={w} t={data.t} resolutionSec={data.resolutionSec} range={data.range} />}
             {edit && form !== i && (
               <div className="actions" style={{ margin: '-8px 0 8px' }}>
                 <button onClick={() => setForm(i)}>수정</button>
