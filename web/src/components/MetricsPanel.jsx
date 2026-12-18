@@ -1,0 +1,110 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { get } from '../api.js';
+import { ErrorBox } from './ui.jsx';
+import TrendChart from './TrendChart.jsx';
+import Table from './Table.jsx';
+
+export const RANGES = [['1h', '1시간'], ['6h', '6시간'], ['24h', '24시간'], ['7d', '7일'], ['30d', '30일']];
+const CHARTS = [['cpu', 'CPU'], ['memory', '메모리'], ['disk', '디스크']];
+
+function RangePicker({ value, onChange }) {
+  return (
+    <div className="seg" role="group" aria-label="기간">
+      {RANGES.map(([k, t]) => <button key={k} className={value === k ? 'on' : ''} aria-pressed={value === k} onClick={() => onChange(k)}>{t}</button>)}
+    </div>
+  );
+}
+
+/** 기간을 바꾸면 이전 요청의 늦은 응답은 버린다. */
+function useSeries(url) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState(null);
+  const seq = useRef(0);
+  useEffect(() => {
+    const my = ++seq.current;
+    setError(null);
+    get(url).then((d) => { if (my === seq.current) setData(d); }, (e) => { if (my === seq.current) setError(e); });
+  }, [url]);
+  return [data, error];
+}
+
+const resLabel = (sec) => (sec >= 3600 ? '1시간' : `${sec / 60}분`);
+
+function Charts({ data, withAvailability }) {
+  const [hover, setHover] = useState(null);
+  const s = data.summary;
+  const sum = (k) => (s ? (s[k].avg === null ? '값 없음' : `평균 ${s[k].avg}% · 최대 ${s[k].max}%`) : '');
+  return (
+    <div className="trends">
+      {CHARTS.map(([k, t]) => (
+        <TrendChart
+          key={k} title={t} points={data.points} valueKey={k} maxKey={`${k}Max`} threshold={data.thresholds?.[k]}
+          resolutionSec={data.resolutionSec} hover={hover} onHover={setHover} summary={sum(k)} gap={data.gapBuckets}
+        />
+      ))}
+      {withAvailability && (
+        <TrendChart
+          title="가용률(정상 보고 비율)" points={data.points} valueKey="availability" resolutionSec={data.resolutionSec}
+          gap={data.gapBuckets} hover={hover} onHover={setHover} summary={s ? (s.availability === null ? '값 없음' : `기간 ${s.availability}%`) : ''}
+        />
+      )}
+    </div>
+  );
+}
+
+/** 장비 추이 — CPU · 메모리 · 디스크 · 가용률. */
+export function DeviceMetrics({ corpId, deviceId }) {
+  const [range, setRange] = useState('24h');
+  const [data, error] = useSeries(`/api/corps/${corpId}/devices/${deviceId}/metrics?range=${range}`);
+  return (
+    <>
+      <div className="trend-bar">
+        <RangePicker value={range} onChange={setRange} />
+        {data && <span className="muted">{resLabel(data.resolutionSec)} 단위 · 선은 평균, 옅은 띠는 그 구간의 최대</span>}
+      </div>
+      <ErrorBox error={error} />
+      {data ? <Charts data={data} withAvailability /> : !error && <div className="muted">불러오는 중…</div>}
+    </>
+  );
+}
+
+/** 법인(또는 데이터센터) 추이 — 장비 표본 가중 평균 + 상위 장비. */
+export function CorpMetrics({ corpId, datacenterId }) {
+  const [range, setRange] = useState('24h');
+  const [metric, setMetric] = useState('cpu');
+  const dc = datacenterId ? `&datacenterId=${datacenterId}` : '';
+  const [data, error] = useSeries(`/api/corps/${corpId}/metrics?range=${range}&metric=${metric}${dc}`);
+  return (
+    <>
+      <div className="trend-bar">
+        <RangePicker value={range} onChange={setRange} />
+        {data && <span className="muted">{resLabel(data.resolutionSec)} 단위 · 선은 장비 전체 평균, 옅은 띠는 가장 높은 장비 값</span>}
+      </div>
+      <ErrorBox error={error} />
+      {data ? (
+        <>
+          <Charts data={data} />
+          <div className="trend-top">
+            <div className="trend-bar">
+              <b>이 기간 평균 사용률 상위 10대</b>
+              <select value={metric} onChange={(e) => setMetric(e.target.value)} aria-label="기준 지표">
+                {CHARTS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}
+              </select>
+            </div>
+            <Table
+              rowKey={(r) => r.deviceId}
+              rows={data.top}
+              empty="이 기간에 받은 값이 없습니다."
+              columns={[
+                { key: 'name', title: '장비', render: (r) => <a href={`#/corps/${corpId}/devices/${r.deviceId}`}>{r.name}</a> },
+                { key: 'avg', title: '평균', render: (r) => `${r.avg}%` },
+                { key: 'max', title: '최대', render: (r) => (r.max === null ? '—' : `${r.max}%`) },
+                { key: 'bar', title: '', nosort: true, render: (r) => <span className="mini"><span style={{ width: `${Math.min(r.avg, 100)}%` }} /></span> },
+              ]}
+            />
+          </div>
+        </>
+      ) : !error && <div className="muted">불러오는 중…</div>}
+    </>
+  );
+}

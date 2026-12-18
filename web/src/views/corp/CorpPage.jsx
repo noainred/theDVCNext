@@ -7,6 +7,7 @@ import Table from '../../components/Table.jsx';
 import { Devices, Datacenters, CorpPolicies, Members, CorpAudit } from './parts.jsx';
 import Agents from './Agents.jsx';
 import EventsTable from '../../components/EventsTable.jsx';
+import { CorpMetrics } from '../../components/MetricsPanel.jsx';
 
 /** 법인 화면 — 탭 넷: 개요 · 장비 · 정책 · 운영(구성원·엣지·기록). */
 export default function CorpPage({ corpId, tab, me }) {
@@ -114,6 +115,9 @@ function CorpOverview({ corp }) {
             })}
           </div>
         )}
+      </Card>
+      <Card title="추이 — 법인 전체">
+        <CorpMetrics corpId={corp.id} />
       </Card>
       <Card title={`이벤트 — 열림 ${events.filter((e) => e.open).length}건`}>
         <EventsTable

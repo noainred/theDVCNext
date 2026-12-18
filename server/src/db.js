@@ -130,6 +130,21 @@ CREATE TABLE IF NOT EXISTS device_status (
   agent_id INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_device_status_corp ON device_status(corp_id);
+-- 지표 롤업 — 해상도(res 초)별 버킷에 합·표본 수·최대를 쌓는다. 못 읽은 값(null)은 표본으로 세지 않는다.
+--   res 300(5분, 짧게 보관) · 3600(1시간, 길게 보관). 원본 시점 값은 두지 않는다(device_status 가 최신값).
+CREATE TABLE IF NOT EXISTS metrics_rollup (
+  device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  res INTEGER NOT NULL,
+  bucket INTEGER NOT NULL,
+  corp_id INTEGER NOT NULL,
+  cpu_sum REAL NOT NULL DEFAULT 0, cpu_n INTEGER NOT NULL DEFAULT 0, cpu_max REAL,
+  mem_sum REAL NOT NULL DEFAULT 0, mem_n INTEGER NOT NULL DEFAULT 0, mem_max REAL,
+  disk_sum REAL NOT NULL DEFAULT 0, disk_n INTEGER NOT NULL DEFAULT 0, disk_max REAL,
+  up_n INTEGER NOT NULL DEFAULT 0, down_n INTEGER NOT NULL DEFAULT 0, unknown_n INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (device_id, res, bucket)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_metrics_corp ON metrics_rollup(corp_id, res, bucket);
+CREATE INDEX IF NOT EXISTS idx_metrics_prune ON metrics_rollup(res, bucket);
 -- 장애 이벤트 — 상태가 바뀐 순간(발생)과 돌아온 순간(복구). ended_at 이 NULL 이면 열린 이벤트.
 CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

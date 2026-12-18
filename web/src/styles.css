@@ -101,3 +101,22 @@ td a { color: #1d4ed8; text-decoration: none; }
   .top a.menu { padding: 10px 8px; }
   .page { padding: 12px; }
 }
+/* ── 추이 그래프 ─────────────────────────────────────── */
+.trend-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; font-size: 12px; }
+.seg { display: inline-flex; border: 1px solid #c4ccd6; border-radius: 6px; overflow: hidden; flex-wrap: wrap; }
+.seg button { border: none; border-radius: 0; padding: 4px 10px; font-size: 12px; background: #fff; }
+.seg button + button { border-left: 1px solid #e3e8ef; }
+.seg button.on { background: #eff6ff; color: #1d4ed8; font-weight: 600; }
+.trends { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
+.trend { border: 1px solid #eef1f5; border-radius: 8px; padding: 8px 10px 4px; min-width: 0; }
+.trend-h { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 12px; margin-bottom: 2px; }
+.trend-t { font-weight: 600; }
+.trend-v { color: #4b5563; }
+.trend-plot { width: 100%; min-width: 0; }
+.trend-plot svg { display: block; cursor: crosshair; }
+.trend-ax { font-size: 10px; fill: #6b7280; }
+.trend-th { fill: #b54708; paint-order: stroke; stroke: #fff; stroke-width: 3px; }
+.trend-empty { font-size: 12px; fill: #9ca3af; }
+.trend-top { margin-top: 14px; }
+.mini { display: inline-block; width: 90px; height: 6px; background: #eef1f5; border-radius: 3px; overflow: hidden; vertical-align: middle; }
+.mini span { display: block; height: 100%; background: #257de0; border-radius: 3px; }
