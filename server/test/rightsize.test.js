@@ -1,0 +1,81 @@
+// VM 크기 맞추기 — 봉우리(두 번째로 높은 하루 최대), 줄이기·늘리기·표본 부족 판정, 엣지 표본 → 일별 모음(꺼진 VM 값 버림), API 범위·VM 상세.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { startServer, seed } from './_helpers.js';
+import { peakOf, sizeVerdict, MIN_DAYS } from '../src/capacity/rightsize.js';
+import { kstDay } from '../src/service/trend.js';
+
+const DAY = 86400000;
+const days = (n, f) => Array.from({ length: n }, (_, i) => f(i));
+
+test('peakOf · sizeVerdict', () => {
+  assert.equal(peakOf([]), null);
+  assert.equal(peakOf([40]), 40);
+  assert.equal(peakOf([10, 95, 20, null]), 20); // 가장 바쁜 하루는 뺀다
+  // 표본 부족
+  assert.equal(sizeVerdict({ cpu: 8, memMb: 16384 }, days(MIN_DAYS - 1, () => ({ cpuMax: 5, cpuAvg: 2, memMax: 5, memAvg: 3 }))).kind, 'nodata');
+  // 줄이기 — CPU 봉우리 10%: 8 vCPU → ceil(8×10/70)=2, 메모리 봉우리 10%: 16GB → ceil(16×10/50)=4GB
+  let v = sizeVerdict({ cpu: 8, memMb: 16384 }, days(10, (i) => ({ cpuMax: i === 0 ? 80 : 10, cpuAvg: 4, memMax: 10, memAvg: 6 })));
+  assert.deepEqual([v.kind, v.cpuPeak, v.cpuTo, v.reclaimVcpu, v.memGbTo, v.reclaimMemGb], ['over', 10, 2, 6, 4, 12]);
+  // vCPU 1·메모리 4GB 미만은 줄이지 않는다
+  assert.equal(sizeVerdict({ cpu: 1, memMb: 2048 }, days(10, () => ({ cpuMax: 3, cpuAvg: 1, memMax: 3, memAvg: 1 }))).kind, 'ok');
+  // 늘리기 — 하루 최대 90% 넘는 날 3일: 4 vCPU, 봉우리 95 → ceil(4×95/70)=6
+  v = sizeVerdict({ cpu: 4, memMb: 8192 }, days(10, (i) => ({ cpuMax: i < 3 ? 95 : 40, cpuAvg: 30, memMax: 40, memAvg: 30 })));
+  assert.deepEqual([v.kind, v.addVcpu, v.cpuTo, v.hotDays], ['under', 2, 6, 3]);
+  // 두 날만 뜨거우면 늘리지 않고, 봉우리가 낮지도 않으면 그대로
+  assert.equal(sizeVerdict({ cpu: 4, memMb: 8192 }, days(10, (i) => ({ cpuMax: i < 2 ? 95 : 40, cpuAvg: 30, memMax: 40, memAvg: 30 }))).kind, 'ok');
+  // 메모리를 못 읽은 VM 은 CPU 만 본다(못 읽은 값으로 줄이지 않음)
+  v = sizeVerdict({ cpu: 4, memMb: 16384 }, days(10, () => ({ cpuMax: 5, cpuAvg: 2, memMax: null, memAvg: null })));
+  assert.deepEqual([v.kind, v.reclaimVcpu, v.reclaimMemGb, v.memPeak], ['over', 3, 0, null]);
+});
+
+test('엣지 표본 → 일별 · API · VM 상세', async () => {
+  const t = await startServer(); const s = await seed(t);
+  try {
+    const { kr, tok, krDc1 } = s;
+    for (const [type, name] of [['vcenter', 'kr-vc-01'], ['esxi_host', 'kr-esx-01']]) await t.call(tok.kradmin, 'POST', `/api/corps/${kr.id}/devices`, { datacenterId: krDc1.id, type, name });
+    const token = (await t.call(tok.admin, 'POST', `/api/corps/${kr.id}/agents`, { name: 'e1' })).body.token;
+    const push = (vms) => fetch(`${t.base}/api/agent/v1/vms`, { method: 'POST', headers: { authorization: `Agent ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ vcenter: 'kr-vc-01', vms }) }).then((r) => r.json());
+    const big = { key: 'v1', name: 'big-01', power: 'on', host: 'kr-esx-01', cpu: 8, memMb: 16384 };
+    await push([{ ...big, cpuPct: 12.5, memPct: 9 }, { key: 'v2', name: 'off-01', power: 'off', cpu: 2, memMb: 4096, cpuPct: 50, memPct: 50 }, { key: 'v3', name: 'old-edge', power: 'on', cpu: 2, memMb: 4096 }]);
+    await push([{ ...big, cpuPct: 7.5, memPct: 11 }, { key: 'v2', name: 'off-01', power: 'off', cpu: 2, memMb: 4096 }, { key: 'v3', name: 'old-edge', power: 'on', cpu: 2, memMb: 4096 }]);
+    const rows = t.db.prepare('SELECT vm_key, cpu_n, cpu_max, cpu_sum, mem_n, mem_max FROM vm_usage_daily ORDER BY vm_key').all().map((r) => ({ ...r }));
+    assert.deepEqual(rows, [{ vm_key: 'v1', cpu_n: 2, cpu_max: 12.5, cpu_sum: 20, mem_n: 2, mem_max: 11 }]); // 꺼진 VM·표본 없는 VM 은 없음
+    assert.deepEqual({ ...t.db.prepare("SELECT cpu_pct, mem_pct FROM vms WHERE vm_key = 'v1'").get() }, { cpu_pct: 7.5, mem_pct: 11 });
+
+    // 지난 날들(합성) — 9일 더: big-01 은 한가함
+    const vcId = t.db.prepare("SELECT id FROM devices WHERE name = 'kr-vc-01'").get().id;
+    const ins = t.db.prepare('INSERT INTO vm_usage_daily (vcenter_id, vm_key, day, corp_id, cpu_n, cpu_max, cpu_sum, mem_n, mem_max, mem_sum) VALUES (?, ?, ?, ?, 24, ?, ?, 24, ?, ?)');
+    for (let i = 1; i <= 9; i += 1) ins.run(vcId, 'v1', kstDay(Date.now() - i * DAY), kr.id, 15, 24 * 6, 10, 24 * 8);
+    const r = (await t.call(tok.krview, 'GET', '/api/capacity/rightsize')).body;
+    assert.deepEqual([r.totals.vmsOn, r.totals.judged, r.totals.noData, r.totals.over], [2, 1, 1, 1]);
+    assert.deepEqual([r.over[0].name, r.over[0].cpuTo, r.over[0].memGbTo, r.over[0].corpCode], ['big-01', 2, 4, 'KR']); // 봉우리 CPU 15·메모리 11
+    assert.equal(r.totals.reclaimVcpu, 6);
+    assert.equal((await t.call(tok.usadmin, 'GET', '/api/capacity/rightsize')).body.totals.vmsOn, 0);
+    assert.equal((await t.call(tok.usadmin, 'GET', `/api/capacity/rightsize?corpId=${kr.id}`)).status, 404);
+
+    const d = (await t.call(tok.krview, 'GET', `/api/compute/vcenters/${vcId}/vms/v1`)).body.usage;
+    assert.equal(d.days.length, 10);
+    assert.deepEqual([d.verdict.kind, d.nowCpu, d.days.at(-1).cpuMax, d.days.at(-1).cpuAvg, d.days.at(-1).samples], ['over', 7.5, 12.5, 10, 2]);
+    assert.equal((await t.call(tok.krview, 'GET', `/api/compute/vcenters/${vcId}/vms/v2`)).body.usage.verdict, null); // 꺼진 VM 은 판단 안 함
+  } finally { await t.close(); }
+});
+
+test('엣지 — 켜진 VM 의 사용률 표본(quickStats), 꺼진 VM·호스트 MHz 모름은 싣지 않음, 표본만 바뀌면 재전송 안 함', async () => {
+  const { parseObjects, summarize } = await import('../../edge/vcenter.js');
+  const { vmHash } = await import('../../edge/agent.js');
+  const prop = (k, v) => `<propSet><name>${k}</name><val xsi:type="xsd:string">${v}</val></propSet>`;
+  const vm = (ref, power, host, extra = '') => `<objects><obj type="VirtualMachine">${ref}</obj>${prop('name', ref)}${prop('runtime.powerState', power)}${prop('runtime.host', host)}`
+    + `${prop('summary.config.template', 'false')}${prop('summary.config.numCpu', '4')}${prop('summary.config.memorySizeMB', '8192')}${extra}</objects>`;
+  const qs = prop('summary.quickStats.overallCpuUsage', '2000') + prop('summary.quickStats.guestMemoryUsage', '1024');
+  const xml = `<objects><obj type="HostSystem">host-1</obj>${prop('name', 'esx-1')}${prop('summary.hardware.cpuMhz', '2500')}</objects>`
+    + `<objects><obj type="HostSystem">host-2</obj>${prop('name', 'esx-2')}</objects>`
+    + vm('vm-a', 'poweredOn', 'host-1', qs) + vm('vm-b', 'poweredOff', 'host-1', qs) + vm('vm-c', 'poweredOn', 'host-2', qs) + vm('vm-d', 'poweredOn', 'host-1');
+  const list = summarize(parseObjects(`<x>${xml}</x>`)).vmList;
+  const by = Object.fromEntries(list.map((v) => [v.key, v]));
+  assert.deepEqual([by['vm-a'].cpuPct, by['vm-a'].memPct], [20, 12.5]); // 2000 ÷ (4 × 2500), 1024 ÷ 8192
+  assert.equal('cpuPct' in by['vm-b'], false); // 꺼진 VM
+  assert.equal('cpuPct' in by['vm-c'], false); assert.equal(by['vm-c'].memPct, 12.5); // 호스트 MHz 모름 → CPU 만 없음
+  assert.equal('cpuPct' in by['vm-d'], false); assert.equal('memPct' in by['vm-d'], false); // quickStats 없음
+  assert.equal(vmHash(list), vmHash(list.map((v) => ({ ...v, cpuPct: 99, memPct: 99 }))));
+});

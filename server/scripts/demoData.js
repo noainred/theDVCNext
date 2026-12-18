@@ -126,6 +126,27 @@ export function demoDevices(names, seed, at, end = at, { outage = true } = {}) {
   });
 }
 
+// VM 사용률(합성, 엣지 0.10.0 모양 — CPU %·활성 메모리 %) — 역할마다 성격을 달리해 'VM 크기 맞추기' 를 바로 볼 수 있게 한다.
+//   web 홀수 번·개발·운영 도구 VM 은 한가(줄일 후보), app·db 는 낮에 바쁨,
+//   첫 법인 batch 홀수 번은 밤마다 CPU 90% 넘게(늘릴 후보), 나머지 batch 는 메모리를 거의 안 씀, 둘째 법인 crm db 는 활성 메모리가 늘 90% 언저리(늘릴 후보). t 는 표본 시각(KST 시간대로 모양을 만든다).
+const nameKey = (s) => [...s].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 100003, 7);
+export function vmLoad(name, t) {
+  const kh = Math.floor((t + 9 * 3600000) / 3600000);
+  const h = kh % 24;
+  const r = rnd(nameKey(name) * 13 + kh);
+  const day = Math.max(0, Math.sin(((h - 8) / 24) * 2 * Math.PI)); // 14시 언저리에 가장 바쁨, 밤엔 0
+  const night = h >= 1 && h < 4;
+  const odd = Number((name.match(/(\d+)$/) || [0, 0])[1]) % 2 === 1;
+  let cpu; let mem;
+  if (name.includes('-dev-')) { cpu = 2 + 4 * r + 2 * day; mem = 8 + 4 * r; }
+  else if (name.includes('-web-')) { cpu = odd ? 5 + 3 * r + 10 * day : 20 + 8 * r + 30 * day; mem = odd ? 11 + 5 * r : 40 + 10 * r; }
+  else if (name.includes('-app-')) { cpu = 15 + 6 * r + 25 * day; mem = 35 + 10 * r; }
+  else if (name.includes('-db-')) { cpu = 22 + 6 * r + 35 * day; mem = name.startsWith('us-') && name.includes('-crm-') ? 87 + 9 * r : 60 + 10 * r; }
+  else if (name.includes('-batch-')) { cpu = night ? (name.startsWith('kr-') && odd ? 86 + 12 * r : 35 + 10 * r) : 4 + 3 * r; mem = 9 + 6 * r; }
+  else { cpu = 8 + 6 * r + 4 * day; mem = 28 + 10 * r; } // 운영 도구(log·mon)
+  return { cpuPct: Math.round(Math.min(cpu, 100) * 10) / 10, memPct: Math.round(Math.min(mem, 100) * 10) / 10 };
+}
+
 // 데모 VM 목록(합성) — vCenter 마다 같은 데이터센터 ESXi 호스트에 나눠 둔다. 몇 대는 오래된 스냅숏·Tools 꺼짐·업그레이드 필요·경보로 만든다.
 // 데모 서비스(합성) — 법인마다 둘. 이름 규칙 <법인>-<데이터센터>-<서비스>-<역할>-NN 이라 서비스 패턴 '<법인>-*-<서비스>-*' 로 묶인다.
 export const DEMO_SERVICES = [['erp', 'shop'], ['shop', 'crm'], ['mes', 'erp']];
@@ -158,6 +179,7 @@ export function demoVms(names, seed, at) {
         committedGb: Math.round((40 + r * 200) * 10) / 10, status: i % 13 === 5 ? 'yellow' : 'green',
         ...(i % 6 === 1 ? { snapshots: 1 + (i % 3), oldestSnapshotAt: at - Math.round((1 + r * 20) * 86400000) } : { snapshots: 0 }),
       });
+      if (!off) Object.assign(vms[vms.length - 1], vmLoad(vms[vms.length - 1].name, at));
     }
     // 둘째 법인 첫 vCenter 의 mgmt 클러스터(코어 32 × 2)에는 개발 VM 을 몰아 두어 과할당(vCPU 약 5:1)으로 보이게 한다.
     if (seed === 1 && vi === 0) {
@@ -169,6 +191,7 @@ export function demoVms(names, seed, at) {
           ip: `10.${seed + 1}.${180 + vi}.${10 + i}`, tools: 'guestToolsRunning', toolsVersion: 'guestToolsCurrent',
           committedGb: 60, status: 'green', snapshots: 0,
         });
+        Object.assign(vms[vms.length - 1], vmLoad(vms[vms.length - 1].name, at));
       }
     }
     out[vc] = vms;

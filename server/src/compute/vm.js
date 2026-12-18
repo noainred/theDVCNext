@@ -6,6 +6,8 @@ import { MAINT_FRESH_MS } from '../hostmaint/hostmaint.js';
 import { membership, roleStem, roleLabel, DS_WARN, TIERS } from '../service/services.js';
 import { vmCell, healthOf } from './compute.js';
 import { vmChanges } from '../vms/changes.js';
+import { vmUsageDays } from '../vms/usage.js';
+import { sizeVerdict, RS_DAYS, THRESHOLDS } from '../capacity/rightsize.js';
 
 const DAY = 86400000;
 const r1 = (v) => Math.round(v * 10) / 10;
@@ -83,5 +85,13 @@ export function vmDetail(db, vc, key, at = Date.now()) {
     service: svc ? { id: svc.id, name: svc.name, key: svc.key, tier: svc.tier, tierText: TIERS[svc.tier] || '', pinned: !!me?.pinned } : null,
     role: { stem, label: roleLabel(stem) }, siblings, moreSiblings: Math.max(0, sibRows.length - MAX_SIBLINGS), checks,
     changes: vmChanges(db, vc.id, key, at, { limit: 30 }),
+    usage: usageOf(db, vc.id, key, r, at),
   };
+}
+
+/** 사용률(최근 RS_DAYS 일, 엣지 0.10.0+) — 일별 · 크기 판단(capacity/rightsize.js 와 같은 판정) · 마지막 표본. 켜진 VM 만 판단한다. */
+function usageOf(db, vcId, key, r, at) {
+  const days = vmUsageDays(db, vcId, key, at, RS_DAYS);
+  const verdict = r.power === 'on' ? sizeVerdict({ cpu: r.cpu, memMb: r.mem_mb }, days) : null;
+  return { days, verdict, nowCpu: r.cpu_pct ?? null, nowMem: r.mem_pct ?? null, thresholds: THRESHOLDS };
 }

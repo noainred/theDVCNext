@@ -8,7 +8,7 @@ import { openDb } from '../src/db.js';
 import { createApp } from '../src/app.js';
 import { ensureInitialAdmin } from '../src/bootstrap.js';
 import { refreshInsights } from '../src/insight/insights.js';
-import { demoDevices, demoVms, DEMO_SERVICES } from './demoData.js';
+import { demoDevices, demoVms, DEMO_SERVICES, vmLoad } from './demoData.js';
 import { buildServices } from '../src/service/services.js';
 import { reasonOf } from '../src/service/history.js';
 
@@ -180,6 +180,29 @@ db.prepare("UPDATE vms SET first_seen_at = ?, power_since = NULL WHERE power = '
     db.prepare('UPDATE vms SET first_seen_at = ? WHERE vcenter_id = ? AND vm_key = ?').run(end - 22 * H, vc.id, fresh.vm_key);
     const gone = on[0].name.replace(/-\d+$/, '-old');
     ins.run(vc.corp_id, vc.id, `vm-gone-${vc.id}`, gone, 'removed', on[0].host_name, null, end - 52 * H, end - 53 * H);
+  }
+}
+// VM 사용률 지난 29일(합성, vm_usage_daily) — 'VM 크기 맞추기' 를 바로 볼 수 있게 하루 24개 표본(1시간마다, demoData.js vmLoad)의 최대·평균을 적는다.
+//   오늘 줄은 VM 목록을 받을 때 서버가 적는다. 마지막 vCenter 는 엣지를 0.10.0 으로 5일 전에 올린 것으로(표본 부족), 새로 보인 VM 은 기록 없음.
+{
+  const ins = db.prepare(`INSERT OR REPLACE INTO vm_usage_daily (vcenter_id, vm_key, day, corp_id, cpu_n, cpu_max, cpu_sum, mem_n, mem_max, mem_sum) VALUES (?, ?, ?, ?, 24, ?, ?, 24, ?, ?)`);
+  const vcs = db.prepare("SELECT id, corp_id FROM devices WHERE type = 'vcenter' ORDER BY id").all();
+  const kstMidnight = Math.floor((end + 9 * 3600000) / DAY) * DAY - 9 * 3600000;
+  for (const [n, vc] of vcs.entries()) {
+    const back = n === vcs.length - 1 ? 5 : 29;
+    const added = new Set(db.prepare("SELECT vm_key FROM vm_changes WHERE vcenter_id = ? AND kind = 'added'").all(vc.id).map((x) => x.vm_key));
+    for (const v of db.prepare("SELECT vm_key, name FROM vms WHERE vcenter_id = ? AND power = 'on'").all(vc.id)) {
+      if (added.has(v.vm_key)) continue;
+      for (let d = back; d >= 1; d -= 1) {
+        const day0 = kstMidnight - d * DAY;
+        let cMax = 0; let cSum = 0; let mMax = 0; let mSum = 0;
+        for (let h = 0; h < 24; h += 1) {
+          const x = vmLoad(v.name, day0 + h * 3600000 + 1800000);
+          cMax = Math.max(cMax, x.cpuPct); cSum += x.cpuPct; mMax = Math.max(mMax, x.memPct); mSum += x.memPct;
+        }
+        ins.run(vc.id, v.vm_key, new Date(day0 + 9 * 3600000).toISOString().slice(0, 10), vc.corp_id, cMax, cSum, mMax, mSum);
+      }
+    }
   }
 }
 // 서비스 크기 지난 90일(합성) — 크기 추이 그래프를 바로 볼 수 있게. 지금 크기의 약 75% 에서 계단식으로 늘어 온 것으로(오늘 줄은 서버가 5분마다 적는다).
