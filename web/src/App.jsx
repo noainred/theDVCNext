@@ -20,6 +20,7 @@ import DashboardsPage, { DashboardView } from './views/DashboardsPage.jsx';
 import HostMap from './views/HostMap.jsx';
 import VmsPage from './views/VmsPage.jsx';
 import CapacityPage from './views/CapacityPage.jsx';
+import ExplorePage from './views/ExplorePage.jsx';
 import EventExplorer from './views/EventExplorer.jsx';
 
 const useHash = () => {
@@ -111,6 +112,9 @@ export default function App() {
   } else if (seg[0] === 'capacity') {
     section = 'home';
     view = <CapacityPage key={full} corpId={query.get('corpId') || ''} />;
+  } else if (seg[0] === 'explore') {
+    section = 'home';
+    view = <ExplorePage corps={corps} query={query} />;
   } else if (seg[0] === 'hostmap') {
     section = 'home';
     view = <HostMap query={query} />;

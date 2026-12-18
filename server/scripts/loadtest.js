@@ -100,6 +100,8 @@ const ENDPOINTS = [
   ['현황', '/api/overview'], ['인프라 요약', '/api/infra/summary'], ['엣지 현황', '/api/agents'], ['법인 목록', '/api/corps'],
   ['법인 장비 목록', `/api/corps/${c0}/devices`], ['법인 장비(태그 필터)', `/api/corps/${c0}/devices?tags=env:prod`], ['장비 상세', `/api/corps/${c0}/devices/${dev0}`],
   ['장비 추이 24h', `/api/corps/${c0}/devices/${dev0}/metrics?range=24h`], ['전 법인 이벤트', '/api/events'], ['사건', '/api/incidents'],
+  ['지표 탐색(법인별 24h)', '/api/metrics/explore?by=corp&range=24h'], ['지표 탐색(종류별 7d)', '/api/metrics/explore?by=type&range=7d'],
+  ['지표 탐색(태그 env · 법인 1곳 24h)', `/api/metrics/explore?by=tag:env&corpId=${c0}&range=24h`],
   ['빠른 찾기', '/api/search?q=c05-esxi'], ['질문(CPU 80%)', `/api/ask?q=${encodeURIComponent('CPU 80% 넘는 ESXi 몇 대?')}`], ['장비 CSV', `/api/corps/${c0}/devices/export.csv`],
 ];
 const rows = [];

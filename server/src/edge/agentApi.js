@@ -169,7 +169,8 @@ export function agentApiRouter(db) {
     const c = req.agentCorp;
     if (c.status !== 'active') throw new HttpError(409, 'conflict', '비활성 법인입니다.');
     const receivedAt = now();
-    const devRows = db.prepare('SELECT id, name, type, tags, status FROM devices WHERE corp_id = ?').all(c.id);
+    const devRows = db.prepare('SELECT id, name, type, tags, status, datacenter_id FROM devices WHERE corp_id = ?').all(c.id);
+    const metaOf = new Map(devRows.map((d) => [d.id, { datacenterId: d.datacenter_id, type: d.type }]));
     const isVcenter = new Set(devRows.filter((d) => d.type === 'vcenter').map((d) => d.id));
     const isEsxi = new Set(devRows.filter((d) => d.type === 'esxi_host').map((d) => d.id));
     const ids = new Map(devRows.map((d) => [d.name, d.id]));
@@ -232,7 +233,7 @@ export function agentApiRouter(db) {
         const changed = up.run(id, c.id, s.state, s.cpu, s.memory, s.disk, s.detail, rep.observedAt, receivedAt, req.agent.id, s.perf ? JSON.stringify(s.perf) : null).changes;
         // 더 새 관측일 때만 추이에 누적(같은 보고 재전송·늦게 온 옛 보고를 두 번 세지 않는다).
         // 같은 시각 재전송은 device_status 갱신은 되지만(>=) 추이에는 한 번만 — 이전 관측 시각과 비교한다.
-        if (changed && (prevObs.get(id) ?? -1) < rep.observedAt) { addRollup(id, c.id, s, rep.observedAt); rolled += 1; }
+        if (changed && (prevObs.get(id) ?? -1) < rep.observedAt) { addRollup(id, c.id, s, rep.observedAt, metaOf.get(id)); rolled += 1; }
         if (s.hardware) hwUp.run(id, c.id, s.hardware.health, JSON.stringify(s.hardware), rep.observedAt);
         writeConfig(id, s, rep.observedAt);
         if (s.storage) stUp.run(id, c.id, JSON.stringify(s.storage), rep.observedAt);
@@ -250,6 +251,7 @@ export function agentApiRouter(db) {
         if (s.tls) tlsUp.run(id, c.id, s.tls.notAfter, JSON.stringify(s.tls), s.tls.checkedAt);
         counts[s.state] += 1;
       }
+      addRollup.flush();
       ev = applyEvents(db, c.id, rep.items, devices, resolve, rep.observedAt);
     });
     const summary = { accepted: rep.items.size, ...counts, sampled: rolled, eventsOpened: ev.opened, eventsClosed: ev.closed, eventsPending: ev.held, checks: checkSummary, configChanges: writeConfig.count(), unknownNames: rep.unknownNames, invalid: rep.invalid, observedAt: rep.observedAt };
