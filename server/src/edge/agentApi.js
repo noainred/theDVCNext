@@ -12,6 +12,7 @@ import { tx, now } from '../db.js';
 import { applyEvents } from './events.js';
 import { rollupWriter } from '../metrics/rollup.js';
 import { colToTags } from '../tags.js';
+import { sanitizeInventory, configWriter } from '../inventory/inventory.js';
 import { wrap, bad, HttpError } from '../validate.js';
 
 export const MAX_REPORT_DEVICES = 20000;
@@ -106,6 +107,7 @@ export function sanitizeReport(body, knownNames, receivedAt) {
       hardware: sanitizeHardware(d.hardware),
       perf: sanitizePerf(d.perf),
       tls: sanitizeTls(d.tls, receivedAt),
+      inventory: sanitizeInventory(d.inventory),
     });
   }
   return { observedAt, items: out, unknownNames, invalid };
@@ -165,6 +167,7 @@ export function agentApiRouter(db) {
        WHERE excluded.observed_at >= device_tls.observed_at`,
     );
     const addRollup = rollupWriter(db);
+    const writeConfig = configWriter(db, c.id);
     let rolled = 0;
     tx(db, () => {
       for (const [name, s] of rep.items) {
@@ -174,12 +177,13 @@ export function agentApiRouter(db) {
         // 같은 시각 재전송은 device_status 갱신은 되지만(>=) 추이에는 한 번만 — 이전 관측 시각과 비교한다.
         if (changed && (prevObs.get(id) ?? -1) < rep.observedAt) { addRollup(id, c.id, s, rep.observedAt); rolled += 1; }
         if (s.hardware) hwUp.run(id, c.id, s.hardware.health, JSON.stringify(s.hardware), rep.observedAt);
+        writeConfig(id, s, rep.observedAt);
         if (s.tls) tlsUp.run(id, c.id, s.tls.notAfter, JSON.stringify(s.tls), s.tls.checkedAt);
         counts[s.state] += 1;
       }
       ev = applyEvents(db, c.id, rep.items, devices, resolve, rep.observedAt);
     });
-    const summary = { accepted: rep.items.size, ...counts, sampled: rolled, eventsOpened: ev.opened, eventsClosed: ev.closed, eventsPending: ev.held, unknownNames: rep.unknownNames, invalid: rep.invalid, observedAt: rep.observedAt };
+    const summary = { accepted: rep.items.size, ...counts, sampled: rolled, eventsOpened: ev.opened, eventsClosed: ev.closed, eventsPending: ev.held, configChanges: writeConfig.count(), unknownNames: rep.unknownNames, invalid: rep.invalid, observedAt: rep.observedAt };
     db.prepare('UPDATE edge_agents SET last_report_at = ?, last_summary = ? WHERE id = ?').run(receivedAt, JSON.stringify(summary), req.agent.id);
     // 0건이어도 요약을 남긴다(무음 실패 금지 — 화면에서 '보고는 왔지만 맞는 장비가 없음' 을 볼 수 있게).
     if (!rep.items.size) console.warn(`[agent] ${c.code}/${req.agent.name}: 보고 0건 (모르는 이름 ${rep.unknownNames}, 형식 오류 ${rep.invalid})`);

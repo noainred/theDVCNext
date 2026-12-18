@@ -10,6 +10,7 @@ import { DeviceMetrics } from '../../components/MetricsPanel.jsx';
 import { TagChips } from '../../components/Tags.jsx';
 import Hardware from './Hardware.jsx';
 import { CertCard } from '../../components/Certs.jsx';
+import { DeviceConfig } from '../../components/Config.jsx';
 import { AnomalyTable, ForecastTable } from '../../components/Insights.jsx';
 
 const METRICS = [['cpu', 'CPU'], ['memory', '메모리'], ['disk', '디스크']];
@@ -138,6 +139,7 @@ export default function DevicePage({ corpId, deviceId }) {
         </Card>
       )}
       <Hardware hw={d.hardware} />
+      <DeviceConfig config={d.config} changes={d.configChanges} corpId={corp.id} />
       <CertCard tls={d.tls} warnDays={d.monitoring?.thresholds?.certDays ?? 30} />
       <Card title="추이">
         <DeviceMetrics corpId={corp.id} deviceId={d.id} />
