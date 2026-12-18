@@ -17,6 +17,7 @@ export const CONFIG_FIELDS = Object.freeze({
   cpuCount: 'CPU 수', memoryGiB: '메모리(GiB)', certFingerprint: '인증서(지문)',
   rebootRequired: '재부팅 필요', bootTime: '부팅 시각',
   sshRunning: 'SSH', sshPolicy: 'SSH 시작 정책', shellRunning: 'ESXi Shell', shellPolicy: 'ESXi Shell 시작 정책', ntpServers: 'NTP 서버', ntpdRunning: 'NTP 서비스', lockdown: '잠금 모드',
+  syslogHost: '원격 syslog', mobEnabled: 'MOB(관리 개체 브라우저)', lockFailures: '계정 잠금(로그인 실패 횟수)', shellIdleTimeout: 'ESXi Shell 유휴 종료', shellTimeout: 'ESXi Shell 자동 꺼짐',
   nicLinks: '업링크 링크', storPaths: '스토리지 경로',
 });
 
@@ -34,6 +35,18 @@ function ntpList(v) {
   if (!xs.length) return v.length ? null : SEC.NONE;
   return xs.join(', ');
 }
+// 원격 syslog 대상(엣지 0.22.0, Syslog.global.logHost) — 쉼표로 여럿. 'udp://10.0.0.5:514'·'ssl://log.example:1514'·'10.0.0.5' 모양만, 4개, 순서 그대로.
+//   빈 문자열 = '없음'(설정 안 함), 모양이 다 틀리면 모름(null). 사용자·비밀번호가 끼는 모양(@)은 받지 않는다.
+const SYSLOG_RE = /^(?:(?:udp|tcp|ssl):\/\/)?[A-Za-z0-9._%\[\]:-]{1,200}$/;
+function syslogList(v) {
+  if (typeof v !== 'string' || v.length > 1024) return null;
+  const parts = v.split(',').map((x) => x.trim()).filter(Boolean);
+  if (!parts.length) return SEC.NONE;
+  const xs = parts.slice(0, 8).filter((x) => SYSLOG_RE.test(x)).slice(0, 4);
+  return xs.length ? xs.join(', ') : null;
+}
+/** 0 이상 정수만(초·횟수) → 문자열(구성 비교용). 상한 밖·소수·문자열은 모름 */
+const intText = (v, max) => (Number.isInteger(v) && v >= 0 && v <= max ? String(v) : null);
 export const CHANGE_RETENTION_MS = 365 * 24 * 3600 * 1000;
 
 const str = (v, n = 64) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : null);
@@ -56,6 +69,8 @@ export function sanitizeInventory(i, receivedAt = Date.now()) {
     sshRunning: onOff(i.sshRunning), sshPolicy: pick(POLICY_KO, i.sshPolicy), shellRunning: onOff(i.shellRunning), shellPolicy: pick(POLICY_KO, i.shellPolicy),
     ntpServers: ntpList(i.ntpServers), ntpdRunning: onOff(i.ntpdRunning), lockdown: pick(LOCKDOWN_KO, i.lockdown),
     rebootRequired: i.rebootRequired === true ? SEC.NEEDED : i.rebootRequired === false ? SEC.NONE : null, bootTime: bootTimeOf(i.bootTime, receivedAt),
+    syslogHost: syslogList(i.syslogHost), mobEnabled: onOff(i.mobEnabled), lockFailures: intText(i.lockFailures, 1000),
+    shellIdleTimeout: intText(i.shellIdleTimeout, 86400 * 7), shellTimeout: intText(i.shellTimeout, 86400 * 7),
   };
   return Object.values(out).some((v) => v !== null) ? out : null;
 }
@@ -74,6 +89,7 @@ export function trackedFrom(rep) {
     sshRunning: inv.sshRunning ?? null, sshPolicy: inv.sshPolicy ?? null, shellRunning: inv.shellRunning ?? null, shellPolicy: inv.shellPolicy ?? null,
     ntpServers: inv.ntpServers ?? null, ntpdRunning: inv.ntpdRunning ?? null, lockdown: inv.lockdown ?? null,
     rebootRequired: inv.rebootRequired ?? null, bootTime: inv.bootTime ?? null,
+    syslogHost: inv.syslogHost ?? null, mobEnabled: inv.mobEnabled ?? null, lockFailures: inv.lockFailures ?? null, shellIdleTimeout: inv.shellIdleTimeout ?? null, shellTimeout: inv.shellTimeout ?? null,
     // 업링크 NIC 링크(엣지 0.16.0, hostnet/nics.js) — 끊기거나 속도가 바뀌면 변경 기록에 남는다
     nicLinks: rep.nics ? nicLinksText(rep.nics) : null,
     // 스토리지 경로(엣지 0.20.0, hoststor/paths.js) — 경로가 끊기거나 LUN 수가 바뀌면 변경 기록에 남는다

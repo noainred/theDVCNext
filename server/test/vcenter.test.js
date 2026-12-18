@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { startServer, seed } from './_helpers.js';
-import { parseObjects, summarize, collectVcenter } from '../../edge/vcenter.js';
+import { parseObjects, summarize, collectVcenter, _resetAdvCache } from '../../edge/vcenter.js';
 import { runOnce } from '../../edge/agent.js';
 
 const obj = (type, ref, props) => `<objects><obj type="${type}">${ref}</obj>${Object.entries(props)
@@ -69,7 +69,18 @@ function fakeVcenter({ hang = false } = {}) {
         return ok('<RetrievePropertiesExResponse><returnval><objects><obj type="HostSystem">host-1</obj>'
           + '<propSet><name>config.dateTimeInfo.ntpConfig.server</name><val xsi:type="ArrayOfString"><string>10.0.0.1</string></val></propSet>'
           + '<propSet><name>config.service.service</name><val xsi:type="ArrayOfHostService"><HostService><key>TSM-SSH</key><running>true</running><policy>off</policy></HostService></val></propSet>'
+          + '<propSet><name>configManager.advancedOption</name><val type="OptionManager">EsxHostAdvSettings-1</val></propSet>'
           + '</objects></returnval></RetrievePropertiesExResponse>');
+      }
+      // 고급 설정(0.22.0) — 호스트 OptionManager 의 QueryOptions. MOB 이름은 없는 것처럼(InvalidName) — 그 값만 모름
+      if (body.includes('<QueryOptions ')) {
+        stats.advReads = (stats.advReads || 0) + 1;
+        if (!body.includes('EsxHostAdvSettings-1')) { res.statusCode = 500; return ok('<soapenv:Fault><faultstring>bad ref</faultstring><detail><ManagedObjectNotFoundFault xsi:type="ManagedObjectNotFound"/></detail></soapenv:Fault>'); }
+        if (stats.advDenied) { res.statusCode = 500; return ok('<soapenv:Fault><faultstring>Permission to perform this operation was denied.</faultstring><detail><NoPermissionFault xsi:type="NoPermission"/></detail></soapenv:Fault>'); }
+        const val = body.includes('Syslog.global.logHost') ? '<value xsi:type="xsd:string"></value>' : body.includes('AccountLockFailures') ? '<value xsi:type="xsd:long">0</value>'
+          : body.includes('ESXiShellInteractiveTimeOut') ? '<value xsi:type="xsd:long">600</value>' : body.includes('ESXiShellTimeOut') ? '<value xsi:type="xsd:long">0</value>' : null;
+        if (!val) { res.statusCode = 500; return ok('<soapenv:Fault><faultstring>A specified parameter was not correct.</faultstring><detail><InvalidNameFault xsi:type="InvalidName"><name>x</name></InvalidNameFault></detail></soapenv:Fault>'); }
+        return ok(`<QueryOptionsResponse xmlns="urn:vim25"><returnval><key>k</key>${val}</returnval></QueryOptionsResponse>`);
       }
       if (body.includes('RetrievePropertiesEx') && body.includes('<pathSet>config.network.pnic</pathSet>')) {
         stats.hostNetReads = (stats.hostNetReads || 0) + 1;
@@ -150,6 +161,9 @@ test('수집 — 로그인·페이지 이어 받기·뷰 정리·로그아웃', 
   assert.deepEqual([typeof r.hosts[0].nics.readAt, r.hosts[1].nics, r.hostNetError], ['number', undefined, null]);
   // 호스트 보안 구성(0.13.0) — 연결된 host-1 만, 보고 inventory 에 얹힘
   assert.deepEqual([r.hosts[0].inventory.sshRunning, r.hosts[0].inventory.ntpServers, r.hosts[1].inventory.sshRunning, r.hostConfigError], [true, ['10.0.0.1'], undefined, null]);
+  // 고급 설정(0.22.0) — host-1 만, 이름 다섯 번 질의, 없는 이름(MOB)은 빠짐
+  assert.deepEqual([r.hosts[0].inventory.syslogHost, r.hosts[0].inventory.lockFailures, r.hosts[0].inventory.shellIdleTimeout, r.hosts[0].inventory.shellTimeout, 'mobEnabled' in r.hosts[0].inventory, r.hostAdvError, vc.stats.advReads],
+    ['', 0, 600, 0, false, null, 5]);
   assert.deepEqual(r.alarmList.map((a) => [a.key, a.entity, a.alarm, a.status]), [['alarm-5.host-1', 'kr-esx-01', 'Host hardware sensor status', 'red'], ['alarm-9.domain-c1', 'kr-prod', 'vSphere HA failover in progress', 'yellow']]);
   assert.equal(r.alarmError, null);
   assert.deepEqual([r.clusterList.length, r.clusterList[0].name, r.clusterList[0].ha, r.clusterList[0].hosts.length, r.clusterError], [1, 'kr-prod', true, 2, null]);
@@ -161,8 +175,16 @@ test('수집 — 로그인·페이지 이어 받기·뷰 정리·로그아웃', 
   assert.equal(vc.stats.counterReads, 1); // 카운터 목록은 vCenter 별로 한 번만 읽는다
   assert.equal(vc.stats.clusterReads, 1); // 클러스터 설정도 30분 안에는 다시 읽지 않는다(호스트 소속이 그대로면)
   assert.equal(vc.stats.hostCfgReads, 1); // 호스트 보안 구성도 30분 캐시
+  assert.equal(vc.stats.advReads, 5); // 고급 설정도 호스트마다 30분 — 두 번째 수집은 다시 묻지 않는다
   assert.equal(vc.stats.hostNetReads, 1); // 호스트 NIC 도 10분 캐시
   assert.deepEqual([vc.stats.alarmReads, vc.stats.alarmNameReads], [2, 1]); // 경보 상태는 매번, 이름은 1시간 캐시
+  // 권한 없음(NoPermission) — 이번 수집은 오류만 적고 구성은 그대로, 그 vCenter 는 6시간 다시 묻지 않는다
+  _resetAdvCache(); vc.stats.advDenied = true;
+  const r2 = await collectVcenter({ url: vc.url, username: 'svc', password: 'Good&Pass' });
+  assert.deepEqual([r2.hosts[0].inventory.sshRunning, r2.hosts[0].inventory.syslogHost, /Permission/.test(r2.hostAdvError || ''), vc.stats.advReads], [true, undefined, true, 6]);
+  const r3 = await collectVcenter({ url: vc.url, username: 'svc', password: 'Good&Pass' });
+  assert.deepEqual([r3.hostAdvError, vc.stats.advReads], [null, 6]);
+  vc.stats.advDenied = false;
 });
 
 test('시한을 넘기면 요청을 끊고 실패로 보고한다', async () => {

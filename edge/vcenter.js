@@ -238,7 +238,7 @@ const HOST_PATHS = ['name', 'parent', 'runtime.connectionState', 'runtime.inMain
 //   서비스(SSH = TSM-SSH · ESXi Shell = TSM · ntpd)의 실행 여부와 시작 정책, NTP 서버 목록, 잠금 모드.
 //   매 수집마다 읽지 않고 30분에 한 번(호스트가 바뀌면 바로) 읽는다 — 서비스 목록은 호스트마다 수 KB 다.
 //   시간대(timeZone.key)를 함께 읽어 '날짜·시간 설정을 읽었는데 NTP 서버가 비었음' 과 '못 읽음' 을 가른다.
-const HOSTCFG_PATHS = ['config.lockdownMode', 'config.dateTimeInfo.timeZone.key', 'config.dateTimeInfo.ntpConfig.server', 'config.service.service'];
+const HOSTCFG_PATHS = ['config.lockdownMode', 'config.dateTimeInfo.timeZone.key', 'config.dateTimeInfo.ntpConfig.server', 'config.service.service', 'configManager.advancedOption'];
 const HOSTCFG_REFRESH_MS = 30 * 60000;
 const hostCfgCache = new Map(); // vCenter url → { at, refs(호스트 ref 문자열), byRef }
 export const _resetHostCfgCache = () => hostCfgCache.clear();
@@ -288,15 +288,67 @@ export function parseHostConfig(xml) {
         services[name] = { running: running === 'true' ? true : running === 'false' ? false : null, policy: /<policy>([^<]{1,16})<\/policy>/.exec(one)?.[1] ?? null };
       }
     }
-    out[obj[1]] = { readable: !!svcSeg, lockdown: lockVal, ntpServers, services };
+    // 고급 설정 관리자(OptionManager) 참조 — 0.22.0 원격 syslog·MOB·계정 잠금을 호스트마다 QueryOptions 로 읽을 때 쓴다
+    const om = seg('configManager.advancedOption');
+    const optMgr = om ? /<val type="OptionManager">([^<]{1,80})<\/val>/.exec(om)?.[1] ?? null : null;
+    out[obj[1]] = { readable: !!svcSeg, lockdown: lockVal, ntpServers, services, optMgr };
   }
   return out;
 }
 
-/** 읽은 구성 → 보고 inventory 에 얹을 값(순수 함수). 못 읽은 항목은 넣지 않는다(중앙이 이전 값을 그대로 둔다). */
-export function hostConfigInventory(c) {
-  if (!c) return {};
+// ESXi 고급 설정(0.22.0, conf.hostConfig·hostAdvanced 가 false 가 아니면) — 보안 구성 가이드 항목 중 고급 설정으로만 보이는 것:
+//   원격 syslog(Syslog.global.logHost) · MOB(Config.HostAgent.plugins.solo.enableMob) · 로그인 실패 계정 잠금(Security.AccountLockFailures) ·
+//   ESXi Shell 유휴 종료(UserVars.ESXiShellInteractiveTimeOut)·서비스 자동 꺼짐(UserVars.ESXiShellTimeOut).
+//   호스트의 OptionManager.QueryOptions(이름 하나씩, 읽기 — 호스트 System.Read 권한). 호스트마다 호출이라 한 수집에 ADV_PER_CYCLE 대까지만,
+//   30분 넘은 것부터 돌려 읽는다(호스트 수백 대여도 한 번에 몰리지 않게). 없는 이름(InvalidName — 옛 ESXi)은 그 값만 모름,
+//   권한 없음(NoPermission)은 그 vCenter 를 6시간 쉰다(같은 거절을 호스트마다 되풀이하지 않게).
+export const ADV_KEYS = Object.freeze({ 'Syslog.global.logHost': 'syslogHost', 'Config.HostAgent.plugins.solo.enableMob': 'mobEnabled', 'Security.AccountLockFailures': 'lockFailures',
+  'UserVars.ESXiShellInteractiveTimeOut': 'shellIdleTimeout', 'UserVars.ESXiShellTimeOut': 'shellTimeout' });
+export const ADV_PER_CYCLE = 16;
+const ADV_DENIED_MS = 6 * 3600000;
+const advCache = new Map(); // vCenter url → { byRef: Map(ref → { at, adv }), deniedUntil }
+export const _resetAdvCache = () => advCache.clear();
+
+/** QueryOptions 응답 → 값(문자열·불·수) | null(값 없음·모양 다름). 빈 문자열은 '' 그대로(= 설정 안 함). 선형 정규식만. */
+export function parseOptionValue(xml) {
+  const rv = /<returnval>([\s\S]{0,4000}?)<\/returnval>/.exec(xml)?.[1];
+  if (!rv) return null;
+  const empty = /<value xsi:type="xsd:string"\s*\/>/.test(rv);
+  if (empty) return '';
+  const m = /<value xsi:type="xsd:([a-zA-Z]{1,16})">([^<]{0,1024})<\/value>/.exec(rv);
+  if (!m) return null;
+  const [, type, raw] = m;
+  if (type === 'string') return unesc(raw).trim().slice(0, 512);
+  if (type === 'boolean') return raw === 'true' ? true : raw === 'false' ? false : null;
+  if (/^(?:int|long|short|byte)$/.test(type)) { const n = Number(raw); return Number.isInteger(n) ? n : null; }
+  return null;
+}
+
+/** 호스트 한 대의 고급 설정 — 이름마다 한 번(순서대로). 권한 없음은 throw(fault 'NoPermission'). */
+async function queryAdvanced(c, optMgr) {
+  const out = {};
+  for (const [name, key] of Object.entries(ADV_KEYS)) {
+    try {
+      out[key] = parseOptionValue(await c.call(`<QueryOptions xmlns="urn:vim25"><_this type="OptionManager">${esc(optMgr)}</_this><name>${esc(name)}</name></QueryOptions>`));
+    } catch (e) {
+      if (c.aborted || e.fault === 'NoPermission' || !e.fault) throw e;
+      out[key] = null; // InvalidName 등 — 이 이름만 모름
+    }
+  }
+  return out;
+}
+
+/** 이번 수집에 읽을 호스트 — OptionManager 를 아는 연결된 호스트 중 처음이거나 30분 넘은 것, 오래된 것부터 n 대(순수). */
+export function advDue(live, byRef, cfgByRef, at, n = ADV_PER_CYCLE) {
+  return live.filter((h) => cfgByRef[h.ref]?.optMgr && (!byRef.has(h.ref) || at - byRef.get(h.ref).at > HOSTCFG_REFRESH_MS))
+    .sort((a, b) => (byRef.get(a.ref)?.at ?? 0) - (byRef.get(b.ref)?.at ?? 0)).slice(0, n);
+}
+
+/** 읽은 구성(+ 고급 설정) → 보고 inventory 에 얹을 값(순수 함수). 못 읽은 항목은 넣지 않는다(중앙이 이전 값을 그대로 둔다). */
+export function hostConfigInventory(c, adv = null) {
   const o = {};
+  if (adv) for (const k of Object.values(ADV_KEYS)) if (adv[k] !== null && adv[k] !== undefined) o[k] = adv[k];
+  if (!c) return o;
   for (const k of ['ssh', 'shell', 'ntpd']) {
     const sv = c.services?.[k];
     if (sv?.running === true || sv?.running === false) o[`${k}Running`] = sv.running;
@@ -950,7 +1002,7 @@ export async function collectVcenter(conf, { deadlineMs = 120000 } = {}) {
     return await Promise.race([(async () => {
       await c.login();
       try {
-        const sum = { version: c.sc.version, build: c.sc.build, ...summarize(await c.retrieve(specsFor({ vms: conf.vms !== false }))), perf: null, perfError: null, clusterList: null, clusterError: null, alarmList: null, alarmError: null, hostConfigError: null, hostNetError: null, hostPathsError: null, hostSensorsError: null, appliance: null };
+        const sum = { version: c.sc.version, build: c.sc.build, ...summarize(await c.retrieve(specsFor({ vms: conf.vms !== false }))), perf: null, perfError: null, clusterList: null, clusterError: null, alarmList: null, alarmError: null, hostConfigError: null, hostAdvError: null, hostNetError: null, hostPathsError: null, hostSensorsError: null, appliance: null };
         if (conf.clusters !== false) {
           try {
             const parents = [...new Set(sum.hosts.map((h) => h.parent).filter(Boolean))].sort().join(',');
@@ -979,7 +1031,20 @@ export async function collectVcenter(conf, { deadlineMs = 120000 } = {}) {
               cached = { at: Date.now(), refs, byRef };
               hostCfgCache.set(conf.url, cached);
             }
-            for (const h of live) Object.assign(h.inventory, hostConfigInventory(cached.byRef[h.ref]));
+            // 고급 설정(0.22.0) — 한 수집에 ADV_PER_CYCLE 대까지, 30분 넘은 것부터. 실패해도 위 구성은 그대로 보낸다.
+            let ac = advCache.get(conf.url);
+            if (!ac) { ac = { byRef: new Map(), deniedUntil: 0 }; advCache.set(conf.url, ac); }
+            for (const ref of [...ac.byRef.keys()]) if (!live.some((h) => h.ref === ref)) ac.byRef.delete(ref);
+            if (conf.hostAdvanced !== false && Date.now() >= ac.deniedUntil) {
+              try {
+                for (const h of advDue(live, ac.byRef, cached.byRef, Date.now())) ac.byRef.set(h.ref, { at: Date.now(), adv: await queryAdvanced(c, cached.byRef[h.ref].optMgr) });
+              } catch (e) {
+                if (c.aborted) throw e;
+                if (e.fault === 'NoPermission') ac.deniedUntil = Date.now() + ADV_DENIED_MS;
+                sum.hostAdvError = String(e.message).slice(0, 120);
+              }
+            }
+            for (const h of live) Object.assign(h.inventory, hostConfigInventory(cached.byRef[h.ref], conf.hostAdvanced !== false ? ac.byRef.get(h.ref)?.adv ?? null : null));
           } catch (e) {
             if (c.aborted) throw e;
             hostCfgCache.delete(conf.url);

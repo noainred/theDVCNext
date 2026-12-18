@@ -14,6 +14,10 @@ function securityOf(name, seed, i) {
     ntpdRunning: !(seed === 1 && i === 15),
     ntpServers: seed === 2 && i === 4 ? [] : seed === 0 && i === 14 ? ['10.20.0.123'] : [`ntp1.${cc}.corp.local`, `ntp2.${cc}.corp.local`],
     lockdown: seed === 0 ? 'lockdownNormal' : 'lockdownDisabled',
+    // 고급 설정(엣지 0.22.0 모양) — pl-krk1-esx-02·kr-icn1-esx-06 원격 syslog 없음, us-sjc1-esx-06 MOB 켜짐, pl-waw1-esx-05 계정 잠금 꺼짐
+    syslogHost: (seed === 2 && i === 14) || (seed === 0 && i === 6) ? '' : `udp://syslog.${cc}.corp.local:514`,
+    mobEnabled: seed === 1 && i === 18, lockFailures: seed === 2 && i === 5 ? 0 : 5,
+    shellIdleTimeout: seed === 0 ? 600 : 0, shellTimeout: seed === 0 ? 900 : 0,
   };
 }
 

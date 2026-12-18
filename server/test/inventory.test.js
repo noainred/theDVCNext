@@ -8,7 +8,8 @@ import { summarize } from '../../edge/vcenter.js';
 test('sanitizeInventory — 아는 문자열만, 모두 비면 null', () => {
   assert.deepEqual(sanitizeInventory({ esxiVersion: ' 8.0.2 ', esxiBuild: 22380479, x: 'y' }),
     { vcVersion: null, vcBuild: null, esxiVersion: '8.0.2', esxiBuild: null, hwVendor: null, hwModel: null, storageVersion: null, netVersion: null,
-      sshRunning: null, sshPolicy: null, shellRunning: null, shellPolicy: null, ntpServers: null, ntpdRunning: null, lockdown: null, rebootRequired: null, bootTime: null });
+      sshRunning: null, sshPolicy: null, shellRunning: null, shellPolicy: null, ntpServers: null, ntpdRunning: null, lockdown: null, rebootRequired: null, bootTime: null,
+      syslogHost: null, mobEnabled: null, lockFailures: null, shellIdleTimeout: null, shellTimeout: null });
   assert.equal(sanitizeInventory({ esxiVersion: '' }), null);
   assert.equal(sanitizeInventory('x'), null);
 });

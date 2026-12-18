@@ -1078,9 +1078,15 @@ function SecRows({ sec }) {
       <dt>SSH · Shell</dt><dd className={hit('ssh', 'shell')}>SSH {svc(v.sshRunning, v.sshPolicy)} · Shell {svc(v.shellRunning, v.shellPolicy)}</dd>
       <dt>NTP</dt><dd className={`wrap ${hit('ntp', 'ntpd')}`}>{v.ntpServers ?? '—'} · 서비스 {v.ntpdRunning ?? '—'}</dd>
       <dt>잠금 모드</dt><dd>{v.lockdown ?? '—'}</dd>
+      <dt>원격 syslog</dt><dd className={`wrap ${hit('syslog')}`}>{v.syslogHost ?? '—'}</dd>
+      <dt>MOB</dt><dd className={hit('mob')}>{v.mobEnabled ?? '—'}</dd>
+      <dt>계정 잠금</dt><dd className={hit('lock')}>{v.lockFailures === null || v.lockFailures === undefined ? '—' : v.lockFailures === '0' ? '꺼짐(로그인 실패해도 잠그지 않음)' : `로그인 ${v.lockFailures}회 실패 시 잠금`}</dd>
+      <dt>셸 시간</dt><dd title="ESXi Shell 유휴 세션 종료(ESXiShellInteractiveTimeOut) · 켠 뒤 자동 꺼짐(ESXiShellTimeOut)">유휴 종료 {secText(v.shellIdleTimeout)} · 자동 꺼짐 {secText(v.shellTimeout)}</dd>
     </>
   );
 }
+/** 초 문자열 → '10분'·'끄지 않음'(0)·'—'(모름) */
+const secText = (v) => (v === null || v === undefined ? '—' : v === '0' ? '없음' : Number(v) % 60 === 0 ? `${Number(v) / 60}분` : `${v}초`);
 
 function ServerPage({ id }) {
   const [d, err] = useLoad(id ? `/api/compute/servers/${encodeURIComponent(id)}` : null);
