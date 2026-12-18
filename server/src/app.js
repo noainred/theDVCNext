@@ -42,6 +42,7 @@ import { searchRouter } from './search/search.js';
 import { backupRouter, bindBackupDir } from './backup/backup.js';
 import { fleetRouter } from './edge/fleet.js';
 import { connTestRouter } from './conntest/conntest.js';
+import { apiKeysRouter, apiKeyMiddleware } from './apikeys/apikeys.js';
 
 export function createApp(db, { webDist = null, secureCookie = false, secretKey = null, backupDir = null } = {}) {
   // 키를 주지 않으면(테스트) 실행 동안만 쓰는 키 — 재시작하면 OTP 비밀을 풀 수 없으므로 운영(index.js)은 반드시 넘긴다.
@@ -62,6 +63,7 @@ export function createApp(db, { webDist = null, secureCookie = false, secretKey 
   const smallJson = express.json({ limit: '256kb' });
   app.use((req, res, next) => (/^\/api\/corps\/\d+\/devices\/import$|^\/api\/agent\/v1\/report$/.test(req.path) ? bigJson : smallJson)(req, res, next));
   app.use(sessionMiddleware(db));
+  app.use(apiKeyMiddleware(db)); // Bearer dvck_… — 허용된 GET 만
   // OTP 의무 역할인데 아직 등록하지 않은 사용자 — 내 정보·로그아웃·비밀번호·OTP 등록 말고는 403.
   const OTP_ENROLL_OK = /^\/api\/(health|auth\/(me|logout|password|otp|otp\/setup|otp\/enable))$/;
   app.use((req, res, next) => {
@@ -115,6 +117,7 @@ export function createApp(db, { webDist = null, secureCookie = false, secretKey 
   app.use('/api', searchRouter(db));
   app.use('/api', backupRouter(db));
   app.use('/api', fleetRouter(db));
+  app.use('/api', apiKeysRouter(db));
   app.use('/api', sloRouter(db));
   app.use('/api', overviewRouter(db));
   app.use('/api', (_req, res) => res.status(404).json({ error: 'not_found' }));

@@ -252,3 +252,4 @@ a.badge-link { text-decoration: none; }
 .stat-link .stat { height: 100%; box-sizing: border-box; }
 .stat-link:hover .stat { border-color: #84adff; }
 .conn-steps li { margin: 2px 0; overflow-wrap: anywhere; }
+.mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: #111827; }
