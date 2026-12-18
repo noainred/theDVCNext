@@ -9,6 +9,24 @@
 - `server/` — Node 22 + Express + `node:sqlite`. 권한 판정은 `server/src/auth/access.js` 한 곳.
 - `web/` — React + Vite. 글로벌 현황 · 법인 작업공간(장비·데이터센터·적용 정책·구성원·감사 로그) · 중앙 관리(법인·사용자·정책·감사 로그).
 
+## 바로 체험하기 (데모 데이터)
+
+필요한 것: **Node.js 22.5 이상**(`node:sqlite` 사용 — `node -v` 로 확인)과 git. 외부 DB 는 필요 없습니다.
+
+```bash
+git clone https://github.com/noainred/theDVCNext.git
+cd theDVCNext
+npm run install:all
+npm run build     # 웹 화면 빌드
+npm run demo      # 데모 DB 생성(법인 3곳·장비 36대·지난 24시간 지표, 합성 값). DB 가 이미 있으면 멈춥니다.
+npm start         # http://localhost:8080
+```
+
+데모 계정(체험용 — 실제 운영에 쓰지 마세요): 중앙 관리자 `admin` / `AdminPass123` ·
+법인 관리자 `kr.admin`·`us.admin`·`pl.admin` / `UserPass1234` · 중앙 조회자 `central.viewer` / `UserPass1234`.
+데모를 처음부터 다시 만들려면 서버를 끄고 `server/data/dvc.db*` 를 지운 뒤 `npm run demo` 를 다시 실행합니다.
+엣지(`edge/`)는 실제 장비가 있을 때만 필요합니다 — 데모는 엣지 보고를 흉내 낸 값입니다.
+
 ## 실행
 
 ```bash
