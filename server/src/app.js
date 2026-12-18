@@ -39,11 +39,13 @@ import { timelineRouter } from './timeline/timeline.js';
 import { oncallRouter } from './oncall/oncall.js';
 import { calendarRouter } from './calendar/calendar.js';
 import { searchRouter } from './search/search.js';
+import { backupRouter, bindBackupDir } from './backup/backup.js';
 
-export function createApp(db, { webDist = null, secureCookie = false, secretKey = null } = {}) {
+export function createApp(db, { webDist = null, secureCookie = false, secretKey = null, backupDir = null } = {}) {
   // 키를 주지 않으면(테스트) 실행 동안만 쓰는 키 — 재시작하면 OTP 비밀을 풀 수 없으므로 운영(index.js)은 반드시 넘긴다.
   const key = secretKey || crypto.randomBytes(32);
   bindKey(db, key);
+  bindBackupDir(db, backupDir); // 없으면(테스트·메모리 DB) 백업을 하지 않는다
   sealLegacyUrls(db); // 예전 판이 평문으로 둔 웹훅 주소를 암호화한다(한 번, 한 트랜잭션)
   const app = express();
   app.disable('x-powered-by');
@@ -108,6 +110,7 @@ export function createApp(db, { webDist = null, secureCookie = false, secretKey 
   app.use('/api', oncallRouter(db));
   app.use('/api', calendarRouter(db));
   app.use('/api', searchRouter(db));
+  app.use('/api', backupRouter(db));
   app.use('/api', sloRouter(db));
   app.use('/api', overviewRouter(db));
   app.use('/api', (_req, res) => res.status(404).json({ error: 'not_found' }));

@@ -443,3 +443,12 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
 - 벤더: Dell TechDirect v5 asset-entitlements(OAuth2 client_credentials, 100개씩) · Lenovo Support API v2.5 warranty(ClientID 머리글, 25개씩) · Cisco SN2INFO v2 coverage summary(id.cisco.com OAuth2, 75개씩 — 서비스 계약 종료일이 기본 보증보다 늦으면 그것). 기본 주소는 공개 문서 기준이며 **실계정으로 시험하지 못했습니다**. HPE 는 공개 조회 API 를 확인하지 못해 넣지 않았습니다.
 - 벤더 판별은 장비의 벤더·모델 칸(`vendorOf`). 1시간마다 주기(기본 7일)가 지난 장비만, 실행당 최대 1000대. 오류는 하루 뒤 다시. 인증 실패(401·403)는 그 벤더를 멈추고 설정을 다시 저장해야 풀립니다.
 - 결과는 `device_warranty` 에 따로 두고, 법인이 적은 `warranty_until` 이 있으면 그것이 우선입니다(중앙이 법인 장비 행을 고치지 않는다). 수명 주기 요약·운영 일정·질문 주제 lifecycle 은 `effectiveWarrantySql` 로 '직접 적은 날짜 → 조회값' 순서를 씁니다. 장비 상세에 조회값·출처·조회 시각을 보입니다.
+
+## DB 백업·복원
+
+- `backup/backup.js`: SQLite `VACUUM INTO` 로 쓰는 중에도 일관된 스냅샷을 만들고, `PRAGMA quick_check` 와 devices 표 확인을 통과한 것만 `dvc-YYYYMMDD-HHMMSS.db`(권한 600)로 남깁니다. 위치는 `BACKUP_DIR`(기본 DB 옆 backups/).
+- 설정(`settings.backup`, 중앙 관리자): 기본 켜짐·24시간·7개 보관. 서버가 10분마다 '가장 최근 백업이 주기보다 오래됐는가' 만 보고 만듭니다. 보관 개수를 넘으면 이 이름 꼴의 파일만 오래된 것부터 지웁니다. 결과는 `settings.backup_status`.
+- 화면: 관리 › 백업(설정·지금 백업·목록·복원 방법). **웹 내려받기는 없습니다** — 파일에 비밀번호 해시와 암호문이 들어 있어 서버에서 복사합니다.
+- 복원: 서버를 멈추고 `DB_FILE=… node server/scripts/restore.js <파일>`. PORT 에서 서버가 응답하면 거부, 파일 검사 실패면 거부, 지금 DB 는 `*.before-restore-<시각>` 으로(WAL 내용 포함 스냅샷) 남기고 -wal·-shm 을 지운 뒤 덮어씁니다.
+- 암호문(OTP·웹훅 주소·벤더 자격증명)은 같은 키(DVC_SECRET_KEY 또는 secret.key)가 있어야 풀립니다 — 키는 백업에 들어 있지 않습니다.
+- `VACUUM INTO` 는 동기 작업이라 DB 가 수백 MB 면 몇 초 이벤트 루프를 막을 수 있습니다(추정 — 대용량 실측 안 함). 그래서 기본 하루 한 번입니다.
