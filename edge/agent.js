@@ -2,16 +2,20 @@
 //
 //   1) 중앙 GET /api/agent/v1/config 로 이 법인의 장비 목록과 감시 설정(수집 주기·임계치)을 받는다.
 //   2) 장비의 관리 주소로 TCP 연결을 시도해 도달 여부(up/down)를 잰다. 주소가 없으면 unknown.
+//   2-1) VCENTERS_FILE 이 있으면 그 vCenter 들에 vSphere API 로 로그인해 호스트·VM·데이터스토어 요약을 읽는다.
+//        vCenter 장비에는 전체 사용률을, 이름이 같은 ESXi 호스트 장비에는 호스트별 상태·사용률을 싣는다.
+//        자격증명은 이 파일에만 있고 중앙으로 보내지 않는다. 인증에 실패한 vCenter 는 파일이 바뀔 때까지 다시 시도하지 않는다.
 //   3) METRICS_FILE(JSON — { "장비이름": { "cpu": 41, "memory": 63, "disk": 70 } })이 있으면 지표를 붙인다.
 //      vCenter·스토리지 등 다른 수집기의 결과를 이 파일로 넘기면 된다. 못 읽은 지표는 null 로 보낸다(0 이 아니다).
 //   4) POST /api/agent/v1/report 로 보내고, 감시 설정의 수집 주기만큼 쉰 뒤 반복한다.
 //
 // 장비 데이터는 법인 밖으로 나가지 않고, 중앙에는 상태 요약만 간다. 의존성 없음(Node 22 내장 모듈만).
 //
-// 환경 변수: CENTRAL_URL(필수, https 권장) · AGENT_TOKEN(필수, 중앙에서 발급한 dvce_…) · METRICS_FILE · PROBE_PORT(기본 443)
+// 환경 변수: VCENTERS_FILE · CENTRAL_URL(필수, https 권장) · AGENT_TOKEN(필수, 중앙에서 발급한 dvce_…) · METRICS_FILE · PROBE_PORT(기본 443)
 //           PROBE_TIMEOUT_MS(기본 3000) · PROBE_CONCURRENCY(기본 32) · ONCE=1(한 번만 돌고 끝)
 import net from 'node:net';
 import fs from 'node:fs';
+import { collectVcenter } from './vcenter.js';
 
 export const VERSION = '0.1.0';
 
@@ -63,11 +67,67 @@ function readMetrics(file) {
 
 const metric = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
+// 인증 실패한 vCenter — 키: 장비 이름 + 설정 파일 수정 시각. 파일을 고치면 다시 시도한다.
+const authBlocked = new Set();
+
+function readVcenters(file) {
+  if (!file) return { list: [], mtime: 0 };
+  try {
+    const st = fs.statSync(file);
+    const j = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return { list: Array.isArray(j) ? j.filter((x) => x && typeof x === 'object' && typeof x.device === 'string') : [], mtime: st.mtimeMs };
+  } catch (e) {
+    console.warn(`[edge] VCENTERS_FILE 를 읽지 못했습니다: ${e.code || e.name}`); // 내용(비밀번호)은 찍지 않는다
+    return { list: [], mtime: 0 };
+  }
+}
+
+/** vCenter 수집 → { 장비이름: 보고 항목 } (vCenter 장비 + 이름이 맞는 ESXi 호스트 장비). */
+export async function collectVcenters(config, vcFile, { concurrency = 4, deadlineMs = 120000 } = {}) {
+  const { list, mtime } = readVcenters(vcFile);
+  const known = new Map(config.devices.map((d) => [d.name, d]));
+  const out = {};
+  await pool(list.filter((v) => known.has(v.device)), concurrency, async (v) => {
+    const key = `${v.device}@${mtime}`;
+    if (authBlocked.has(key)) {
+      out[v.device] = { name: v.device, state: 'unknown', detail: '인증 실패로 수집 중지 — 설정 파일을 고치면 다시 시도합니다', cpu: null, memory: null, disk: null };
+      return;
+    }
+    try {
+      const s = await collectVcenter(v, { deadlineMs });
+      const notes = [`호스트 ${s.hostCount}대${s.disconnected ? `(연결 끊김 ${s.disconnected})` : ''}`, `VM ${s.vms}대(켜짐 ${s.vmsOn})`, `데이터스토어 ${s.datastores}개`];
+      if (s.disconnected) notes.push('사용률은 연결된 호스트만');
+      out[v.device] = { name: v.device, state: 'up', detail: notes.join(' · '), cpu: s.cpu, memory: s.memory, disk: s.disk };
+      for (const h of s.hosts) {
+        const dev = known.get(h.name);
+        if (!dev || dev.type !== 'esxi_host') continue;
+        const state = h.connection === 'connected' ? 'up' : h.connection === 'unknown' ? 'unknown' : 'down';
+        out[h.name] = {
+          name: h.name, state, cpu: h.cpu, memory: h.memory, disk: null,
+          detail: `vCenter ${v.device} · ${h.connection}${h.maintenance ? ' · 유지보수 모드' : ''}`,
+        };
+      }
+    } catch (e) {
+      if (e.authFailed) authBlocked.add(key);
+      out[v.device] = { name: v.device, state: e.authFailed ? 'unknown' : 'down', detail: String(e.message).slice(0, 200), cpu: null, memory: null, disk: null };
+    }
+  });
+  return out;
+}
+
 export async function collect(config, opts = {}) {
   const port = Number(opts.probePort) || 443;
   const timeout = Number(opts.timeoutMs) || 3000;
   const metrics = opts.metrics || {};
+  const fromVc = opts.vcResults || {};
   return pool(config.devices, Number(opts.concurrency) || 32, async (d) => {
+    if (fromVc[d.name]) {
+      // 지표 파일 값은 vCenter 가 못 준 칸(null)만 채운다.
+      const r = { ...fromVc[d.name] };
+      const m = metrics[d.name] || {};
+      for (const k of ['cpu', 'memory', 'disk']) if (r[k] === null) r[k] = metric(m[k]);
+      return r;
+    }
     const addr = parseAddress(d.mgmtAddress, port);
     const r = addr ? await probeTcp(addr, timeout) : { state: 'unknown', detail: '관리 주소 없음' };
     const m = metrics[d.name] || {};
@@ -90,8 +150,9 @@ export async function runOnce(env = process.env) {
   const base = env.CENTRAL_URL;
   const token = env.AGENT_TOKEN;
   const config = await call(base, token, 'GET', '/api/agent/v1/config');
+  const vcResults = await collectVcenters(config, env.VCENTERS_FILE, { deadlineMs: Number(env.VC_DEADLINE_MS) || 120000 });
   const devices = await collect(config, {
-    probePort: env.PROBE_PORT, timeoutMs: env.PROBE_TIMEOUT_MS, concurrency: env.PROBE_CONCURRENCY, metrics: readMetrics(env.METRICS_FILE),
+    probePort: env.PROBE_PORT, timeoutMs: env.PROBE_TIMEOUT_MS, concurrency: env.PROBE_CONCURRENCY, metrics: readMetrics(env.METRICS_FILE), vcResults,
   });
   const summary = await call(base, token, 'POST', '/api/agent/v1/report', { collectedAt: Date.now(), devices });
   console.log(`[edge] ${config.corp.code}: 장비 ${devices.length}대 보고 — 반영 ${summary.accepted} · up ${summary.up} · down ${summary.down} · unknown ${summary.unknown}`);
