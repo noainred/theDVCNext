@@ -84,3 +84,39 @@ export function CorpStorage({ corp }) {
     </Card>
   );
 }
+
+/** 질문 결과 — 여러 법인의 스토리지 용량. */
+export function StorageRows({ rows }) {
+  return (
+    <Table rows={rows} rowKey={(r) => `${r.corpId}-${r.deviceId}`} limit={50} empty="조건에 맞는 스토리지가 없습니다." columns={[
+      { key: 'corpCode', title: '법인' },
+      { key: 'name', title: '장비', render: (r) => <a href={`#/corps/${r.corpId}/devices/${r.deviceId}`}>{r.name}</a> },
+      { key: 'health', title: '상태', sort: (r) => ({ critical: 0, warning: 1, ok: 2 })[r.health], render: (r) => <Hb h={r.health} /> },
+      { key: 'usedPct', title: '사용률', render: (r) => (r.error ? r.error : <UsageBar pct={r.usedPct} threshold={r.diskThreshold} />) },
+      { key: 'usedBytes', title: '사용', render: (r) => tib(r.usedBytes) },
+      { key: 'totalBytes', title: '전체', render: (r) => tib(r.totalBytes) },
+      { key: 'observedAt', title: '수집', render: (r) => <span className={r.stale ? 'warn-fact' : ''} title={fmtTime(r.observedAt)}>{ago(r.observedAt)}</span> },
+    ]} />
+  );
+}
+
+/** 현황 — 법인별 스토리지 용량 합계와 스위치 포트. 수집 중인 법인이 없으면 그리지 않는다. */
+export function InfraSummary() {
+  const [rows, setRows] = useState([]);
+  useEffect(() => { get('/api/infra/summary').then(setRows, () => setRows([])); }, []);
+  if (!rows.length) return null;
+  return (
+    <Card title="법인별 스토리지 용량 · 스위치 포트">
+      <Table rows={rows} rowKey={(r) => r.corpId} columns={[
+        { key: 'code', title: '법인', render: (r) => <a href={`#/corps/${r.corpId}`}>{r.code} · {r.name}</a> },
+        { key: 'stPct', title: '스토리지 사용률', sort: (r) => r.storage?.usedPct ?? null, render: (r) => (r.storage ? <UsageBar pct={r.storage.usedPct} /> : '—') },
+        { key: 'stBytes', title: '사용 / 전체', sort: (r) => r.storage?.totalBytes ?? null, render: (r) => (r.storage ? `${tib(r.storage.usedBytes)} / ${tib(r.storage.totalBytes)}` : '—') },
+        { key: 'over', title: '임계 넘은 스토리지', sort: (r) => r.storage?.over ?? null, render: (r) => (r.storage ? (r.storage.over ? <b className="bad-text">{r.storage.over}</b> : '0') : '—') },
+        { key: 'sw', title: '스위치', sort: (r) => r.network?.switches ?? null, render: (r) => r.network?.switches ?? '—' },
+        { key: 'ed', title: 'err-disabled', sort: (r) => r.network?.errDisabled ?? null, render: (r) => (r.network ? (r.network.errDisabled ? <b className="bad-text">{r.network.errDisabled}</b> : '0') : '—') },
+        { key: 'down', title: '포트 down', sort: (r) => r.network?.down ?? null, render: (r) => r.network?.down ?? '—' },
+        { key: 'stale', title: '오래된 값', sort: (r) => (r.storage?.excluded || 0) + (r.network?.stale || 0), render: (r) => { const n = (r.storage?.excluded || 0) + (r.network?.stale || 0); return n ? <span className="warn-fact">{n}대</span> : '0'; } },
+      ]} />
+    </Card>
+  );
+}

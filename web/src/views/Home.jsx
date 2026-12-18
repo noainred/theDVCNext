@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { get, fmtTime } from '../api.js';
 import Table from '../components/Table.jsx';
 import { CertSummary } from '../components/Certs.jsx';
+import { InfraSummary } from '../components/Storage.jsx';
 import { SloCard } from './SloPage.jsx';
 import { ErrorBox, Card, Stat } from '../components/ui.jsx';
 import { HealthBar, ago } from '../components/health.jsx';
@@ -57,6 +58,7 @@ export default function Home({ me }) {
       )}
       <SloCard />
       <CertSummary />
+      <InfraSummary />
       <Card title="인사이트 — 이상 탐지 · 용량 예측">
         <Insights url="/api/insights" showCorp />
       </Card>
