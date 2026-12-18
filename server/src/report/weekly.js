@@ -26,6 +26,7 @@ import { driftCounts } from '../hostnet/portgroups.js';
 import { osEolCounts, vmSignalCounts } from '../vms/vms.js';
 import { OS_SOON_DAYS } from '../vms/guestOs.js';
 import { applianceCounts } from '../appliance/appliance.js';
+import { changeFacts } from '../compute/configChanges.js';
 
 const METRIC_KO = { cpu: 'CPU', memory: '메모리', disk: '디스크' };
 const DAY = 86400000;
@@ -267,6 +268,8 @@ function highlights(c) {
   if (lc?.vmMemReclaim) out.push({ tone: 'warn', text: `호스트가 메모리를 회수 중인(벌룬·스왑) VM ${lc.vmMemReclaim}대 — 호스트 메모리 부족이나 VM 메모리 제한으로 느려질 수 있습니다.${lc.vmConsolidate ? ` 디스크 통합이 필요한 VM 도 ${lc.vmConsolidate}대 있습니다.` : ''}` });
   else if (lc?.vmConsolidate) out.push({ tone: '', text: `디스크 통합이 필요한 VM ${lc.vmConsolidate}대 — 지운 스냅숏의 델타 디스크가 남아 있습니다.` });
   if (lc?.rebootNeeded) out.push({ tone: '', text: `재부팅이 필요한 ESXi 호스트 ${lc.rebootNeeded}대 — 설치한 패치·구성이 재부팅 뒤에 적용됩니다.` });
+  const loops = c.configChanges?.repeats || [];
+  if (loops.length) out.push({ tone: 'warn', text: `같은 호스트가 되풀이해 재부팅했습니다: ${loops.map((x) => `${x.name}(${x.n}번)`).join(', ')} — 계획한 것이 아니면 PSOD·전원·하드웨어를 확인하세요.` });
   const vc = cm?.vmChanges;
   if (vc && vc.added + vc.removed >= 10) out.push({ tone: '', text: `VM 이 많이 바뀐 주입니다 — 새로 보임 ${vc.added}대 · 목록에서 빠짐 ${vc.removed}대.` });
   if (c.policy.violatingDevices) out.push({ tone: '', text: `정책 위반 장비 ${c.policy.violatingDevices}대 — 법인 › 정책의 수정 제안을 확인하세요.` });
@@ -297,6 +300,8 @@ export function buildWeekly(db, corps, start, at = Date.now()) {
       services: serviceStats(db, c.id, start, to, start - WEEK),
       compute: computeStats(db, c, start, to, at, capBy.get(c.id)),
       hardware: hardwareStats(db, c, start, to, at),
+      // 인프라 구성 변경(엣지가 관측한 vCenter·ESXi·서버 구성 — compute/configChanges.js), 그 주
+      configChanges: changeFacts(db, [c], start, to),
       prev: null,
     };
     const pe = eventStats(db, c.id, start - WEEK, start);
@@ -329,6 +334,7 @@ export function buildWeekly(db, corps, start, at = Date.now()) {
       vmOsEol: sum((c) => c.compute?.lifecycle?.osEol || 0), hostsSecureWarn: sum((c) => c.compute?.lifecycle?.secureWarn || 0), hostsRebootNeeded: sum((c) => c.compute?.lifecycle?.rebootNeeded || 0),
       vcApplianceIssues: sum((c) => c.compute?.lifecycle?.applianceIssues || 0), vcBackupIssues: sum((c) => c.compute?.lifecycle?.backupIssues || 0), hostsNicIssues: sum((c) => c.compute?.lifecycle?.nicIssues || 0), hostsPathIssues: sum((c) => c.compute?.lifecycle?.pathIssues || 0), hostsSensorIssues: sum((c) => c.compute?.lifecycle?.sensorIssues || 0), clustersNetDrift: sum((c) => c.compute?.lifecycle?.netDrift || 0),
       vmMemReclaim: sum((c) => c.compute?.lifecycle?.vmMemReclaim || 0), vmConnBad: sum((c) => c.compute?.lifecycle?.vmConnBad || 0),
+      configChanges: sum((c) => c.configChanges?.total || 0), hostsRebootLoop: sum((c) => c.configChanges?.repeats.length || 0),
       hwEventsOpened: sum((c) => c.hardware?.events.opened || 0), inletOverAllowed: sum((c) => c.hardware?.inlet.overAllowed || 0),
       refreshPast: sum((c) => c.hardware?.refresh.past || 0), refreshSoon: sum((c) => c.hardware?.refresh.soon || 0),
       riskForecasts: sum((c) => c.risks.forecasts.length), hardware: sum((c) => c.risks.hardware.length), violatingDevices: sum((c) => c.policy.violatingDevices),

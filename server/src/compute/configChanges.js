@@ -94,18 +94,23 @@ export function groupChanges(rows) {
  * corps: 볼 수 있는 법인 [{ id, code }], days ∈ CHANGE_DAYS, cat: CHANGE_CATS 키 또는 null.
  * → { from, to, days, groups(거른 뒤, 최근 MAX_GROUPS), counts:{ total(줄), groups, byCat:{ cat: 줄 수 } }, byDay:[{ day, n, byCat }], truncated, more }
  */
-export function infraChanges(db, corps, { days = 7, cat = null } = {}, at = Date.now()) {
-  const from = at - days * DAY;
-  const empty = { from, to: at, days, groups: [], counts: { total: 0, groups: 0, byCat: {} }, byDay: [], truncated: false, more: false };
-  if (!corps.length) return empty;
+/** 기간 [from, to] 의 변경 줄(시각 오름차순, 최근 MAX_ROWS 줄) — infraChanges·changeFacts 공용. */
+function changeRows(db, corps, from, to) {
   const code = new Map(corps.map((c) => [c.id, c.code]));
   const raw = db.prepare(`SELECT c.id, c.ts, c.field, c.old_value, c.new_value, d.id AS device_id, d.name, d.type, d.corp_id, dc.code AS dc_code
     FROM config_changes c JOIN devices d ON d.id = c.device_id LEFT JOIN datacenters dc ON dc.id = d.datacenter_id
     WHERE c.ts >= ? AND c.ts <= ? AND d.status != 'retired' AND d.type IN (SELECT value FROM json_each(?)) AND d.corp_id IN (SELECT value FROM json_each(?))
-    ORDER BY c.ts DESC, c.id DESC LIMIT ?`).all(from, at, JSON.stringify(TYPES), JSON.stringify(corps.map((c) => c.id)), MAX_ROWS + 1);
-  const truncated = raw.length > MAX_ROWS;
+    ORDER BY c.ts DESC, c.id DESC LIMIT ?`).all(from, to, JSON.stringify(TYPES), JSON.stringify(corps.map((c) => c.id)), MAX_ROWS + 1);
   const rows = raw.slice(0, MAX_ROWS).reverse().map((r) => ({ id: r.id, ts: r.ts, field: r.field, old: r.old_value, new: r.new_value,
     corpCode: code.get(r.corp_id) || '?', deviceId: r.device_id, deviceName: r.name, type: r.type, dc: r.dc_code || null }));
+  return { rows, truncated: raw.length > MAX_ROWS };
+}
+
+export function infraChanges(db, corps, { days = 7, cat = null } = {}, at = Date.now()) {
+  const from = at - days * DAY;
+  const empty = { from, to: at, days, groups: [], counts: { total: 0, groups: 0, byCat: {} }, byDay: [], truncated: false, more: false };
+  if (!corps.length) return empty;
+  const { rows, truncated } = changeRows(db, corps, from, at);
   const byCat = {};
   const dayMap = new Map();
   const first = Date.parse(`${kstDay(from)}T00:00:00Z`); // KST 날짜를 UTC 자정으로 놓고 하루씩 — 첫날은 기간 시작부터라 일부만
@@ -123,4 +128,22 @@ export function infraChanges(db, corps, { days = 7, cat = null } = {}, at = Date
   const all = groupChanges(rows);
   const picked = cat ? all.filter((g) => g.cat === cat) : all;
   return { from, to: at, days, groups: picked.slice(0, MAX_GROUPS), counts: { total: rows.length, groups: all.length, byCat }, byDay: [...dayMap.values()], truncated, more: picked.length > MAX_GROUPS };
+}
+
+/**
+ * 아침 요약·주간 리포트용 수 — 기간 [from, to] 의 변경 줄 수(종류별)·묶음 수·되풀이 재부팅 장비(많은 순 5)·버전/빌드 묶음(최근 5).
+ * → { total, groups, byCat, cats:[{ key, label, n }], repeats:[{ name, deviceId, n }], upgrades:[{ label, old, new, hosts }] } — 법인이 없으면 null.
+ */
+export function changeFacts(db, corps, from, to) {
+  if (!corps.length) return null;
+  const { rows } = changeRows(db, corps, from, to);
+  const byCat = {};
+  for (const r of rows) { const k = catOf(r.field); byCat[k] = (byCat[k] || 0) + 1; }
+  const groups = groupChanges(rows);
+  return {
+    total: rows.length, groups: groups.length, byCat,
+    cats: Object.keys(CHANGE_CATS).filter((k) => byCat[k]).map((k) => ({ key: k, label: CHANGE_CATS[k], n: byCat[k] })), // 화면용(종류 순서·이름)
+    repeats: groups.filter((g) => g.repeat).sort((a, b) => b.repeat - a.repeat).slice(0, 5).map((g) => ({ name: g.devices[0].name, deviceId: g.devices[0].id, n: g.repeat })),
+    upgrades: groups.filter((g) => g.cat === 'version').slice(0, 5).map((g) => ({ label: g.label, old: g.old, new: g.new, hosts: g.hosts })),
+  };
 }
