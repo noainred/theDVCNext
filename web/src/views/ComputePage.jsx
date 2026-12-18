@@ -110,8 +110,10 @@ function Bar({ label, v, warnAt = 85 }) {
   );
 }
 
-function ClusterChips({ c }) {
+const BAL_METRIC = { cpu: 'CPU', mem: '메모리' };
+function ClusterChips({ c, onBalance, balanceOn }) {
   if (c.key === null) return <span className="muted small">vCenter 클러스터 목록에 없는 호스트에 놓인 VM</span>;
+  const bal = c.balance?.imbalanced ? c.balance[c.balance.metric] : null;
   const n1 = c.memN1 === null || c.memN1 === undefined
     ? <span className="badge warn" title="일하는 호스트가 1대라 1대 장애 시를 계산할 수 없습니다">메모리 {pctText(c.memPct)} · 1대만 일함</span>
     : <span className={`badge ${c.memN1 > 100 ? 'bad' : c.memN1 > 90 ? 'warn' : ''}`} title="일하는 호스트 메모리 사용량 합 ÷ 가장 큰 호스트를 뺀 용량(추정)">메모리 {pctText(c.memPct)} → 1대 장애 시 {pctText(c.memN1)}</span>;
@@ -122,7 +124,17 @@ function ClusterChips({ c }) {
       {c.ha === false && <span className="badge warn">HA 꺼짐</span>}
       {c.ha === true && c.admission === false && <span className="badge">승인 제어 꺼짐</span>}
       {c.drs === false && <span className="badge">DRS 꺼짐</span>}
-      {n1}{oc}
+      {n1}
+      {c.cpuN1 !== null && c.cpuN1 !== undefined && c.cpuN1 > 90 && (c.memN1 === null || c.memN1 === undefined || c.cpuN1 > c.memN1) && (
+        <span className={`badge ${c.cpuN1 > 100 ? 'bad' : 'warn'}`} title="일하는 호스트 CPU 사용량 합 ÷ 가장 큰 호스트를 뺀 용량(추정)">CPU {pctText(c.cpuPct)} → 1대 장애 시 {pctText(c.cpuN1)}</span>
+      )}
+      {oc}
+      {bal && (
+        <button type="button" className={`badge warn cmp-bal-btn ${balanceOn ? 'on' : ''}`} aria-pressed={balanceOn} onClick={() => onBalance(balanceOn ? null : c.key)}
+          title="같은 클러스터 호스트끼리 사용률 차이가 큽니다 — 누르면 어느 VM 을 어디로 옮기면 되는지(추정) 봅니다">
+          {BAL_METRIC[c.balance.metric]} 쏠림 {bal.max}↔{bal.min}%
+        </button>
+      )}
     </span>
   );
 }
@@ -205,6 +217,71 @@ function WhatIfPanel({ vcId, hosts, onClear }) {
   );
 }
 
+/** 사용률 전→후 막대 — 바뀌지 않은 호스트는 지금 값만. */
+function ShiftBar({ name, before, after, eligible }) {
+  const changed = before !== null && after !== null && after !== before;
+  const v = after ?? before;
+  const tone = v === null ? 'off' : v >= 90 ? 'bad' : v >= 70 ? 'warn' : 'ok';
+  return (
+    <div className="wi-bar">
+      <span className="small">{name}{!eligible && <span className="muted"> · 받지 않음(유지보수·장애·끊김)</span>} {before === null ? <span className="muted">—</span> : changed ? <>{before}% → <b className={`wi-${tone}`}>{after}%</b></> : <b>{before}%</b>}</span>
+      <span className="wi-track" aria-hidden="true"><i className={`wi-after t-${tone}`} style={{ width: `${Math.min(100, v ?? 0)}%` }} />{changed && <i className="wi-before" style={{ left: `calc(${Math.min(100, before)}% - 1px)` }} title="지금" />}</span>
+    </div>
+  );
+}
+
+/** 클러스터 쏠림 줄이기 — 서버(compute/rebalance.js)가 고른 이동안 · 안내 · PowerCLI 초안(복사만). 포탈은 VM 을 옮기지 않는다. */
+function BalancePanel({ vcId, cluster, onClear, onPick }) {
+  const [metric, setMetric] = useState(cluster.balance?.metric || 'cpu');
+  const [d, err] = useLoad(`/api/compute/vcenters/${vcId}/balance${q({ cluster: cluster.key, metric })}`);
+  const [open, setOpen] = useState(false);
+  const [msg, setMsg] = useState(null);
+  const copy = async (text) => {
+    try { await navigator.clipboard.writeText(text); setMsg('복사했습니다.'); } catch { setOpen(true); setMsg('복사하지 못했습니다 — 아래에서 직접 고르세요.'); }
+  };
+  const loadText = (m) => (m.unit === 'MHz' ? `${(m.load / 1000).toFixed(1)} GHz` : gb(m.load));
+  return (
+    <div className="card wi bal">
+      <div className="cmp-side-h"><h3>{cluster.name} 쏠림 줄이기</h3><span className="grow" /><button type="button" className="link-btn small" onClick={onClear}>닫기</button></div>
+      <span className="seg" role="group" aria-label="볼 지표" style={{ margin: '4px 0 8px' }}>
+        {['cpu', 'mem'].map((k) => <button key={k} type="button" className={metric === k ? 'on' : ''} aria-pressed={metric === k} onClick={() => { setMetric(k); setOpen(false); setMsg(null); }}>{BAL_METRIC[k]}</button>)}
+      </span>
+      <ErrorBox error={err} />
+      {!d || d.metric !== metric ? !err && <div className="muted small">계산 중…</div> : (
+        <>
+          <div className="wi-kpi"><b>{d.spreadBefore === null ? '—' : `${d.spreadBefore}%p`}{d.moves.length > 0 && ` → ${d.spreadAfter}%p`}</b>
+            <span className="small muted">호스트 간 {BAL_METRIC[d.metric]} 사용률 차이(가장 높은 곳 − 가장 낮은 곳){d.moves.length > 0 && ` · VM ${d.moves.length}대를 옮기면(추정)`}</span></div>
+          {d.hosts.map((h) => <ShiftBar key={h.name} {...h} />)}
+          {d.moves.length > 0 && (
+            <>
+              <h4 className="wi-h4">옮길 VM</h4>
+              <ul className="spread-moves small">
+                {d.moves.map((m) => (
+                  <li key={m.vmKey}>
+                    <button type="button" className="link-btn" onClick={() => onPick(m.vmKey)}>{m.vm}</button>
+                    <span className="muted" aria-hidden="true">→</span><b>{m.to}</b>
+                    <span className="muted" title={`${m.from} ${m.fromPct[0]}→${m.fromPct[1]}% · ${m.to} ${m.toPct[0]}→${m.toPct[1]}%`}>{loadText(m)} · {m.from} 에서</span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {d.notes.map((n, i) => <div key={i} className="cmp-check"><span className="cmp-dot l-warn" aria-hidden="true" /><span className="small">{n}</span></div>)}
+          {d.powercli && (
+            <div className="spread-act">
+              <button type="button" onClick={() => copy(d.powercli)}>PowerCLI 초안 복사</button>
+              <button type="button" className="link-btn small" onClick={() => setOpen(!open)}>{open ? '초안 접기' : '초안 보기'}</button>
+              {msg && <span className="small muted" role="status">{msg}</span>}
+            </div>
+          )}
+          {open && d.powercli && <pre className="spread-code">{d.powercli}</pre>}
+          <p className="muted small" style={{ margin: '8px 0 0' }}>추정 — 호스트 사용량(vCenter 보고)과 VM 마지막 사용률 표본으로 셌습니다. {d.metric === 'cpu' ? 'CPU 부하 = 표본 × vCPU × 코어 속도' : '메모리 부하 = VM 설정 메모리(보수적)'}. 받는 호스트는 옮긴 뒤 메모리 90% 이하. 두 값은 같은 때가 아니고 DRS 규칙·예약은 보지 않습니다. 포탈은 VM 을 옮기지 않습니다.</p>
+        </>
+      )}
+    </div>
+  );
+}
+
 function VmDetail({ vm, host, cluster, services, vcId }) {
   const svc = services.find((x) => x.id === vm.svc);
   const snapDays = vm.oldestSnapshotAt ? Math.floor((Date.now() - vm.oldestSnapshotAt) / DAY) : null;
@@ -236,12 +313,13 @@ function VirtualTab({ corpId, vcId, initialOut, onPick }) {
   const [mode, setMode] = useState('tone'); // VM 색: tone(상태) · svc(서비스) · cpu · mem(마지막 사용률 표본)
   const [picked, setPicked] = useState(null);
   const [outHosts, setOutHosts] = useState([]);
-  const sideRef = useReveal(picked ?? (outHosts.length ? outHosts.join(',') : null));
+  const [balKey, setBalKey] = useState(null); // 쏠림 줄이기 패널을 연 클러스터 key
+  const sideRef = useReveal(picked ?? (outHosts.length ? outHosts.join(',') : balKey));
   const [find, setFind] = useState('');
   // VM 화면의 '이 호스트를 빼면?' 으로 왔으면(?out=) 그 vCenter 를 처음 열 때 한 번만 미리 고른다.
   const usedOut = React.useRef(false);
   useEffect(() => {
-    setPicked(null); setFocus(null);
+    setPicked(null); setFocus(null); setBalKey(null);
     const first = !usedOut.current && cur && cur === String(vcId) && initialOut;
     if (cur) usedOut.current = true;
     setOutHosts(first ? initialOut.split(',').filter(Boolean).slice(0, 32) : []);
@@ -269,6 +347,7 @@ function VirtualTab({ corpId, vcId, initialOut, onPick }) {
   const shown = find ? vcs.filter((v) => v.name.toLowerCase().includes(find.toLowerCase()) || v.corpCode.toLowerCase().includes(find.toLowerCase())) : vcs;
   const sel = picked ? index.get(picked) : null;
   const services = d?.services || [];
+  const balCluster = balKey ? d?.clusters.find((c) => c.key === balKey) : null;
   return (
     <>
       <div className="cmp-vcs" role="group" aria-label="vCenter 고르기">
@@ -330,7 +409,7 @@ function VirtualTab({ corpId, vcId, initialOut, onPick }) {
               <div key={c.key ?? 'loose'} className="card cmp-cluster">
                 <header>
                   <h3>{c.name} <span className="muted small">{c.key === null ? `호스트 ${c.hostCount}대` : c.activeCount === c.hostCount ? `호스트 ${c.hostCount}대` : `호스트 ${c.activeCount}/${c.hostCount}대 일함`}</span></h3>
-                  <ClusterChips c={c} />
+                  <ClusterChips c={c} onBalance={setBalKey} balanceOn={balKey === c.key} />
                 </header>
                 <div className="cmp-hosts">
                   {c.hosts.map((h) => <HostCard key={h.name} h={h} corpId={d.vcenter.corpId} focus={focus} picked={picked} onPick={setPicked} mode={mode} services={services} isOut={outHosts.includes(h.name)} onOut={toggleOut} />)}
@@ -339,19 +418,23 @@ function VirtualTab({ corpId, vcId, initialOut, onPick }) {
             ))}
           </section>
           <aside className="cmp-side" ref={sideRef}>
+            {balCluster && <BalancePanel key={`${cur}|${balCluster.key}`} vcId={cur} cluster={balCluster} onClear={() => setBalKey(null)} onPick={setPicked} />}
             {outHosts.length > 0 && <WhatIfPanel vcId={cur} hosts={outHosts} onClear={() => setOutHosts([])} />}
             <div className="card">
               {sel ? <VmDetail {...sel} services={services} vcId={cur} /> : (
                 <>
                   <h3 style={{ marginTop: 0 }}>VM 칸을 눌러 보세요</h3>
-                  <p className="muted small" style={{ marginBottom: 0 }}>색 칩을 누르면 그 색 VM 만 밝아져 어느 호스트에 몰려 있는지 바로 보입니다. 호스트 이름을 누르면 장비 상세로, '빼 보기' 를 누르면 그 호스트가 빠질 때 영향을 미리 봅니다.</p>
+                  <p className="muted small" style={{ marginBottom: 0 }}>색 칩을 누르면 그 색 VM 만 밝아져 어느 호스트에 몰려 있는지 바로 보입니다. 호스트 이름을 누르면 장비 상세로, '빼 보기' 를 누르면 그 호스트가 빠질 때 영향을 미리 봅니다. 클러스터의 '쏠림' 표시를 누르면 어느 VM 을 옮기면 되는지(추정) 봅니다.</p>
                 </>
               )}
             </div>
             <div className="card">
               <h3 style={{ marginTop: 0 }}>이 vCenter 에서 볼 것</h3>
-              {d.checks.length ? d.checks.map((k, i) => <div key={i} className="cmp-check"><span className={`cmp-dot l-${k.level}`} aria-hidden="true" /><span>{k.text}</span></div>)
-                : <p className="good-text small" style={{ margin: 0 }}>클러스터 여유·HA·과할당·유지보수 모두 이상 없습니다.</p>}
+              {d.checks.length ? d.checks.map((k, i) => (
+                <div key={i} className="cmp-check"><span className={`cmp-dot l-${k.level}`} aria-hidden="true" />
+                  <span>{k.text}{k.kind === 'balance' && <> <button type="button" className="link-btn small" onClick={() => setBalKey(k.cluster)}>이동안 보기</button></>}</span></div>
+              ))
+                : <p className="good-text small" style={{ margin: 0 }}>클러스터 여유·HA·과할당·쏠림·유지보수 모두 이상 없습니다.</p>}
             </div>
           </aside>
         </div>

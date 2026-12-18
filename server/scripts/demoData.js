@@ -32,8 +32,10 @@ function clustersOf(name, seed, vi, names, at) {
   // 셋째 법인 둘째 vCenter(pl-krk1) prod 는 한가한 클러스터 — '줄일 수 있는 것' 의 여유 호스트를 바로 볼 수 있게(demoDevices 의 LIGHT_HOST 와 같은 호스트)
   const light = seed === 2 && vi === 1;
   const memF = seed === 0 && vi === 0 ? 0.8 : seed === 1 && vi === 0 ? 0.7 : light ? 0.25 : 0.55;
+  // 둘째 법인 둘째 vCenter(us-sjc1) mgmt 는 CPU 가 한 호스트로 쏠렸다(esx-05 86% ↔ esx-06 22%, DRS 수동) — 보고서 VM 3대가 esx-05 에 있다(demoVms).
+  const tilt = seed === 1 && vi === 1 ? { 4: 0.86, 5: 0.22 } : {};
   const host = (h, j, cores, mhz, memMb, f, maint = false) => ({
-    name: h, connection: 'connected', maintenance: maint, cores, cpuTotal: cores * mhz, cpuUsed: maint ? 0 : Math.round(cores * mhz * ((light && j < 4 ? 0.18 : 0.42) + wobble(j + 50))),
+    name: h, connection: 'connected', maintenance: maint, cores, cpuTotal: cores * mhz, cpuUsed: maint ? 0 : Math.round(cores * mhz * ((tilt[j] ?? (light && j < 4 ? 0.18 : 0.42)) + wobble(j + 50))),
     memTotalMb: memMb, memUsedMb: maint ? 0 : Math.round(memMb * (f + wobble(j))),
   });
   return [
@@ -97,6 +99,7 @@ function maintHostOf(names, seed) {
 }
 
 const LIGHT_HOST = /^pl-krk1-esx-0[1-4]$/; // clustersOf 의 한가한 prod 클러스터 호스트 — 장비 지표도 낮게(두 출처가 어긋나지 않게)
+const TILT_HOST = { 'us-sjc1-esx-05': 86, 'us-sjc1-esx-06': 22 }; // clustersOf 의 쏠린 mgmt 클러스터 — 장비 CPU 지표도 맞춘다
 
 /** names 의 장비마다 보고 한 줄. end 는 '지금' 기준(장애 구간 계산용). */
 export function demoDevices(names, seed, at, end = at, { outage = true } = {}) {
@@ -113,7 +116,7 @@ export function demoDevices(names, seed, at, end = at, { outage = true } = {}) {
     }
     return {
       name, state: down ? 'down' : 'up', detail: down ? 'TCP 443 연결 거부' : 'ok',
-      cpu: down ? null : LIGHT_HOST.test(name) ? Math.round(14 + daily * 0.2 + rnd(k) * 4) : Math.round(Math.max(2, Math.min(98, 45 + daily + (i % 5) * 6 + rnd(k) * 12))),
+      cpu: down ? null : TILT_HOST[name] !== undefined ? Math.round(TILT_HOST[name] - 2 + rnd(k) * 4) : LIGHT_HOST.test(name) ? Math.round(14 + daily * 0.2 + rnd(k) * 4) : Math.round(Math.max(2, Math.min(98, 45 + daily + (i % 5) * 6 + rnd(k) * 12))),
       memory: down ? null : LIGHT_HOST.test(name) ? Math.round(23 + rnd(k + 1) * 3) : Math.round(55 + (i % 4) * 7 + rnd(k + 1) * 6),
       disk: down ? null : Math.round(40 + i * 1.5 + rnd(k + 2) * 2),
       ...(inventoryOf(name, seed, i) ? { inventory: inventoryOf(name, seed, i) } : {}),
@@ -142,6 +145,7 @@ export function vmLoad(name, t) {
   else if (name.includes('-web-')) { cpu = odd ? 5 + 3 * r + 10 * day : 20 + 8 * r + 30 * day; mem = odd ? 11 + 5 * r : 40 + 10 * r; }
   else if (name.includes('-app-')) { cpu = 15 + 6 * r + 25 * day; mem = 35 + 10 * r; }
   else if (name.includes('-db-')) { cpu = 22 + 6 * r + 35 * day; mem = name.startsWith('us-') && name.includes('-crm-') ? 87 + 9 * r : 60 + 10 * r; }
+  else if (name.includes('-report-')) { cpu = 78 + 10 * r; mem = 40 + 10 * r; } // 둘째 법인 보고서 VM — 하루 종일 바쁨(클러스터 쏠림 데모)
   else if (name.includes('-batch-')) { cpu = night ? (name.startsWith('kr-') && odd ? 86 + 12 * r : 35 + 10 * r) : 4 + 3 * r; mem = 9 + 6 * r; }
   else { cpu = 8 + 6 * r + 4 * day; mem = 28 + 10 * r; } // 운영 도구(log·mon)
   return { cpuPct: Math.round(Math.min(cpu, 100) * 10) / 10, memPct: Math.round(Math.min(mem, 100) * 10) / 10 };
@@ -190,6 +194,19 @@ export function demoVms(names, seed, at) {
           power: 'on', host: mgmt[i % mgmt.length], cpu: 8, memMb: 8192, guestOs: 'Ubuntu Linux (64-bit)',
           ip: `10.${seed + 1}.${180 + vi}.${10 + i}`, tools: 'guestToolsRunning', toolsVersion: 'guestToolsCurrent',
           committedGb: 60, status: 'green', snapshots: 0,
+        });
+        Object.assign(vms[vms.length - 1], vmLoad(vms[vms.length - 1].name, at));
+      }
+    }
+    // 둘째 법인 둘째 vCenter 는 보고서 VM 3대(8 vCPU·하루 종일 바쁨)를 mgmt 첫 호스트에 모아 둔다 — 클러스터 CPU 쏠림·역할 몰림을 바로 볼 수 있게.
+    if (seed === 1 && vi === 1) {
+      const hot = names.filter((n) => n.startsWith(`${prefix}-esx-`))[4];
+      for (let i = 0; i < 3 && hot; i += 1) {
+        vms.push({
+          key: `${vc}-rpt-${String(i).padStart(3, '0')}`, name: `${prefix}-${svcB}-report-${String(i + 1).padStart(2, '0')}`, datastores: [`datastore-${seed}${vi}${i % 3}`],
+          power: 'on', host: hot, cpu: 8, memMb: 16384, guestOs: 'Microsoft Windows Server 2022 (64-bit)',
+          ip: `10.${seed + 1}.${190 + vi}.${10 + i}`, tools: 'guestToolsRunning', toolsVersion: 'guestToolsCurrent',
+          committedGb: 120, status: 'green', snapshots: 0,
         });
         Object.assign(vms[vms.length - 1], vmLoad(vms[vms.length - 1].name, at));
       }
