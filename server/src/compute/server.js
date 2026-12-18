@@ -1,0 +1,106 @@
+// 물리 서버 한 대 — 컴퓨팅 › 물리 서버에서 서버를 누르면 여는 화면(#/compute/server?id=). 조회만.
+//   하드웨어 구성 요소(Redfish) · 구성(모델·시리얼·BIOS·BMC·버전 기준선) · 수명(보증·EOL) · 걸린 서비스 · 최근 이벤트를 한 곳에,
+//   ESXi 호스트면 소속 클러스터와 이 호스트의 VM(사용률 마지막 표본·서비스)까지. 판정은 각 모듈의 것을 그대로 쓴다
+//   (서버 줄 = serversView, 부품 = partsOf, 기준선 = deviceBaselines, 서비스 = servicesForDevices, VM 점검 = vmCell).
+import { serversView, vmCell, PARTS, SOON_DAYS } from './compute.js';
+import { deviceBaselines } from '../baseline/baselines.js';
+import { servicesForDevices } from '../service/impact.js';
+import { vmServiceMatcher } from '../service/services.js';
+import { KIND_LABEL } from '../edge/events.js';
+
+const DAY = 86400000;
+const EVENT_DAYS = 14;
+const MAX_EVENTS = 30;
+const HEALTH_RANK = { critical: 0, warning: 1, ok: 2 };
+const PART_OF = Object.fromEntries(Object.entries(PARTS).flatMap(([part, kinds]) => kinds.map((k) => [k, part])));
+const PART_TEXT = { psu: '전원', temp: '온도', fan: '팬', disk: '디스크', memory: 'DIMM' };
+
+/** dev = { id, corp_id, datacenter_id, type } (조회 범위 확인은 라우트가 한다). 서버 종류가 아니면 null. */
+export function serverDetail(db, dev, at = Date.now()) {
+  const corp = db.prepare('SELECT id, code, name FROM corporations WHERE id = ?').get(dev.corp_id);
+  const view = serversView(db, [corp], at, { datacenterId: dev.datacenter_id });
+  const dc = view.datacenters[0];
+  const s = dc?.servers.find((x) => x.id === dev.id);
+  if (!s) return null;
+
+  // 하드웨어 구성 요소 — 나쁜 것 먼저, 같은 부분끼리
+  let comps = [];
+  const hwRow = db.prepare('SELECT data FROM device_hardware WHERE device_id = ?').get(dev.id);
+  if (hwRow?.data) {
+    try {
+      const data = JSON.parse(hwRow.data);
+      if (Array.isArray(data?.components)) {
+        comps = data.components.filter((c) => c && typeof c === 'object').slice(0, 300).map((c) => ({
+          kind: String(c.kind || ''), part: PART_OF[c.kind] || 'other', name: String(c.name || '').slice(0, 120), health: c.health in HEALTH_RANK ? c.health : null,
+          reading: typeof c.reading === 'number' ? c.reading : null, unit: typeof c.unit === 'string' ? c.unit.slice(0, 12) : '', threshold: typeof c.threshold === 'number' ? c.threshold : null,
+        })).sort((a, b) => (HEALTH_RANK[a.health] ?? 3) - (HEALTH_RANK[b.health] ?? 3) || a.part.localeCompare(b.part) || a.name.localeCompare(b.name));
+      }
+    } catch { comps = []; }
+  }
+
+  const baselines = deviceBaselines(db, dev.id);
+  const services = servicesForDevices(db, dev.corp_id, [dev.id], at);
+  const events = db.prepare(`SELECT id, kind, started_at, ended_at, value, threshold, detail, acked_at, muted FROM events
+    WHERE device_id = ? AND (ended_at IS NULL OR started_at >= ?) ORDER BY ended_at IS NOT NULL, started_at DESC LIMIT ?`).all(dev.id, at - EVENT_DAYS * DAY, MAX_EVENTS)
+    .map((e) => ({ id: e.id, kind: e.kind, kindLabel: KIND_LABEL[e.kind] || e.kind, startedAt: e.started_at, endedAt: e.ended_at, value: e.value, threshold: e.threshold, detail: e.detail, acked: !!e.acked_at, muted: !!e.muted }));
+
+  // ESXi 호스트 — 클러스터의 호스트 값(코어·메모리)과 이 호스트의 VM
+  let host = null;
+  if (s.type === 'esxi_host') {
+    let hj = null;
+    if (s.role.vcenterId) {
+      const c = db.prepare('SELECT hosts_json FROM clusters WHERE vcenter_id = ? AND name = ?').get(s.role.vcenterId, s.role.cluster);
+      try { hj = c ? JSON.parse(c.hosts_json).find((h) => h.name === s.name) || null : null; } catch { hj = null; }
+    }
+    const rows = db.prepare(`SELECT v.*, d.name AS vcenter_name FROM vms v JOIN devices d ON d.id = v.vcenter_id WHERE v.host_id = ? ORDER BY v.power != 'on', v.name`).all(dev.id);
+    const match = rows.length ? vmServiceMatcher(db, [dev.corp_id]) : null;
+    const svcName = new Map(db.prepare('SELECT id, name FROM services WHERE corp_id = ?').all(dev.corp_id).map((x) => [x.id, x.name]));
+    const vms = rows.map((r) => {
+      const sid = match(r).sid;
+      return { ...vmCell(r, at), vcenterId: r.vcenter_id, vcenter: r.vcenter_name, service: sid ? { id: sid, name: svcName.get(sid) || '' } : null };
+    });
+    const on = vms.filter((v) => v.power === 'on');
+    const vcpuOn = on.reduce((a, v) => a + (v.cpu || 0), 0);
+    const memMbOn = on.reduce((a, v) => a + (v.memMb || 0), 0);
+    host = {
+      cluster: s.role.cluster, vcenterId: s.role.vcenterId, vcenter: s.role.vcenter,
+      cores: hj?.cores ?? null, memTotalMb: hj?.memTotalMb ?? null, connection: hj?.connection ?? null,
+      vms, vmsOn: on.length, vcpuOn, memGbOn: Math.round(memMbOn / 1024),
+      // 이 호스트만의 vCPU:코어 · 메모리 할당(켜진 VM 설정 합 ÷ 물리) — 클러스터 과할당과 같은 식, 못 읽으면 null
+      vcpuRatio: hj?.cores > 0 && on.every((v) => v.cpu > 0) ? Math.round((vcpuOn / hj.cores) * 100) / 100 : null,
+      memAllocPct: hj?.memTotalMb > 0 && on.every((v) => v.memMb > 0) ? Math.round((memMbOn / hj.memTotalMb) * 1000) / 10 : null,
+    };
+  }
+
+  // 살펴볼 것 — 사실만(추정은 추정이라고)
+  const checks = [];
+  const add = (level, text) => checks.push({ level, text });
+  if (s.state === 'down') add('bad', '장비가 장애로 보고됐습니다.');
+  else if (s.state === 'stale') add('warn', '보고가 끊겼습니다 — 엣지·수집 경로를 먼저 확인하세요.');
+  const badParts = comps.filter((c) => c.health === 'critical'); const warnParts = comps.filter((c) => c.health === 'warning');
+  if (badParts.length) add('bad', `하드웨어 위험: ${badParts.slice(0, 4).map((c) => c.name).join(', ')}${badParts.length > 4 ? ` 외 ${badParts.length - 4}개` : ''}.`);
+  if (warnParts.length) add('warn', `하드웨어 경고: ${warnParts.slice(0, 4).map((c) => c.name).join(', ')}${warnParts.length > 4 ? ` 외 ${warnParts.length - 4}개` : ''}.`);
+  if (host && s.maint && host.vmsOn) add('warn', `유지보수 모드 ${s.maint.days}일째인데 켜진 VM 이 ${host.vmsOn}대 있습니다.`);
+  else if (s.maint) add('info', `vCenter 유지보수 모드 ${s.maint.days}일째입니다.`);
+  for (const [label, days, ymd] of [['보증', s.warrantyDays, s.warrantyUntil], ['EOL', s.eolDays, s.eolDate]]) {
+    if (days === null) continue;
+    if (days < 0) add('warn', `${label}이 ${-days}일 지났습니다(${ymd}).`);
+    else if (days <= SOON_DAYS) add('info', `${label}까지 ${days}일 남았습니다(${ymd}).`);
+  }
+  const below = baselines.filter((b) => b.status === 'below');
+  if (below.length) add('warn', `버전 기준 미달: ${below.map((b) => `${b.fieldLabel} ${b.value ?? '—'} < ${b.minimum}`).join(', ')}.`);
+  const open = events.filter((e) => !e.endedAt);
+  if (open.length) add(open.some((e) => e.kind === 'down' || e.kind === 'hardware') ? 'bad' : 'warn', `열린 이벤트 ${open.length}건: ${[...new Set(open.map((e) => e.kindLabel))].join(', ')}.`);
+  if (host && host.vmsOn && services.length) add('info', `이 호스트가 멈추면 영향받는 서비스: ${services.map((x) => x.name).join(', ')} (켜진 VM ${host.vmsOn}대).`);
+  const rank = { bad: 0, warn: 1, info: 2 };
+  checks.sort((a, b) => rank[a.level] - rank[b.level]);
+
+  const partSummary = Object.keys(PARTS).map((p) => {
+    const xs = comps.filter((c) => c.part === p);
+    return { part: p, label: PART_TEXT[p], count: xs.length, bad: xs.filter((c) => c.health === 'critical').length, warn: xs.filter((c) => c.health === 'warning').length, tone: s.hw?.parts?.[p] ?? null };
+  });
+  return {
+    server: { ...s, datacenterCode: dc.code, datacenterName: dc.name, corpName: corp.name },
+    components: comps, partSummary, baselines, services, events, host, checks, soonDays: SOON_DAYS,
+  };
+}

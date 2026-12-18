@@ -7,6 +7,7 @@ import { vcenterList, vcenterView, serversView, computeSummary } from './compute
 import { annotateVcenterServices } from '../service/services.js';
 import { whatIf, MAX_WHATIF_HOSTS } from './whatif.js';
 import { vmDetail } from './vm.js';
+import { serverDetail } from './server.js';
 
 /** ?corpId= 가 있으면 그 법인 하나(범위 밖 404), 없으면 볼 수 있는 법인 전부. */
 export function scopeCorps(db, user, corpIdRaw) {
@@ -56,6 +57,14 @@ export function computeRouter(db) {
     const view = vcenterView(db, vc);
     const services = annotateVcenterServices(db, vc.corp_id, vc.id, view);
     res.json({ vcenter: { id: vc.id, name: vc.name, corpId: vc.corp_id, corpCode: vc.corp_code, datacenterCode: vc.dc_code, retired: vc.status === 'retired' }, ...view, services });
+  }));
+  // 물리 서버 한 대 — ESXi 호스트·서버 장비만(그 밖·범위 밖·은퇴는 404).
+  r.get('/compute/servers/:id(\\d+)', wrap((req, res) => {
+    const dev = db.prepare("SELECT id, corp_id, datacenter_id, type FROM devices WHERE id = ? AND type IN ('esxi_host', 'server') AND status != 'retired'").get(intId(req.params.id, 'id'));
+    if (!dev || !canReadCorp(req.user, dev.corp_id)) throw notFound('server');
+    const d = serverDetail(db, dev);
+    if (!d) throw notFound('server');
+    res.json(d);
   }));
   r.get('/compute/servers', wrap((req, res) => {
     const corps = scopeCorps(db, req.user, req.query.corpId);

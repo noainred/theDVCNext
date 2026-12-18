@@ -593,3 +593,8 @@ a.badge { text-decoration: none; } a.badge:hover { filter: brightness(.95); }
 .busy-vms { margin-top: 10px; border-top: 1px solid #eaecf0; padding-top: 8px; }
 .busy-vms ol { margin: 4px 0 0; padding-left: 20px; }
 .busy-vms li { margin: 2px 0; overflow-wrap: anywhere; }
+/* 물리 서버 한 대 */
+.vm-name-cell { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.srv-events { list-style: none; margin: 0; padding: 0; }
+.srv-events li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 6px 0; border-bottom: 1px solid #f2f4f7; overflow-wrap: anywhere; }
+.srv-events li:last-child { border-bottom: 0; }
