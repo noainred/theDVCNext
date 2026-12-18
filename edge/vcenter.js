@@ -1,0 +1,245 @@
+// vCenter 수집기 — vSphere vim25 SOAP(PropertyCollector)로 호스트·VM·데이터스토어 요약을 읽는다.
+// REST 목록 API 에는 호스트 CPU·메모리 사용량(quickStats)이 없어서 SOAP 를 쓴다. Node 내장 모듈만 쓴다.
+//
+// 자격증명은 법인 엣지의 설정 파일에만 있고 중앙으로 보내지 않는다. 중앙에는 집계 결과만 간다.
+// TLS: 시스템 CA 또는 caFile(vCenter VMCA 루트 인증서 PEM)로 검증한다. 검증을 끄는 옵션은 두지 않는다.
+// 인증 실패(InvalidLogin)는 authFailed 로 표시해 호출 쪽이 같은 설정으로 다시 시도하지 않게 한다(계정 잠금 방지).
+import http from 'node:http';
+import https from 'node:https';
+import fs from 'node:fs';
+
+const SOAP_ACTION = '"urn:vim25/8.0.0.1"';
+const MAX_RESPONSE = 64 * 1024 * 1024;
+const PAGE = 500;
+
+const ENVELOPE = (body) => '<?xml version="1.0" encoding="UTF-8"?>'
+  + '<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsd="http://www.w3.org/2001/XMLSchema" '
+  + `xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><soapenv:Body>${body}</soapenv:Body></soapenv:Envelope>`;
+
+const esc = (s) => String(s).replace(/[<>&'"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[c]));
+const unesc = (s) => s.replace(/&(lt|gt|amp|apos|quot);/g, (_, e) => ({ lt: '<', gt: '>', amp: '&', apos: "'", quot: '"' }[e]));
+
+export class VcError extends Error {
+  constructor(message, { authFailed = false, fault = null } = {}) {
+    super(message);
+    this.authFailed = authFailed;
+    this.fault = fault;
+  }
+}
+
+/** RetrievePropertiesEx 응답 → [{ type, ref, props: { path: 값 } }] (스칼라 값만). 선형 정규식만 쓴다. */
+export function parseObjects(xml) {
+  const out = [];
+  const objRe = /<objects>([\s\S]*?)<\/objects>/g;
+  let m;
+  while ((m = objRe.exec(xml))) {
+    const body = m[1];
+    const obj = /<obj type="([A-Za-z]+)">([^<]*)<\/obj>/.exec(body);
+    if (!obj) continue;
+    const props = {};
+    const propRe = /<propSet><name>([^<]*)<\/name><val[^>]*>([^<]*)<\/val><\/propSet>/g;
+    let p;
+    while ((p = propRe.exec(body))) props[p[1]] = unesc(p[2]);
+    out.push({ type: obj[1], ref: obj[2], props });
+  }
+  return out;
+}
+
+const tag = (xml, name) => {
+  const m = new RegExp(`<${name}[^>]*>([^<]*)</${name}>`).exec(xml);
+  return m ? unesc(m[1]) : null;
+};
+
+export class VcClient {
+  /** @param {{ url: string, username: string, password: string, ca?: string|Buffer, timeoutMs?: number }} o */
+  constructor(o) {
+    const u = new URL(o.url);
+    // 비밀번호가 평문으로 가지 않게 https 만 받는다(같은 장비 안의 시험용 http://127.0.0.1·localhost 만 예외).
+    const local = u.hostname === '127.0.0.1' || u.hostname === 'localhost';
+    if (!(u.protocol === 'https:' || (u.protocol === 'http:' && local))) throw new VcError('vCenter 주소는 https:// 여야 합니다.');
+    this.endpoint = new URL('/sdk', u);
+    this.username = o.username;
+    this.password = o.password;
+    this.ca = o.ca;
+    this.timeoutMs = o.timeoutMs || 30000;
+    this.cookie = null;
+    this.sc = null;
+    this.aborted = false;
+    this.current = null;
+  }
+
+  /** 진행 중인 요청을 끊고 이후 호출을 막는다(시한 초과 시 세션을 실제로 끊기 위해). */
+  abort() {
+    this.aborted = true;
+    if (this.current) this.current.destroy(new VcError('수집 시한 초과로 중단'));
+  }
+
+  call(body) {
+    if (this.aborted) return Promise.reject(new VcError('수집 시한 초과로 중단'));
+    const isHttps = this.endpoint.protocol === 'https:';
+    const payload = ENVELOPE(body);
+    return new Promise((resolve, reject) => {
+      const req = (isHttps ? https : http).request(this.endpoint, {
+        method: 'POST',
+        headers: {
+          'content-type': 'text/xml; charset=utf-8', soapaction: SOAP_ACTION, 'content-length': Buffer.byteLength(payload),
+          ...(this.cookie ? { cookie: this.cookie } : {}),
+        },
+        ...(isHttps ? { ca: this.ca, rejectUnauthorized: true } : {}),
+        timeout: this.timeoutMs,
+      }, (res) => {
+        // 리다이렉트를 따라가지 않는다(로그인 본문을 다른 곳으로 보내지 않게).
+        if (res.statusCode >= 300 && res.statusCode < 400) { res.resume(); reject(new VcError(`vCenter 가 리다이렉트를 보냈습니다(HTTP ${res.statusCode}).`)); return; }
+        const sc = res.headers['set-cookie'];
+        if (sc && sc[0]) this.cookie = sc[0].split(';')[0];
+        const chunks = [];
+        let size = 0;
+        res.on('data', (c) => {
+          size += c.length;
+          if (size > MAX_RESPONSE) { req.destroy(new VcError('vCenter 응답이 너무 큽니다.')); return; }
+          chunks.push(c);
+        });
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          if (res.statusCode >= 400 || text.includes('<soapenv:Fault>') || text.includes(':Fault>')) {
+            const fault = /xsi:type="([A-Za-z]+)"/.exec(/<detail>[\s\S]{0,2000}/.exec(text)?.[0] || '')?.[1] || null;
+            const authFailed = fault === 'InvalidLogin' || /InvalidLogin/.test(text.slice(0, 4000));
+            // 응답 원문은 싣지 않는다(비밀·장비 정보가 섞일 수 있다). faultstring 만 짧게.
+            const msg = (tag(text, 'faultstring') || `HTTP ${res.statusCode}`).slice(0, 200);
+            reject(new VcError(authFailed ? `vCenter 인증 실패 — ${msg}` : `vCenter 오류 — ${msg}`, { authFailed, fault }));
+            return;
+          }
+          resolve(text);
+        });
+        res.on('error', reject);
+      });
+      this.current = req;
+      req.on('close', () => { if (this.current === req) this.current = null; });
+      req.on('timeout', () => req.destroy(new VcError(`vCenter 응답 없음(${this.timeoutMs}ms)`)));
+      req.on('error', (e) => reject(e instanceof VcError ? e : new VcError(`vCenter 연결 실패 — ${e.code || e.message}`)));
+      req.end(payload);
+    });
+  }
+
+  async login() {
+    const xml = await this.call('<RetrieveServiceContent xmlns="urn:vim25"><_this type="ServiceInstance">ServiceInstance</_this></RetrieveServiceContent>');
+    this.sc = {
+      rootFolder: tag(xml, 'rootFolder'), propertyCollector: tag(xml, 'propertyCollector'),
+      viewManager: tag(xml, 'viewManager'), sessionManager: tag(xml, 'sessionManager'),
+      version: tag(xml, 'version'),
+    };
+    if (!this.sc.propertyCollector || !this.sc.sessionManager) throw new VcError('vCenter 서비스 정보를 읽지 못했습니다.');
+    await this.call(`<Login xmlns="urn:vim25"><_this type="SessionManager">${esc(this.sc.sessionManager)}</_this>`
+      + `<userName>${esc(this.username)}</userName><password>${esc(this.password)}</password></Login>`);
+  }
+
+  async logout() {
+    if (!this.sc || !this.cookie) return;
+    try { await this.call(`<Logout xmlns="urn:vim25"><_this type="SessionManager">${esc(this.sc.sessionManager)}</_this></Logout>`); } catch { /* best effort */ }
+  }
+
+  /** 컨테이너 뷰로 types 의 모든 개체를 찾고 specs 의 속성을 페이지 단위로 읽는다. */
+  async retrieve(specs) {
+    const view = tag(await this.call(`<CreateContainerView xmlns="urn:vim25"><_this type="ViewManager">${esc(this.sc.viewManager)}</_this>`
+      + `<container type="Folder">${esc(this.sc.rootFolder)}</container>${specs.map((s) => `<type>${s.type}</type>`).join('')}`
+      + '<recursive>true</recursive></CreateContainerView>'), 'returnval');
+    if (!view) throw new VcError('컨테이너 뷰를 만들지 못했습니다.');
+    const pc = esc(this.sc.propertyCollector);
+    const specSet = '<specSet>'
+      + specs.map((s) => `<propSet><type>${s.type}</type>${s.paths.map((p) => `<pathSet>${p}</pathSet>`).join('')}</propSet>`).join('')
+      + `<objectSet><obj type="ContainerView">${esc(view)}</obj><skip>true</skip>`
+      + '<selectSet xsi:type="TraversalSpec"><name>view</name><type>ContainerView</type><path>view</path><skip>false</skip></selectSet>'
+      + '</objectSet></specSet>';
+    const objects = [];
+    try {
+      let xml = await this.call(`<RetrievePropertiesEx xmlns="urn:vim25"><_this type="PropertyCollector">${pc}</_this>${specSet}`
+        + `<options><maxObjects>${PAGE}</maxObjects></options></RetrievePropertiesEx>`);
+      for (let page = 0; page < 1000; page += 1) {
+        objects.push(...parseObjects(xml));
+        const token = tag(xml, 'token');
+        if (!token) break;
+        xml = await this.call(`<ContinueRetrievePropertiesEx xmlns="urn:vim25"><_this type="PropertyCollector">${pc}</_this>`
+          + `<token>${esc(token)}</token></ContinueRetrievePropertiesEx>`);
+      }
+    } finally {
+      try { await this.call(`<DestroyView xmlns="urn:vim25"><_this type="ContainerView">${esc(view)}</_this></DestroyView>`); } catch { /* best effort */ }
+    }
+    return objects;
+  }
+}
+
+const SPECS = [
+  { type: 'HostSystem', paths: ['name', 'runtime.connectionState', 'runtime.inMaintenanceMode', 'summary.hardware.cpuMhz', 'summary.hardware.numCpuCores', 'summary.hardware.memorySize', 'summary.quickStats.overallCpuUsage', 'summary.quickStats.overallMemoryUsage'] },
+  { type: 'VirtualMachine', paths: ['runtime.powerState', 'summary.config.template'] },
+  { type: 'Datastore', paths: ['summary.capacity', 'summary.freeSpace', 'summary.accessible'] },
+];
+
+// 못 읽은 값은 null — '' 나 없는 값을 0 으로 만들지 않는다.
+const num = (v) => (v === undefined || v === null || String(v).trim() === '' ? null : (Number.isFinite(Number(v)) ? Number(v) : null));
+const ratio = (used, total) => (total > 0 && used !== null ? Math.round((used / total) * 1000) / 10 : null);
+
+/** 개체 목록 → vCenter 요약과 호스트별 상태(순수 함수). */
+export function summarize(objects) {
+  const hosts = [];
+  let vms = 0; let vmsOn = 0;
+  let dsCap = 0; let dsFree = 0; let dsCount = 0;
+  for (const o of objects) {
+    const p = o.props;
+    if (o.type === 'HostSystem') {
+      const conn = p['runtime.connectionState'] || 'unknown';
+      const connected = conn === 'connected';
+      const mhz = num(p['summary.hardware.cpuMhz']);
+      const cores = num(p['summary.hardware.numCpuCores']);
+      const memBytes = num(p['summary.hardware.memorySize']);
+      // 끊긴 호스트의 quickStats 는 믿지 않는다(vCenter 가 0·빈 값으로 준다).
+      const cpuUsed = connected ? num(p['summary.quickStats.overallCpuUsage']) : null;
+      const memUsed = connected ? num(p['summary.quickStats.overallMemoryUsage']) : null;
+      const cpuTotal = mhz !== null && cores !== null ? mhz * cores : null;
+      const memTotalMb = memBytes !== null ? memBytes / 1048576 : null;
+      hosts.push({
+        name: p.name || o.ref, connection: conn, maintenance: p['runtime.inMaintenanceMode'] === 'true',
+        cpuUsed, cpuTotal, memUsed, memTotalMb,
+        cpu: ratio(cpuUsed, cpuTotal), memory: ratio(memUsed, memTotalMb),
+      });
+    } else if (o.type === 'VirtualMachine') {
+      if (p['summary.config.template'] === 'true') continue;
+      vms += 1;
+      if (p['runtime.powerState'] === 'poweredOn') vmsOn += 1;
+    } else if (o.type === 'Datastore') {
+      if (p['summary.accessible'] === 'false') continue;
+      const cap = num(p['summary.capacity']); const free = num(p['summary.freeSpace']);
+      if (cap === null || free === null) continue;
+      dsCap += cap; dsFree += free; dsCount += 1;
+    }
+  }
+  // 사용률은 사용량과 용량을 둘 다 읽은 호스트끼리만 합한다(분자·분모 짝을 맞춘다).
+  const pair = (u, t) => hosts.filter((h) => h[u] !== null && h[t] !== null);
+  const cpuH = pair('cpuUsed', 'cpuTotal'); const memH = pair('memUsed', 'memTotalMb');
+  const sum = (arr, k) => arr.reduce((a, h) => a + h[k], 0);
+  const disconnected = hosts.filter((h) => h.connection !== 'connected').length;
+  return {
+    hosts,
+    hostCount: hosts.length, disconnected, vms, vmsOn, datastores: dsCount,
+    cpu: cpuH.length ? ratio(sum(cpuH, 'cpuUsed'), sum(cpuH, 'cpuTotal')) : null,
+    memory: memH.length ? ratio(sum(memH, 'memUsed'), sum(memH, 'memTotalMb')) : null,
+    disk: dsCount ? ratio(dsCap - dsFree, dsCap) : null,
+  };
+}
+
+/** vCenter 1대 수집 — 전체 시한(deadlineMs) 안에 끝나지 않으면 실패로 본다. */
+export async function collectVcenter(conf, { deadlineMs = 120000 } = {}) {
+  const password = conf.password ?? (conf.passwordEnv ? process.env[conf.passwordEnv] : undefined);
+  if (!conf.url || !conf.username || !password) throw new VcError('url·username·password(또는 passwordEnv)가 필요합니다.');
+  const c = new VcClient({
+    url: conf.url, username: conf.username, password,
+    ca: conf.caFile ? fs.readFileSync(conf.caFile) : undefined, timeoutMs: conf.timeoutMs,
+  });
+  let timer;
+  const deadline = new Promise((_, reject) => { timer = setTimeout(() => { c.abort(); reject(new VcError(`수집 시한 ${deadlineMs}ms 초과`)); }, deadlineMs); });
+  try {
+    return await Promise.race([(async () => {
+      await c.login();
+      try { return { version: c.sc.version, ...summarize(await c.retrieve(SPECS)) }; } finally { await c.logout(); }
+    })(), deadline]);
+  } finally { clearTimeout(timer); }
+}
