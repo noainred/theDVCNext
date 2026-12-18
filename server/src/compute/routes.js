@@ -8,6 +8,7 @@ import { annotateVcenterServices } from '../service/services.js';
 import { whatIf, MAX_WHATIF_HOSTS } from './whatif.js';
 import { vmDetail } from './vm.js';
 import { serverDetail } from './server.js';
+import { refreshPlan, REFRESH_MONTHS } from './refresh.js';
 import { balancePlan } from './rebalance.js';
 import { clusterTrend, TREND_DAYS } from '../cluster/forecast.js';
 import { datastoreTrend } from '../datastore/datastores.js';
@@ -105,6 +106,23 @@ export function computeRouter(db) {
     const d = serverDetail(db, dev);
     if (!d) throw notFound('server');
     res.json(d);
+  }));
+  // 서버 교체 계획 — ?months=6|12|24(기본 12) ?corpId= ?datacenterId=(범위 밖 404)
+  r.get('/compute/refresh', wrap((req, res) => {
+    let months = 12;
+    if (req.query.months !== undefined && req.query.months !== '') {
+      months = Number(req.query.months);
+      if (!REFRESH_MONTHS.includes(months)) throw bad(`months 는 ${REFRESH_MONTHS.join('·')} 중 하나입니다.`);
+    }
+    let corps = scopeCorps(db, req.user, req.query.corpId);
+    let datacenterId = null;
+    if (req.query.datacenterId !== undefined && req.query.datacenterId !== '') {
+      const dc = db.prepare('SELECT id, corp_id FROM datacenters WHERE id = ?').get(intId(req.query.datacenterId, 'datacenterId'));
+      if (!dc || !corps.some((c) => c.id === dc.corp_id)) throw notFound('datacenter');
+      datacenterId = dc.id;
+      corps = corps.filter((c) => c.id === dc.corp_id);
+    }
+    res.json(refreshPlan(db, corps, { months, datacenterId }));
   }));
   r.get('/compute/servers', wrap((req, res) => {
     const corps = scopeCorps(db, req.user, req.query.corpId);

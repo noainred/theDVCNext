@@ -11,6 +11,7 @@ import { runway } from '../components/Clusters.jsx';
 import { DeviceMetrics } from '../components/MetricsPanel.jsx';
 import TrendChart from '../components/TrendChart.jsx';
 import { HeadroomFinder } from '../components/Headroom.jsx';
+import RefreshPlan from '../components/RefreshPlan.jsx';
 
 // 컴퓨팅 — 서비스 · vCenter · 클러스터 · 호스트 · VM 과 물리 서버를 한 메뉴에서. 탭: 서비스 · 가상화 · 물리 서버 · VM.
 // 가상화는 vCenter 를 고르면 클러스터 → 호스트 → VM 칸(한 칸 = VM 한 대)이 펼쳐진다. 물리 서버는 데이터센터별 칸에 하드웨어 다섯 부분.
@@ -990,7 +991,6 @@ function ServersTab({ corpId, filter, onFilter }) {
   if (!d) return <div className="muted">불러오는 중…</div>;
   if (!all.length) return <div className="card muted">볼 수 있는 물리 서버(ESXi 호스트·서버 장비)가 없습니다.</div>;
   const sel = all.find((s) => s.id === picked) || all.find((s) => toneOf(s) === 'bad') || all[0];
-  const soon = all.filter((s) => s.soon).sort((a, b) => Math.min(a.warrantyDays ?? 1e9, a.eolDays ?? 1e9) - Math.min(b.warrantyDays ?? 1e9, b.eolDays ?? 1e9));
   return (
     <>
       <div className="chips cmp-filters">
@@ -1032,21 +1032,10 @@ function ServersTab({ corpId, filter, onFilter }) {
               </div>
             );
           })}
-          {soon.length > 0 && (
-            <div className="card">
-              <header><h3>보증·EOL 끝남·{d.soonDays}일 안 <span className="muted small">{soon.length}대</span></h3></header>
-              <Table rows={soon} rowKey={(s) => s.id} columns={[
-                { key: 'name', title: '서버', render: (s) => <a href={`#/corps/${s.corpId}/devices/${s.id}`}><b>{s.name}</b></a> },
-                { key: 'model', title: '모델', render: (s) => s.model || '—' },
-                { key: 'role', title: '쓰임새', sort: (s) => roleText(s), render: (s) => roleText(s) },
-                { key: 'warrantyDays', title: '보증 끝', render: (s) => (s.warrantyUntil ? <span className={s.warrantyDays !== null && s.warrantyDays <= 90 ? 'warn-text-inline' : ''}>{s.warrantyUntil} ({s.warrantyDays}일)</span> : <span className="muted">—</span>) },
-                { key: 'eolDays', title: 'EOL', render: (s) => (s.eolDate ? <span className={s.eolDays !== null && s.eolDays <= 90 ? 'warn-text-inline' : ''}>{s.eolDate} ({s.eolDays}일)</span> : <span className="muted">—</span>) },
-              ]} />
-            </div>
-          )}
         </section>
         <aside className="cmp-side" ref={sideRef}><div className="card">{sel && <ServerDetail s={sel} />}</div></aside>
       </div>
+      <RefreshPlan corpId={corpId} />
     </>
   );
 }
