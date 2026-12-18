@@ -249,6 +249,7 @@ export function CorpPolicies({ corp }) {
             {mon.thresholds.portErrors != null && <> · 포트 오류 <b>+{mon.thresholds.portErrors}건</b></>}
             {' · '}인증서 경고 <b>{mon.thresholds.certDays === 0 ? '끔' : `${mon.thresholds.certDays ?? 30}일 전`}</b>
             {' · '}가득 참 예고 <b>{mon.thresholds.fullDays === 0 ? '끔' : `${mon.thresholds.fullDays ?? 7}일 전`}</b>
+            {' · '}데이터스토어 경고 <b>{mon.thresholds.datastore === 0 ? '끔' : `${mon.thresholds.datastore ?? 85}%`}</b>
             <div className="muted">근거: {mon.sources.map((s) => `${s.name} v${s.version}`).join(', ')}</div>
           </div>
         )}

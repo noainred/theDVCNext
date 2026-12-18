@@ -20,6 +20,7 @@ import { sanitizeNetwork } from '../network/network.js';
 import { sanitizeLogs, logWriter } from '../logs/logs.js';
 import { checksForEdge, sanitizeCheckResults, applyCheckResults } from '../checks/checks.js';
 import { sanitizeVms, applyVms, MAX_VMS } from '../vms/vms.js';
+import { sanitizeDatastores, datastoreWriter } from '../datastore/datastores.js';
 
 export const MAX_REPORT_DEVICES = 20000;
 const HW_HEALTH = new Set(['ok', 'warning', 'critical']);
@@ -117,6 +118,7 @@ export function sanitizeReport(body, knownNames, receivedAt) {
       storage: sanitizeStorage(d.storage),
       network: sanitizeNetwork(d.network),
       logs: sanitizeLogs(d.logs),
+      datastores: sanitizeDatastores(d.datastores),
     });
   }
   return { observedAt, items: out, unknownNames, invalid };
@@ -160,7 +162,8 @@ export function agentApiRouter(db) {
     const c = req.agentCorp;
     if (c.status !== 'active') throw new HttpError(409, 'conflict', '비활성 법인입니다.');
     const receivedAt = now();
-    const devRows = db.prepare('SELECT id, name, tags, status FROM devices WHERE corp_id = ?').all(c.id);
+    const devRows = db.prepare('SELECT id, name, type, tags, status FROM devices WHERE corp_id = ?').all(c.id);
+    const isVcenter = new Set(devRows.filter((d) => d.type === 'vcenter').map((d) => d.id));
     const ids = new Map(devRows.map((d) => [d.name, d.id]));
     const devices = new Map(devRows.map((d) => [d.name, { id: d.id, tags: colToTags(d.tags), status: d.status }]));
     const rep = sanitizeReport(req.body, ids, receivedAt);
@@ -198,6 +201,7 @@ export function agentApiRouter(db) {
     const addRollup = rollupWriter(db);
     const writeConfig = configWriter(db, c.id);
     const writeLogs = logWriter(db);
+    const writeDatastores = datastoreWriter(db, c.id);
     let rolled = 0;
     // 서비스 점검 — 이 법인의 사용 중인 점검 id 만 받는다. 판정은 중앙(judge).
     const checkRows = db.prepare(`SELECT c.* FROM http_checks c JOIN devices d ON d.id = c.device_id WHERE d.corp_id = ? AND c.enabled = 1`).all(c.id);
@@ -223,6 +227,9 @@ export function agentApiRouter(db) {
         if (s.storage) stUp.run(id, c.id, JSON.stringify(s.storage), rep.observedAt);
         if (s.network) netUp.run(id, c.id, JSON.stringify(s.network), rep.observedAt);
         if (s.logs) writeLogs(id, c.id, s.logs, rep.observedAt);
+        // 데이터스토어는 vCenter 장비 것만 받는다(다른 장비에 실려 오면 버리고 이벤트 판단도 하지 않는다).
+        if (s.datastores && !isVcenter.has(id)) s.datastores = null;
+        if (s.datastores) writeDatastores(id, s.datastores, rep.observedAt);
         if (s.tls) tlsUp.run(id, c.id, s.tls.notAfter, JSON.stringify(s.tls), s.tls.checkedAt);
         counts[s.state] += 1;
       }

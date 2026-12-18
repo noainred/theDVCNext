@@ -190,8 +190,23 @@ const VM_PATHS = ['name', 'runtime.powerState', 'runtime.host', 'summary.config.
 const specsFor = ({ vms = true } = {}) => [
   { type: 'HostSystem', paths: HOST_PATHS },
   { type: 'VirtualMachine', paths: vms ? VM_PATHS : ['runtime.powerState', 'summary.config.template'] },
-  { type: 'Datastore', paths: ['summary.capacity', 'summary.freeSpace', 'summary.accessible'] },
+  { type: 'Datastore', paths: ['name', 'summary.type', 'summary.capacity', 'summary.freeSpace', 'summary.uncommitted', 'summary.accessible', 'summary.maintenanceMode'] },
 ];
+export const MAX_DATASTORES = 2000;
+const GIB = 1073741824;
+const gb = (v) => (v === null ? null : Math.round((v / GIB) * 10) / 10);
+
+/** 데이터스토어 개체 → 보고용 한 줄(순수 함수). 용량을 모르면 사용률도 null. */
+export function datastoreOf(o) {
+  const p = o.props;
+  const cap = num(p['summary.capacity']); const free = num(p['summary.freeSpace']);
+  return {
+    key: o.ref, name: s128(p.name) || o.ref, type: s128(p['summary.type']),
+    capacityGb: gb(cap), freeGb: gb(free), uncommittedGb: gb(num(p['summary.uncommitted'])),
+    accessible: p['summary.accessible'] === 'false' ? false : p['summary.accessible'] === 'true' ? true : null,
+    maintenance: s128(p['summary.maintenanceMode']),
+  };
+}
 const POWER = { poweredOn: 'on', poweredOff: 'off', suspended: 'suspended' };
 const s128 = (v) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 128) : null);
 
@@ -221,6 +236,7 @@ export function summarize(objects) {
   const hosts = [];
   let vms = 0; let vmsOn = 0;
   const vmObjs = [];
+  const dsObjs = [];
   let dsCap = 0; let dsFree = 0; let dsCount = 0;
   for (const o of objects) {
     const p = o.props;
@@ -251,6 +267,7 @@ export function summarize(objects) {
       if (p['runtime.powerState'] === 'poweredOn') vmsOn += 1;
       if (p.name !== undefined) vmObjs.push(o);
     } else if (o.type === 'Datastore') {
+      if (p.name !== undefined && dsObjs.length < MAX_DATASTORES) dsObjs.push(o);
       if (p['summary.accessible'] === 'false') continue;
       const cap = num(p['summary.capacity']); const free = num(p['summary.freeSpace']);
       if (cap === null || free === null) continue;
@@ -266,7 +283,7 @@ export function summarize(objects) {
   const hostName = new Map(hosts.map((h) => [h.ref, h.name]));
   const vmList = vmObjs.length ? vmObjs.map((o) => vmOf(o, hostName.get(o.props['runtime.host']))).sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)).slice(0, MAX_VMS) : null;
   return {
-    hosts, vmList,
+    hosts, vmList, datastoreList: dsObjs.length ? dsObjs.map(datastoreOf) : null,
     hostCount: hosts.length, disconnected, vms, vmsOn, datastores: dsCount,
     cpu: cpuH.length ? ratio(sum(cpuH, 'cpuUsed'), sum(cpuH, 'cpuTotal')) : null,
     memory: memH.length ? ratio(sum(memH, 'memUsed'), sum(memH, 'memTotalMb')) : null,

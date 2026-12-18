@@ -14,7 +14,8 @@
 //   3) METRICS_FILE(JSON — { "장비이름": { "cpu": 41, "memory": 63, "disk": 70 } })이 있으면 지표를 붙인다.
 //      vCenter·스토리지 등 다른 수집기의 결과를 이 파일로 넘기면 된다. 못 읽은 지표는 null 로 보낸다(0 이 아니다).
 //   3-1) 수집 연결 시험: 쉬는 동안 CONNTEST_POLL_SEC(기본 15)초마다 중앙에 시험 요청이 있는지 묻고, 있으면 단계별로 시험해 요약만 보낸다(conntest.js).
-//   2-6) vCenter 의 VM 목록(이름·전원·호스트·크기·게스트·Tools·스냅숏 만든 시각)은 따로 POST /api/agent/v1/vms 로 보낸다.
+//   2-6) vCenter 보고에는 데이터스토어별 용량(이름·종류·용량·남은 양·씬 미할당·접근 가능·유지보수)을 함께 싣는다(합계에 가려진 '한 곳만 가득 참' 을 잡으려고).
+//   2-7) vCenter 의 VM 목록(이름·전원·호스트·크기·게스트·Tools·스냅숏 만든 시각)은 따로 POST /api/agent/v1/vms 로 보낸다.
 //        목록이 바뀌었을 때나 VM_REFRESH_MIN(기본 60)분이 지났을 때만 보낸다(디스크 사용량 변화만으로는 다시 보내지 않음). vcenters 파일에서 "vms": false 면 끔.
 //   3-2) SYSLOG_PORT 가 있으면 syslog(UDP)를 받아 장비별 심각도 수·패턴(가변 값 가림)만 보고에 싣는다(syslog.js — 원문은 보내지 않음).
 //   4) POST /api/agent/v1/report 로 보내고, 감시 설정의 수집 주기만큼 쉰 뒤 반복한다.
@@ -330,7 +331,7 @@ export async function collectVcenters(config, vcFile, { concurrency = 4, deadlin
       if (s.disconnected) notes.push('사용률은 연결된 호스트만');
       if (s.perfError) notes.push(`성능 카운터 못 읽음: ${s.perfError}`);
       out[v.device] = { name: v.device, state: 'up', detail: notes.join(' · ').slice(0, 200), cpu: s.cpu, memory: s.memory, disk: s.disk, perf: s.perf,
-        inventory: { vcVersion: s.version || null, vcBuild: s.build || null } };
+        inventory: { vcVersion: s.version || null, vcBuild: s.build || null }, ...(s.datastoreList ? { datastores: s.datastoreList } : {}) };
       for (const h of s.hosts) {
         const dev = known.get(h.name);
         if (!dev || dev.type !== 'esxi_host') continue;
