@@ -63,3 +63,21 @@ export function hostAlarms(db, corpId, hostName) {
   return db.prepare(`SELECT a.*, v.name AS vcenter_name FROM vc_alarms a JOIN devices v ON v.id = a.vcenter_id
     WHERE a.corp_id = ? AND v.status != 'retired' AND a.entity_type = 'HostSystem' AND a.entity = ? ${ORDER} LIMIT 200`).all(corpId, hostName).map(aOut);
 }
+
+/**
+ * 조회 범위의 vCenter 경보 — corpIds 는 볼 수 있는 법인만. status('red'|'yellow'|null) · unacked(확인 안 된 것만) ·
+ * datacenterIds(vCenter 의 데이터센터) · name(경보·대상·vCenter 이름 일부). 위험·미확인·오래된 순. { total, rows }
+ */
+export function listVcAlarms(db, corpIds, { status = null, unacked = false, datacenterIds = [], name = null, limit = 200 } = {}) {
+  const where = ["v.status != 'retired'", 'a.corp_id IN (SELECT value FROM json_each(?))'];
+  const args = [JSON.stringify(corpIds)];
+  if (status) { where.push('a.status = ?'); args.push(status); }
+  if (unacked) where.push('a.acknowledged = 0');
+  if (datacenterIds.length) { where.push('v.datacenter_id IN (SELECT value FROM json_each(?))'); args.push(JSON.stringify(datacenterIds)); }
+  if (name) { where.push("(instr(lower(a.alarm), ?) > 0 OR instr(lower(COALESCE(a.entity, '')), ?) > 0 OR instr(lower(v.name), ?) > 0)"); const n = String(name).toLowerCase().slice(0, 64); args.push(n, n, n); }
+  const FROM = `FROM vc_alarms a JOIN devices v ON v.id = a.vcenter_id JOIN corporations k ON k.id = a.corp_id LEFT JOIN datacenters d ON d.id = v.datacenter_id WHERE ${where.join(' AND ')}`;
+  const total = db.prepare(`SELECT COUNT(*) AS n ${FROM}`).get(...args).n;
+  const rows = db.prepare(`SELECT a.*, v.name AS vcenter_name, k.code AS corp_code, d.code AS dc_code ${FROM} ${ORDER} LIMIT ?`).all(...args, limit)
+    .map((r) => ({ ...aOut(r), corpId: r.corp_id, corpCode: r.corp_code, datacenterCode: r.dc_code }));
+  return { total, rows };
+}
