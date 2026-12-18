@@ -42,6 +42,21 @@ export default function EventGuide({ corpId, eventId }) {
         <ul className="facts">
           {d.facts.map((f, i) => <li key={i} className={f.tone === 'warn' ? 'warn-fact' : ''}>{f.href ? <a href={f.href}>{f.text}</a> : f.text}</li>)}
         </ul>
+        {d.busyVms && (
+          <div className="busy-vms">
+            <h4 className="sub-h">이 호스트에서 가장 많이 쓰는 VM <span className="muted small">— 마지막 사용률 표본(이벤트 때 값이 아님)</span></h4>
+            {d.busyVms.length ? (
+              <ol>
+                {d.busyVms.map((v) => (
+                  <li key={`${v.vcenterId}|${v.key}`}>
+                    <a href={`#/compute/vm?vc=${v.vcenterId}&key=${encodeURIComponent(v.key)}`}>{v.name}</a> <b>{v.pct}%</b> <span className="muted small">약 {v.used} {v.unit} · {ago(v.at)}</span>
+                  </li>
+                ))}
+              </ol>
+            ) : <p className="muted small" style={{ margin: 0 }}>이 호스트의 켜진 VM 에 사용률 표본이 없습니다 — 엣지 0.10.0 이상이 VM 목록과 함께 보냅니다.</p>}
+            <p className="muted small" style={{ margin: '4px 0 0' }}>호스트에서 쓰는 양(사용률 × vCPU, 메모리는 × 설정 메모리) 큰 순. <a href={`#/compute/virtual`}>가상화</a>에서 ‘VM 색: CPU·메모리’ 로 호스트 전체를 볼 수 있습니다.</p>
+          </div>
+        )}
       </Card>
       {d.runbooks.map((r) => (
         <Card key={`rb${r.id}`} title={`${r.corpId ? `${r.corpCode} 법인 가이드` : '전사 가이드'} — ${r.title}`}>

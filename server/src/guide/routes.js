@@ -20,6 +20,7 @@ import { now } from '../db.js';
 import { wrap, bad, notFound, forbidden, intId, reqStr, optStr } from '../validate.js';
 import { builtinGuides, GUIDE_KINDS } from './templates.js';
 import { KIND_LABEL } from '../edge/events.js';
+import { busyVms, BUSY_KINDS } from '../vms/busy.js';
 
 const DAY = 86400000;
 const MAX_STEPS = 30;
@@ -120,6 +121,8 @@ export function guideRouter(db) {
       builtin: builtinGuides(e.kind, e.device_type, e.detail),
       runbooks: runbooksFor(db, e),
       facts: facts(db, e, t),
+      // ESXi 호스트의 CPU·준비율·메모리 이벤트 — 그 호스트에서 가장 많이 쓰는 VM(마지막 표본, vms/busy.js). 해당 없으면 null.
+      busyVms: e.device_type === 'esxi_host' && BUSY_KINDS[e.kind] ? busyVms(db, e.device_id, e.kind, 5) : null,
       notes: db.prepare('SELECT * FROM event_notes WHERE event_id = ? AND corp_id = ? ORDER BY created_at').all(e.id, c.id).map(noteOut),
       similar: similarNotes(db, req.user, e),
       canNote: canManageDevices(req.user, c.id),

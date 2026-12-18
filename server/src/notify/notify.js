@@ -11,6 +11,7 @@ import { seal, open, keyFor } from '../auth/secretBox.js';
 import { parseTagFilter, matchTags, colToTags } from '../tags.js';
 import { getPortalBase, portalLink, withLink, routes } from './portalLink.js';
 import { servicesForDevices, impactText } from '../service/impact.js';
+import { busyVms, busyText, BUSY_KINDS } from '../vms/busy.js';
 
 const urlAad = (id) => `notify:${id}`;
 export const sealUrl = (db, id, url) => seal(keyFor(db), Buffer.from(url), urlAad(id));
@@ -78,6 +79,14 @@ function withServices(db, ev, corpId, deviceId, at) {
   ev.serviceList = list.map((x) => ({ id: x.id, name: x.name, key: x.key, tier: x.tier }));
 }
 
+/** 바쁜 VM(ESXi 호스트의 CPU·준비율·메모리 이벤트만, 마지막 표본) — 본문 한 줄과 json 필드. vms/busy.js */
+function withBusy(db, ev, deviceId) {
+  if (ev.deviceType !== 'esxi_host' || !BUSY_KINDS[ev.kind]) return;
+  const list = busyVms(db, deviceId, ev.kind);
+  ev.busy = busyText(list);
+  ev.busyList = list.map((v) => ({ name: v.name, pct: v.pct, used: v.used, unit: v.unit, sampledAt: v.at }));
+}
+
 function assigneeOf(db, incidentId) {
   if (!incidentId) return null;
   return db.prepare('SELECT u.username FROM incidents i JOIN users u ON u.id = i.assignee_id WHERE i.id = ?').get(incidentId)?.username ?? null;
@@ -93,14 +102,14 @@ export function buildPayload(format, phase, ev) {
   const tag = phase === 'escalate' ? `미확인 ${ev.unackedMin}분` : phase === 'open' ? (ev.flap ? '플래핑' : '발생') : '복구';
   const flapNote = ev.flap ? ` · ${ev.flap.windowMin}분 동안 ${ev.flap.count}번 열림 — 잦아들 때까지 이 장비의 같은 알림을 멈춥니다` : '';
   const head = phase === 'test' ? '[시험] The DVC Next 알림 채널 시험 발송입니다.'
-    : `[${tag}] ${ev.corpCode} ${ev.deviceName} — ${what}${val}${ev.detail ? ` · ${ev.detail}` : ''}${ev.services && phase !== 'close' ? ` · 영향 서비스 ${ev.services}` : ''}${ev.assignee && phase !== 'close' ? ` · 담당 ${ev.assignee}` : ''}${flapNote}`;
+    : `[${tag}] ${ev.corpCode} ${ev.deviceName} — ${what}${val}${ev.detail ? ` · ${ev.detail}` : ''}${ev.services && phase !== 'close' ? ` · 영향 서비스 ${ev.services}` : ''}${ev.busy && phase !== 'close' ? ` · 바쁜 VM(마지막 표본) ${ev.busy}` : ''}${ev.assignee && phase !== 'close' ? ` · 담당 ${ev.assignee}` : ''}${flapNote}`;
   if (format === 'slack' || format === 'teams') return { text: head };
   return {
     text: head, phase,
     event: phase === 'test' ? null : {
       id: ev.id, kind: ev.kind, corp: ev.corpCode, device: ev.deviceName, deviceType: ev.deviceType,
       startedAt: ev.startedAt, endedAt: ev.endedAt ?? null, value: ev.value ?? null, threshold: ev.threshold ?? null, detail: ev.detail || '', assignee: ev.assignee ?? null, flapping: ev.flap || null,
-      services: ev.serviceList || [],
+      services: ev.serviceList || [], busyVms: ev.busyList || [],
     },
   };
 }
@@ -277,7 +286,7 @@ export function enqueueEvents(db, changes, at = Date.now()) {
     };
     const inc = e.incident_id ? incRow.get(e.incident_id) : null;
     if (ch.phase === 'open' && inc) ev.assignee = assigneeOf(db, inc.id);
-    if (ch.phase === 'open') withServices(db, ev, e.corp_id, e.device_id, at);
+    if (ch.phase === 'open') { withServices(db, ev, e.corp_id, e.device_id, at); withBusy(db, ev, e.device_id); }
     if (ch.flap) {
       ev.flap = { count: ch.flap.count, windowMin: ch.flap.windowMin };
       for (const c of matchingChannels(db, e.corp_id, e.kind, 'open', colToTags(e.device_tags))) {
@@ -481,7 +490,7 @@ export function escalateUnacked(db, at = Date.now()) {
           id: e.id, kind: e.kind, corpCode: e.corp_code, deviceName: e.device_name, deviceType: e.device_type, startedAt: e.started_at, endedAt: null,
           value: e.value, threshold: e.threshold, detail: e.detail, unackedMin: Math.floor((at - e.started_at) / 60000), assignee: assigneeOf(db, e.incident_id),
         };
-        withServices(db, ev, e.corp_id, e.device_id, at);
+        withServices(db, ev, e.corp_id, e.device_id, at); withBusy(db, ev, e.device_id);
         ins.run(c.id, e.id, JSON.stringify(withLink(c.format, buildPayload(c.format, 'escalate', ev), portalLink(base, routes.event(e.corp_id, e.id)))), at, at);
         n += 1;
       }
