@@ -31,7 +31,8 @@ const out = (r) => ({
 
 /** 수락 — 호출 쪽 트랜잭션 안에서. 장비 이동 + 실시간 상태 정리 + 열린 이벤트 닫기. */
 export function moveDevice(db, deviceId, toCorpId, toDcId, at) {
-  db.prepare('UPDATE devices SET corp_id = ?, datacenter_id = ?, updated_at = ? WHERE id = ?').run(toCorpId, toDcId, at, deviceId);
+  db.prepare('UPDATE devices SET corp_id = ?, datacenter_id = ?, upstream_id = NULL, updated_at = ? WHERE id = ?').run(toCorpId, toDcId, at, deviceId);
+  db.prepare('UPDATE devices SET upstream_id = NULL WHERE upstream_id = ?').run(deviceId); // 의존 관계는 법인 안에서만
   for (const tbl of LIVE_TABLES) db.prepare(`DELETE FROM ${tbl} WHERE device_id = ?`).run(deviceId);
   db.prepare('UPDATE device_config SET corp_id = ? WHERE device_id = ?').run(toCorpId, deviceId); // 구성 기준값은 이어간다(버전 변경 판정 유지)
   const open = db.prepare('SELECT id, incident_id FROM events WHERE device_id = ? AND ended_at IS NULL').all(deviceId);

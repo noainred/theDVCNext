@@ -71,6 +71,19 @@ export function analyzeIncident(db, inc) {
     hyps.push({ title: '엣지 또는 엣지↔중앙 회선 문제', confidence: total >= 3 ? 'high' : 'medium',
       evidence: [`이벤트 ${events.length}건 중 보고 끊김 ${byKind.stale}건`, '장비 자체 장애보다 수집 경로가 끊겼을 가능성이 큼 — 엣지 상태(운영 탭)를 먼저 확인'] });
   }
+  // 1-1) 등록된 의존 관계 — 상위 장비가 장애인 동안 열린 하위 장비 이벤트(알림 억제됨)
+  const sup = events.filter((e) => e.suppressed_by);
+  if (sup.length) {
+    const roots = new Map();
+    for (const e of sup) roots.set(e.suppressed_by, (roots.get(e.suppressed_by) || new Set()).add(e.device_id));
+    const [rootId, kids] = [...roots].sort((a, b) => b[1].size - a[1].size)[0];
+    const root = db.prepare('SELECT e.kind, d.name, d.type FROM events e JOIN devices d ON d.id = e.device_id WHERE e.id = ?').get(rootId);
+    if (root) {
+      hyps.push({ title: `상위 장비 장애: ${root.name}(${TYPE_KO[root.type] || root.type})`, confidence: 'high',
+        evidence: [`등록된 의존 관계상 ${root.name} 아래 장비 ${kids.size}대가 ${root.name} ${KIND_KO[root.kind] || root.kind} 동안 이어서 이상 — 하위 장비 알림은 억제됨`,
+          `${root.name}을(를) 먼저 복구하면 하위 장비도 함께 회복될 가능성이 큼`] });
+    }
+  }
   // 2) 먼저 죽은 상위 장비(네트워크·SAN·스토리지·vCenter) 뒤로 다른 장비가 따라 죽음 — 연쇄
   const downs = events.filter((e) => e.kind === 'down');
   if (downs.length >= 2 && UPSTREAM.has(downs[0].device_type)) {

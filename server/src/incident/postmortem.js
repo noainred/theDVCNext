@@ -80,7 +80,7 @@ export function postmortemMarkdown(db, inc, { tz = 'Asia/Seoul', at = Date.now()
   const tl = [];
   for (const e of evs) {
     const what = `${md(e.device_name)} ${KIND_LABEL[e.kind] || e.kind}`;
-    tl.push([e.started_at, `${what} 발생${e.detail ? ` — ${md(e.detail)}` : ''}${e.muted ? ' (무음)' : ''}`]);
+    tl.push([e.started_at, `${what} 발생${e.detail ? ` — ${md(e.detail)}` : ''}${e.muted ? ' (무음)' : ''}${e.suppressed_by ? ' (상위 장비 장애로 알림 억제)' : ''}`]);
     if (e.acked_at != null) tl.push([e.acked_at, `${what} 확인 — ${md(e.acked_name) || '?'}`]);
     if (e.ended_at != null) tl.push([e.ended_at, `${what} 복구 (${dur(e.ended_at - e.started_at)})`]);
   }

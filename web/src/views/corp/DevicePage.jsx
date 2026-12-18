@@ -3,7 +3,7 @@ import { get, patch, del, label, fmtTime } from '../../api.js';
 import { ErrorBox, Card } from '../../components/ui.jsx';
 import { Crumbs } from '../../components/nav.jsx';
 import { HealthBadge, pct, ago } from '../../components/health.jsx';
-import { DeviceForm } from './parts.jsx';
+import { DeviceForm, deviceBody } from './parts.jsx';
 import EventsTable from '../../components/EventsTable.jsx';
 import { DeviceMetrics } from '../../components/MetricsPanel.jsx';
 import { TagChips } from '../../components/Tags.jsx';
@@ -20,6 +20,26 @@ import { DeviceTimeline } from '../../components/Timeline.jsx';
 const METRICS = [['cpu', 'CPU'], ['memory', '메모리'], ['disk', '디스크']];
 
 /** 수명 주기 날짜 — 지났으면 빨강, 90일 안이면 주황. 모르면 '—'. */
+/** 상위 장비 사슬 — 가까운 것부터 '›' 로. 상위 장비가 장애인 동안 이 장비의 장애·보고 끊김·점검 실패 알림은 억제된다. */
+function DepChain({ corpId, dep }) {
+  if (!dep?.upstream.length) return '—';
+  return (
+    <span title="상위 장비가 장애·보고 끊김인 동안 이 장비에서 새로 열린 장애·보고 끊김·서비스 점검 실패는 기록만 하고 알림은 보내지 않습니다">
+      {dep.upstream.map((u, i) => <React.Fragment key={u.id}>{i > 0 && ' › '}<a href={`#/corps/${corpId}/devices/${u.id}`}>{u.name}</a></React.Fragment>)}
+    </span>
+  );
+}
+function DepChildren({ corpId, dep }) {
+  if (!dep?.downstreamCount) return '—';
+  const shown = dep.downstream.slice(0, 8);
+  return (
+    <span>
+      {dep.downstreamCount}대 — {shown.map((c, i) => <React.Fragment key={c.id}>{i > 0 && ', '}<a href={`#/corps/${corpId}/devices/${c.id}`}>{c.name}</a></React.Fragment>)}
+      {dep.downstreamCount > shown.length && ` 외 ${dep.downstreamCount - shown.length}대`}
+    </span>
+  );
+}
+
 function LifeDate({ v }) {
   if (!v) return <span className="muted">—</span>;
   const days = Math.floor((Date.parse(`${v}T23:59:59`) - Date.now()) / 86400000);
@@ -56,7 +76,7 @@ export default function DevicePage({ corpId, deviceId }) {
   const save = async () => {
     setError(null);
     try {
-      const body = { ...form, datacenterId: Number(form.datacenterId) };
+      const body = deviceBody(form);
       await patch(`/api/corps/${corp.id}/devices/${d.id}`, body);
       setForm(null);
       load();
@@ -97,7 +117,7 @@ export default function DevicePage({ corpId, deviceId }) {
           무음 — {d.muted.reason || '점검 시간'}{d.muted.until ? ` · ${fmtTime(d.muted.until)} 까지` : ''}. 이 동안 이벤트는 기록만 하고 알림은 보내지 않습니다.
         </div>
       )}
-      {form && <DeviceForm form={form} setForm={setForm} dcs={dcs} onSave={save} onCancel={() => setForm(null)} />}
+      {form && <DeviceForm corpId={corp.id} form={form} setForm={setForm} dcs={dcs} onSave={save} onCancel={() => setForm(null)} />}
       {!form && <TransferBox corp={corp} device={d} onChange={load} open={moving} setOpen={setMoving} />}
       <div className="grid2">
         <Card title="최신 상태">
@@ -142,6 +162,8 @@ export default function DevicePage({ corpId, deviceId }) {
             <dt>시리얼</dt><dd>{d.serial || '—'}</dd>
             <dt>담당자</dt><dd>{d.owner || '—'}</dd>
             <dt>보증 만료 · EOL</dt><dd><LifeDate v={d.warrantyUntil} /> · <LifeDate v={d.eolDate} /></dd>
+            <dt>상위 장비</dt><dd><DepChain corpId={corp.id} dep={d.dependency} /></dd>
+            <dt>하위 장비</dt><dd><DepChildren corpId={corp.id} dep={d.dependency} /></dd>
             <dt>태그</dt><dd><TagChips tags={d.tags} corpId={corp.id} /></dd>
             <dt>메모</dt><dd>{d.notes || '—'}</dd>
             <dt>등록 · 수정</dt><dd>{fmtTime(d.createdAt)} · {fmtTime(d.updatedAt)}</dd>

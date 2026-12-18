@@ -10,13 +10,20 @@ import BulkEdit from './BulkEdit.jsx';
 
 const DEVICE_TYPES = ['vcenter', 'esxi_host', 'server', 'storage', 'network', 'san_switch', 'other'];
 const HEALTH_ORDER = { down: 0, stale: 1, unknown: 2, unreported: 3, up: 4 };
-const EMPTY_DEV = { datacenterId: '', type: 'server', name: '', mgmtAddress: '', vendor: '', model: '', serial: '', owner: '', status: 'active', notes: '', tags: '', warrantyUntil: '', eolDate: '' };
+const EMPTY_DEV = { datacenterId: '', type: 'server', name: '', mgmtAddress: '', vendor: '', model: '', serial: '', owner: '', status: 'active', notes: '', tags: '', warrantyUntil: '', eolDate: '', upstreamId: '' };
 
 export const DEVICE_TYPES_ALL = DEVICE_TYPES;
 
 /** 장비 등록·수정 양식 — 목록과 장비 상세가 같이 쓴다. */
-export function DeviceForm({ form, setForm, dcs, onSave, onCancel }) {
+export const deviceBody = (form) => ({ ...form, datacenterId: Number(form.datacenterId), upstreamId: form.upstreamId ? Number(form.upstreamId) : null });
+
+export function DeviceForm({ corpId, form, setForm, dcs, onSave, onCancel }) {
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+  const [names, setNames] = useState(null);
+  useEffect(() => { if (corpId) get(`/api/corps/${corpId}/device-names`).then(setNames, () => setNames([])); }, [corpId]);
+  // 같은 데이터센터 장비를 앞에. 자기 자신은 뺀다(고리·깊이 검사는 서버가 한다).
+  const cands = (names || []).filter((n) => n.id !== form.id)
+    .sort((a, b) => (String(a.datacenterId) === String(form.datacenterId) ? 0 : 1) - (String(b.datacenterId) === String(form.datacenterId) ? 0 : 1));
   return (
     <Card title={form.id ? `장비 수정 — ${form.name}` : '장비 등록'}>
           {dcs.length === 0 && <div className="note">먼저 데이터센터를 등록하세요.</div>}
@@ -38,6 +45,12 @@ export function DeviceForm({ form, setForm, dcs, onSave, onCancel }) {
             <Field label="담당자"><input value={form.owner} onChange={set('owner')} /></Field>
             <Field label="보증 만료일"><input type="date" value={form.warrantyUntil || ''} onChange={set('warrantyUntil')} /></Field>
             <Field label="EOL(지원 종료)일"><input type="date" value={form.eolDate || ''} onChange={set('eolDate')} /></Field>
+            <Field label="상위 장비(의존 대상)">
+              <select value={form.upstreamId ?? ''} onChange={set('upstreamId')} disabled={!names}>
+                <option value="">없음</option>
+                {cands.map((n) => <option key={n.id} value={n.id}>{n.name} · {label(n.type)} · {n.dcCode}</option>)}
+              </select>
+            </Field>
             <Field label="상태">
               <select value={form.status} onChange={set('status')}>{['active', 'maintenance', 'retired'].map((s) => <option key={s} value={s}>{label(s)}</option>)}</select>
             </Field>
@@ -82,7 +95,7 @@ export function Devices({ corp, fixedDc = null, initialHealth = '', initialTags 
   const save = async () => {
     setError(null); setMsg(null);
     try {
-      const body = { ...form, datacenterId: Number(form.datacenterId) };
+      const body = deviceBody(form);
       delete body.id;
       const r = form.id ? await patch(`${base}/devices/${form.id}`, body) : await post(`${base}/devices`, body);
       setMsg(r.violations?.length ? `저장했습니다. 정책 경고: ${r.violations.map((v) => v.message).join(' / ')}` : '저장했습니다.');
@@ -110,7 +123,7 @@ export function Devices({ corp, fixedDc = null, initialHealth = '', initialTags 
       <ErrorBox error={error} />
       {msg && <div className="ok">{msg}</div>}
       {importing && <DeviceImport corp={corp} onClose={() => setImporting(false)} onDone={() => load()} />}
-      {form && <DeviceForm form={form} setForm={setForm} dcs={dcs} onSave={save} onCancel={() => setForm(null)} />}
+      {form && <DeviceForm corpId={corp.id} form={form} setForm={setForm} dcs={dcs} onSave={save} onCancel={() => setForm(null)} />}
       {picked.length > 0 && <BulkEdit corp={corp} ids={picked} dcs={dcs} onClear={() => setSel(new Set())} onDone={(m) => { setMsg(m); setError(null); setSel(new Set()); load(); }} />}
       <Card
         title={`장비 ${shown.length}대`}

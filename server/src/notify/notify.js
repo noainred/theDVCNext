@@ -370,7 +370,7 @@ export function escalateUnacked(db, at = Date.now()) {
       const rows = db.prepare(
         `SELECT e.*, d.name AS device_name, d.type AS device_type, d.tags AS device_tags, co.code AS corp_code FROM events e
            JOIN devices d ON d.id = e.device_id JOIN corporations co ON co.id = e.corp_id
-          WHERE e.ended_at IS NULL AND e.acked_at IS NULL AND e.muted = 0 AND e.started_at <= ? AND e.started_at >= ?${kindSql}${corpSql}
+          WHERE e.ended_at IS NULL AND e.acked_at IS NULL AND e.muted = 0 AND e.suppressed_by IS NULL AND e.started_at <= ? AND e.started_at >= ?${kindSql}${corpSql}
             AND NOT EXISTS (SELECT 1 FROM event_escalations x WHERE x.event_id = e.id AND x.channel_id = ?)
           ORDER BY e.started_at LIMIT ?`,
       ).all(at - c.escalate_min * 60000, at - ESCALATE_LOOKBACK_MS, ...kinds, ...(c.target_all ? [] : [c.id]), c.id, ESCALATE_PER_RUN);
