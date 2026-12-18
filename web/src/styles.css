@@ -134,3 +134,4 @@ td .chips { flex-wrap: nowrap; }
 .hyp-t { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .hyp ul { margin: 6px 0 0; padding-left: 18px; color: #374151; }
 .hyp li { margin: 2px 0; }
+.subh { margin: 14px 0 6px; font-size: 13px; color: #374151; }

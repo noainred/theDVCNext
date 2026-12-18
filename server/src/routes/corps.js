@@ -11,6 +11,7 @@ import {
 } from '../auth/access.js';
 import { DEVICE_TYPES, evaluateDevice, effectiveMonitoring, monitoringFor } from '../policy/engine.js';
 import { mutedMap } from '../monitor/downtime.js';
+import { deviceInsights } from '../insight/routes.js';
 import { loadStatusMap } from '../edge/status.js';
 import { deviceHealth } from '../edge/health.js';
 import { deviceEvents } from './events.js';
@@ -244,7 +245,7 @@ export function corpsRouter(db) {
     ).all(c.id, d.name);
     res.json({
       ...out, datacenter: dcOut(dc), violations: evaluateDevice(out, policies), live: st, health: deviceHealth(st, monitoring, t),
-      monitoring, muted: mutedMap(db, c.id, t).get(d.id) || null, hardware: hardwareOf(d.id), history, events: deviceEvents(db, d.id), canManage: canManageDevices(req.user, c.id),
+      monitoring, muted: mutedMap(db, c.id, t).get(d.id) || null, hardware: hardwareOf(d.id), insights: deviceInsights(db, d.id), history, events: deviceEvents(db, d.id), canManage: canManageDevices(req.user, c.id),
     });
   }));
 

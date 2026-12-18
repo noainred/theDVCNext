@@ -5,6 +5,7 @@ import { ErrorBox, Card, Stat } from '../components/ui.jsx';
 import { HealthBar, ago } from '../components/health.jsx';
 import EventsTable from '../components/EventsTable.jsx';
 import IncidentsTable from '../components/IncidentsTable.jsx';
+import Insights from '../components/Insights.jsx';
 
 const n = (v, tone) => (v ? <span className={`badge ${tone}`}>{v}</span> : <span className="muted">0</span>);
 
@@ -52,6 +53,9 @@ export default function Home({ me }) {
           <EventsTable rows={events} showCorp limit={20} canAck={(e) => me.memberships.some((m) => m.corpId === e.corpId && m.role !== 'corp_viewer')} onChange={load} />
         </Card>
       )}
+      <Card title="인사이트 — 이상 탐지 · 용량 예측">
+        <Insights url="/api/insights" showCorp />
+      </Card>
       <Card title="법인별 상태">
         <Table
           rows={data.corporations}

@@ -9,6 +9,7 @@ import EventsTable from '../../components/EventsTable.jsx';
 import { DeviceMetrics } from '../../components/MetricsPanel.jsx';
 import { TagChips } from '../../components/Tags.jsx';
 import Hardware from './Hardware.jsx';
+import { AnomalyTable, ForecastTable } from '../../components/Insights.jsx';
 
 const METRICS = [['cpu', 'CPU'], ['memory', '메모리'], ['disk', '디스크']];
 
@@ -107,6 +108,13 @@ export default function DevicePage({ corpId, deviceId }) {
           </dl>
         </Card>
       </div>
+      {(d.insights.anomalies.length > 0 || d.insights.forecasts.length > 0) && (
+        <Card title="인사이트(추정)">
+          {d.insights.anomalies.length > 0 && <><h4 className="subh">평소와 다름</h4><AnomalyTable rows={d.insights.anomalies} showDevice={false} /></>}
+          {d.insights.forecasts.length > 0 && <><h4 className="subh">용량 예측</h4><ForecastTable rows={d.insights.forecasts} showDevice={false} /></>}
+          <p className="muted" style={{ marginBottom: 0 }}>편차는 평소 값(같은 시각 지난 14일 중앙값)에서 벗어난 정도를 평소 흔들림(MAD 기반, 지표별 하한 있음)으로 나눈 값입니다. 4 이상이고 차이도 충분히 클 때만 이상으로 봅니다.</p>
+        </Card>
+      )}
       <Hardware hw={d.hardware} />
       <Card title="추이">
         <DeviceMetrics corpId={corp.id} deviceId={d.id} />

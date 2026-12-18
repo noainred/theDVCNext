@@ -6,7 +6,8 @@ import { requireAuth } from '../auth/access.js';
 import { readCorpOr404 } from './corps.js';
 import { policiesForCorp } from '../policy/store.js';
 import { monitoringFor } from '../policy/engine.js';
-import { rangeSpec, deviceSeries, corpSeries, METRICS, RANGES } from '../metrics/rollup.js';
+import { rangeSpec, deviceSeries, corpSeries, METRICS, RANGES, HW_METRICS } from '../metrics/rollup.js';
+import { deviceBaseline } from '../insight/insights.js';
 import { wrap, bad, notFound, intId } from '../validate.js';
 import { parseTagFilter, matchTags, colToTags } from '../tags.js';
 
@@ -57,7 +58,19 @@ export function metricsRouter(db) {
     const d = db.prepare('SELECT id, tags FROM devices WHERE id = ? AND corp_id = ?').get(Number(req.params.id), c.id);
     if (!d) throw notFound();
     const spec = specOf(req.query);
-    res.json(withMonitoring(db, c.id, spec, deviceSeries(db, d.id, spec), colToTags(d.tags))); // 장비 임계선은 태그 범위 정책까지 반영
+    const out = deviceSeries(db, d.id, spec);
+    // 평소 범위(같은 UTC 시의 지난 14일 중앙값 ± 4·MAD) — 이상 탐지와 같은 기준. 7일·30일 보기에서도 칸의 시각으로 찾는다.
+    const all = [...METRICS, ...HW_METRICS];
+    const base = deviceBaseline(db, d.id, all);
+    for (const p of out.points) {
+      const b = base.get(Math.floor(p.t / 3600000) % 24);
+      for (const m of all) {
+        const x = b?.[m];
+        p[`${m}Lo`] = x ? Math.round(Math.max(x.lower, 0) * 10) / 10 : null;
+        p[`${m}Hi`] = x ? Math.round(x.upper * 10) / 10 : null;
+      }
+    }
+    res.json(withMonitoring(db, c.id, spec, out, colToTags(d.tags))); // 장비 임계선은 태그 범위 정책까지 반영
   }));
 
   return r;

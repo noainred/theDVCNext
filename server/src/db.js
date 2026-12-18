@@ -184,6 +184,25 @@ CREATE TABLE IF NOT EXISTS incidents (
   notified_count INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_incidents_corp ON incidents(corp_id, closed_at);
+-- 인사이트(주기 계산 결과 — 최신 스냅숏). 이상 탐지: 같은 시간대 평소값(중앙값·MAD) 대비. 용량 예측: 최근 30일 선형 회귀.
+CREATE TABLE IF NOT EXISTS device_anomalies (
+  device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  metric TEXT NOT NULL,
+  corp_id INTEGER NOT NULL,
+  value REAL NOT NULL, expected REAL NOT NULL, lower REAL NOT NULL, upper REAL NOT NULL, score REAL NOT NULL,
+  since INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+  PRIMARY KEY (device_id, metric)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_anomalies_corp ON device_anomalies(corp_id);
+CREATE TABLE IF NOT EXISTS device_forecasts (
+  device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  metric TEXT NOT NULL,
+  corp_id INTEGER NOT NULL,
+  current REAL NOT NULL, slope_per_day REAL NOT NULL, r2 REAL NOT NULL, days INTEGER NOT NULL,
+  threshold REAL, days_to_threshold REAL, days_to_full REAL, updated_at INTEGER NOT NULL,
+  PRIMARY KEY (device_id, metric)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_forecasts_corp ON device_forecasts(corp_id);
 -- 지속 시간(forMinutes) 대기 — 조건이 처음 보인 시각. 시간이 차면 이벤트로 옮기고 지운다.
 CREATE TABLE IF NOT EXISTS pending_conditions (
   device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,

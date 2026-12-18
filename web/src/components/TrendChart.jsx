@@ -74,7 +74,7 @@ function nearest(points, key, i, gap) {
   return i;
 }
 
-export default function TrendChart({ title, points, valueKey, maxKey, threshold, unit = '%', yMax = 100, resolutionSec, hover, onHover, summary, gap = 1 }) {
+export default function TrendChart({ title, points, valueKey, maxKey, threshold, unit = '%', yMax = 100, resolutionSec, hover, onHover, summary, gap = 1, loKey, hiKey }) {
   const [ref, w] = useWidth();
   const n = points.length;
   const iw = Math.max(w - PAD.l - PAD.r, 10);
@@ -83,6 +83,8 @@ export default function TrendChart({ title, points, valueKey, maxKey, threshold,
   const y = (v) => PAD.t + ih - (Math.min(Math.max(v, 0), yMax) / yMax) * ih;
   const line = segments(points, valueKey, x, y, gap);
   const bands = maxKey ? band(points, valueKey, maxKey, x, y, gap) : [];
+  // 평소 범위(같은 시각 지난 14일 중앙값 ± 4·MAD) — 회색 띠. 칸마다 있으므로 끊김 없이 잇는다.
+  const usual = loKey ? band(points, loKey, hiKey, x, y, n) : [];
   const hasData = points.some((p) => p[valueKey] !== null && p[valueKey] !== undefined);
   const ticks = n ? [0, Math.round((n - 1) / 3), Math.round(((n - 1) * 2) / 3), n - 1] : [];
   const hi = hover !== null && hover !== undefined && hover < n ? nearest(points, valueKey, hover, gap) : null;
@@ -99,7 +101,7 @@ export default function TrendChart({ title, points, valueKey, maxKey, threshold,
     <div className="trend">
       <div className="trend-h">
         <span className="trend-t">{title}</span>
-        <span className="trend-v">{hp ? <>{fmtFull(hp.t)} · 평균 <b>{fmtVal(hp[valueKey], unit)}</b>{maxKey && <> · 최대 {fmtVal(hp[maxKey], unit)}</>}</> : summary}</span>
+        <span className="trend-v">{hp ? <>{fmtFull(hp.t)} · 평균 <b>{fmtVal(hp[valueKey], unit)}</b>{maxKey && <> · 최대 {fmtVal(hp[maxKey], unit)}</>}{loKey && hp[loKey] !== null && <> · 평소 {hp[loKey]}~{hp[hiKey]}{unit}</>}</> : summary}</span>
       </div>
       <div ref={ref} className="trend-plot">
         {w > 0 && (
@@ -113,6 +115,7 @@ export default function TrendChart({ title, points, valueKey, maxKey, threshold,
             {ticks.map((i, k) => (
               <text key={k} x={x(i)} y={H - 6} textAnchor={k === 0 ? 'start' : k === ticks.length - 1 ? 'end' : 'middle'} className="trend-ax">{fmtTick(points[i].t, resolutionSec)}</text>
             ))}
+            {usual.map((d, i) => <path key={`u${i}`} d={d} fill="#98a2b3" opacity="0.18" />)}
             {bands.map((d, i) => <path key={`b${i}`} d={d} fill={SERIES} opacity="0.14" />)}
             {threshold !== null && threshold !== undefined && (
               <g>
