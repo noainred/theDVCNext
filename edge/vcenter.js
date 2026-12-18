@@ -12,6 +12,7 @@ const SOAP_ACTION = '"urn:vim25/8.0.0.1"';
 const MAX_RESPONSE = 64 * 1024 * 1024;
 const PAGE = 500;
 const MAX_SNAPSHOTS = 200; // VM 하나에서 읽을 스냅숏 수 상한
+const MAX_VM_DATASTORES = 16; // VM 하나가 쓰는 데이터스토어 상한
 export const MAX_VMS = 20000; // vCenter 하나에서 중앙으로 보낼 VM 수 상한
 
 const ENVELOPE = (body) => '<?xml version="1.0" encoding="UTF-8"?>'
@@ -52,6 +53,17 @@ export function parseObjects(xml) {
       let tm;
       while ((tm = tRe.exec(seg)) && times.length < MAX_SNAPSHOTS) times.push(tm[1]);
       props['snapshot.createTimes'] = times;
+    }
+    // VM 이 쓰는 데이터스토어(ArrayOfManagedObjectReference) — 참조 값(datastore-NN)만 모은다. 중앙은 데이터스토어 보고의 key 와 맞춘다.
+    const di = body.indexOf('<name>datastore</name>');
+    if (di >= 0) {
+      const end = body.indexOf('</propSet>', di);
+      const seg = body.slice(di, end < 0 ? body.length : end);
+      const refs = [];
+      const dRe = />([^<>]{1,80})<\/ManagedObjectReference>/g;
+      let dm;
+      while ((dm = dRe.exec(seg)) && refs.length < MAX_VM_DATASTORES) refs.push(dm[1]);
+      props['datastore.refs'] = refs;
     }
     out.push({ type: obj[1], ref: obj[2], props });
   }
@@ -222,7 +234,7 @@ const HOST_PATHS = ['name', 'parent', 'runtime.connectionState', 'runtime.inMain
 // VM 목록(conf.vms !== false) — 이름·전원·호스트·크기·게스트·Tools·디스크·경보 상태·스냅숏(만든 시각). 수치 사용률(quickStats)은 싣지 않는다.
 const VM_PATHS = ['name', 'runtime.powerState', 'runtime.host', 'summary.config.template', 'summary.config.numCpu', 'summary.config.memorySizeMB',
   'summary.config.guestFullName', 'summary.config.instanceUuid', 'summary.guest.ipAddress', 'summary.guest.toolsRunningStatus', 'summary.guest.toolsVersionStatus2',
-  'summary.storage.committed', 'summary.overallStatus', 'snapshot'];
+  'summary.storage.committed', 'summary.overallStatus', 'snapshot', 'datastore'];
 const specsFor = ({ vms = true } = {}) => [
   { type: 'HostSystem', paths: HOST_PATHS },
   { type: 'VirtualMachine', paths: vms ? VM_PATHS : ['runtime.powerState', 'summary.config.template'] },
@@ -330,6 +342,7 @@ export function vmOf(o, hostName) {
     committedGb: committed === null ? null : Math.round((committed / 1073741824) * 10) / 10,
     status: s128(p['summary.overallStatus']),
     snapshots: times.length, oldestSnapshotAt: times.length ? Math.min(...times) : null,
+    ...(Array.isArray(p['datastore.refs']) ? { datastores: p['datastore.refs'] } : {}),
   };
 }
 

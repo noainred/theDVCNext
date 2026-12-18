@@ -6,7 +6,7 @@ import { wrap, intId, notFound } from '../validate.js';
 import { vcenterList, vcenterView, serversView, computeSummary } from './compute.js';
 
 /** ?corpId= 가 있으면 그 법인 하나(범위 밖 404), 없으면 볼 수 있는 법인 전부. */
-function scopeCorps(db, user, corpIdRaw) {
+export function scopeCorps(db, user, corpIdRaw) {
   if (corpIdRaw !== undefined && corpIdRaw !== '') {
     const c = readCorpOr404(db, user, corpIdRaw);
     return [{ id: c.id, code: c.code, name: c.name }];

@@ -17,7 +17,9 @@ test('엣지 파싱 — VM 속성·호스트 이름·스냅숏 트리의 만든 
     + `<objects><obj type="VirtualMachine">vm-1</obj>${prop('name', 'web&amp;01')}${prop('runtime.powerState', 'poweredOn')}${prop('runtime.host', 'host-7')}`
     + `${prop('summary.config.template', 'false')}${prop('summary.config.numCpu', '4')}${prop('summary.config.memorySizeMB', '8192')}`
     + `${prop('summary.config.instanceUuid', '5012-abcd')}${prop('summary.guest.ipAddress', '10.0.0.5')}${prop('summary.guest.toolsRunningStatus', 'guestToolsRunning')}`
-    + `${prop('summary.storage.committed', String(50 * 1073741824))}${prop('summary.overallStatus', 'green')}${snap}</objects>`
+    + `${prop('summary.storage.committed', String(50 * 1073741824))}${prop('summary.overallStatus', 'green')}${snap}`
+    + '<propSet><name>datastore</name><val xsi:type="ArrayOfManagedObjectReference"><ManagedObjectReference type="Datastore" xsi:type="ManagedObjectReference">datastore-11</ManagedObjectReference>'
+    + '<ManagedObjectReference type="Datastore" xsi:type="ManagedObjectReference">datastore-12</ManagedObjectReference></val></propSet></objects>'
     + `<objects><obj type="VirtualMachine">vm-2</obj>${prop('name', 'db-01')}${prop('runtime.powerState', 'poweredOff')}${prop('summary.config.template', 'false')}</objects>`
     + `<objects><obj type="VirtualMachine">vm-t</obj>${prop('name', 'tpl')}${prop('summary.config.template', 'true')}</objects>`;
   const s = summarize(parseObjects(`<x>${xml}</x>`));
@@ -29,6 +31,9 @@ test('엣지 파싱 — VM 속성·호스트 이름·스냅숏 트리의 만든 
   assert.equal(w.oldestSnapshotAt, Date.parse('2026-12-01T00:00:00Z'));
   const d = s.vmList.find((v) => v.key === 'vm-2'); // instanceUuid 가 없으면 moref
   assert.deepEqual([d.power, d.host, d.cpu, d.snapshots, d.oldestSnapshotAt], ['off', null, null, 0, null]);
+  // VM 이 쓰는 데이터스토어 참조(엣지 0.9.0) — 속성이 없으면 필드 자체를 싣지 않는다(중앙은 '모름')
+  assert.deepEqual(w.datastores, ['datastore-11', 'datastore-12']);
+  assert.equal('datastores' in d, false);
   // VM 속성을 읽지 않은 수집(vms:false)은 목록 없음
   assert.equal(summarize(parseObjects(`<objects><obj type="VirtualMachine">vm-1</obj>${prop('runtime.powerState', 'poweredOn')}</objects>`)).vmList, null);
 });
@@ -44,6 +49,10 @@ test('정제 — 키 형식·중복·이름 없음은 버리고, 미래 스냅�
   assert.deepEqual(items.map((v) => v.name), ['a', 'b']);
   assert.equal(items[0].cpu, 2); assert.equal(items[0].oldestSnapshotAt, null); assert.equal(items[0].evil, undefined);
   assert.deepEqual([items[1].power, items[1].ip, items[1].tools, items[1].status, items[1].cpu], [null, null, null, null, null]);
+  // 데이터스토어 참조 — 보내지 않으면 null(모름), 형식이 틀린 참조는 버리고 공백으로 이어 저장
+  assert.equal(items[0].dsKeys, null);
+  assert.equal(sanitizeVms([{ key: 'v', name: 'v', datastores: ['datastore-1', 'bad key', 'datastore-1', 7] }], at).items[0].dsKeys, 'datastore-1');
+  assert.equal(sanitizeVms([{ key: 'v', name: 'v', datastores: [] }], at).items[0].dsKeys, '');
 });
 
 test('점검 항목 판정', () => {

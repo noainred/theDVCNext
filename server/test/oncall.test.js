@@ -29,7 +29,8 @@ test('당번 API·자동 지정', async () => {
     const ids = Object.fromEntries(t.db.prepare('SELECT id, username FROM users').all().map((u) => [u.username, u.id]));
     const base = `/api/corps/${s.kr.id}/oncall`;
     const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10); // KST 오늘
-    const body = { members: [ids.krop, ids.kradmin], shiftDays: 1, handoffTime: '00:00', timezone: 'Asia/Seoul', anchorDate: today, autoAssign: true };
+    // 교대 2일 — 오늘 00:00(KST)부터 48시간이 krop. 아래에서 '지금 + 40분' 을 쓰므로 1일 교대면 23:20 이후 실행 때 자정을 넘어 다음 당번이 잡힌다(실제로 깨졌던 시각 의존).
+    const body = { members: [ids.krop, ids.kradmin], shiftDays: 2, handoffTime: '00:00', timezone: 'Asia/Seoul', anchorDate: today, autoAssign: true };
 
     let r = await t.call(s.tok.krview, 'GET', base);
     assert.equal(r.status, 200); assert.equal(r.body.rotation, null); assert.equal(r.body.current, null); assert.deepEqual(r.body.candidates, []);

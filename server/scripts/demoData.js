@@ -123,6 +123,8 @@ export function demoDevices(names, seed, at, end = at, { outage = true } = {}) {
 }
 
 // 데모 VM 목록(합성) — vCenter 마다 같은 데이터센터 ESXi 호스트에 나눠 둔다. 몇 대는 오래된 스냅숏·Tools 꺼짐·업그레이드 필요·경보로 만든다.
+// 데모 서비스(합성) — 법인마다 둘. 이름 규칙 <법인>-<데이터센터>-<서비스>-<역할>-NN 이라 서비스 패턴 '<법인>-*-<서비스>-*' 로 묶인다.
+export const DEMO_SERVICES = [['erp', 'shop'], ['shop', 'crm'], ['mes', 'erp']];
 const ROLES = [['web', 'Ubuntu Linux (64-bit)', 2, 4096], ['app', 'Red Hat Enterprise Linux 9 (64-bit)', 4, 8192], ['db', 'Microsoft Windows Server 2022 (64-bit)', 8, 32768], ['batch', 'Rocky Linux (64-bit)', 4, 16384]];
 export function demoVms(names, seed, at) {
   const out = {};
@@ -131,13 +133,21 @@ export function demoVms(names, seed, at) {
     const mh = maintHostOf(names, seed);
     const hosts = names.filter((n) => n.startsWith(`${prefix}-esx-`) && n !== mh); // 유지보수 모드 호스트에는 VM 을 두지 않는다(DRS 가 옮긴 상태)
     const vms = [];
+    const [svcA, svcB] = DEMO_SERVICES[seed] || ['app', 'web'];
     for (let i = 0; i < 28; i += 1) {
       const [role, os, cpu, mem] = ROLES[i % ROLES.length];
       const r = rnd(seed * 97 + i);
       const off = i % 11 === 7;
+      // 앞 16대 = 첫 서비스, 다음 8대 = 둘째 서비스, 마지막 4대 = 운영 도구(서비스 미지정 — '서비스로 만들기' 후보)
+      const svc = i < 16 ? svcA : i < 24 ? svcB : 'ops';
+      const n = i < 16 ? Math.floor(i / ROLES.length) + 1 : i < 24 ? Math.floor((i - 16) / ROLES.length) + 1 : i - 23;
+      // 첫 법인 첫 vCenter 의 둘째 서비스 web 은 모두 같은 호스트에 — '한 호스트에 몰림' 경고를 바로 볼 수 있게
+      const host = !hosts.length ? null : seed === 0 && vi === 0 && svc === svcB && role === 'web' ? hosts[1] : hosts[i % hosts.length];
+      // 쓰는 데이터스토어(엣지 0.9.0 모양) — 첫 법인 첫 vCenter 의 db 는 거의 찬 로컬 데이터스토어도 쓴다
+      const datastores = [`datastore-${seed}${vi}${i % 3}`, ...(seed === 0 && vi === 0 && role === 'db' ? [`datastore-${seed}${vi}3`] : [])];
       vms.push({
-        key: `${vc}-${String(i).padStart(3, '0')}`, name: `${prefix}-${role}-${String(Math.floor(i / ROLES.length) + 1).padStart(2, '0')}`,
-        power: off ? 'off' : 'on', host: hosts.length ? hosts[i % hosts.length] : null, cpu, memMb: mem, guestOs: os,
+        key: `${vc}-${String(i).padStart(3, '0')}`, name: `${prefix}-${svc}-${svc === 'ops' ? (i % 2 ? 'log' : 'mon') : role}-${String(n).padStart(2, '0')}`, datastores,
+        power: off ? 'off' : 'on', host, cpu, memMb: mem, guestOs: os,
         ip: off ? null : `10.${seed + 1}.${100 + vi * 10 + (i % 4)}.${20 + i}`,
         tools: off ? 'guestToolsNotRunning' : i % 9 === 4 ? 'guestToolsNotRunning' : 'guestToolsRunning',
         toolsVersion: i % 7 === 3 ? 'guestToolsNeedUpgrade' : 'guestToolsCurrent',

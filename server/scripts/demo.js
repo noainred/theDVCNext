@@ -8,7 +8,7 @@ import { openDb } from '../src/db.js';
 import { createApp } from '../src/app.js';
 import { ensureInitialAdmin } from '../src/bootstrap.js';
 import { refreshInsights } from '../src/insight/insights.js';
-import { demoDevices, demoVms } from './demoData.js';
+import { demoDevices, demoVms, DEMO_SERVICES } from './demoData.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dbFile = process.env.DB_FILE || path.resolve(here, '../data/dvc.db');
@@ -48,6 +48,13 @@ function lifecycleOf(type, ci, di, i) {
   if (type === 'esxi_host') return { warrantyUntil: ymdAfter(300 + ci * 40 + i * 11), ...(di === 1 && i === 6 ? { eolDate: ymdAfter(70 + ci * 3) } : {}) };
   return {};
 }
+// 서비스 태그(합성) — 서버 01 은 첫 서비스의 DB 서버(물리), 스토리지 01 은 첫 서비스 저장소. VM 과 물리 장비가 한 서비스에 섞이게.
+function serviceTagsOf(type, ci, i) {
+  const [svcA] = DEMO_SERVICES[ci];
+  if (type === 'server' && i === 1) return [`service:${svcA}`, 'role:db'];
+  if (type === 'storage' && i === 1) return [`service:${svcA}`, 'role:storage'];
+  return [];
+}
 const agents = [];
 for (const c of CORPS) {
   const corp = await call(admin, 'POST', '/api/corps', { code: c.code, name: c.name, country: c.country, region: c.region });
@@ -63,12 +70,17 @@ for (const c of CORPS) {
         const name = `${lc}-${dc.code.toLowerCase()}-${short}-${String(i).padStart(2, '0')}`;
         await call(tok, 'POST', `/api/corps/${corp.id}/devices`, {
           datacenterId: dc.id, type, name, mgmtAddress: `10.${CORPS.indexOf(c) + 1}.${di}.${names.length + 10}`,
-          vendor: type === 'network' ? 'Arista' : type === 'storage' ? 'Dell EMC' : 'Dell', tags: [`env:${i % 3 ? 'prod' : 'dev'}`, `dc:${dc.code.toLowerCase()}`],
+          vendor: type === 'network' ? 'Arista' : type === 'storage' ? 'Dell EMC' : 'Dell',
+          tags: [`env:${i % 3 ? 'prod' : 'dev'}`, `dc:${dc.code.toLowerCase()}`, ...serviceTagsOf(type, CORPS.indexOf(c), i)],
           ...lifecycleOf(type, CORPS.indexOf(c), di, i),
         });
         names.push(name);
       }
     }
+  }
+  // 서비스(합성) — 법인 관리자가 만든다. 첫 서비스는 핵심 등급.
+  for (const [si, key] of DEMO_SERVICES[CORPS.indexOf(c)].entries()) {
+    await call(tok, 'POST', '/api/services', { corpId: corp.id, name: key.toUpperCase(), key, tier: si === 0 ? 1 : 2, owner: `${c.code} ${key.toUpperCase()} 운영팀`, vmPatterns: [`${lc}-*-${key}-*`] });
   }
   const agent = await call(admin, 'POST', `/api/corps/${corp.id}/agents`, { name: `${c.code}-edge` });
   agents.push({ token: agent.token, names, seed: CORPS.indexOf(c) });

@@ -30,7 +30,7 @@ const daysUntil = (ymd, at) => {
 };
 
 /** 법인마다 '장비 상태 판정기' — 감시 정책(태그 범위 포함)의 보고 끊김 기준으로 up/down/stale/unreported. */
-function healthOf(db, corps, at) {
+export function healthOf(db, corps, at) {
   const all = listPolicies(db);
   const byCorp = new Map(corps.map((c) => [c.id, { resolve: monitoringFor(policiesForCorp(db, c.id, all)), statuses: loadStatusMap(db, c.id) }]));
   return (corpId, deviceId, tagsCol) => {
@@ -207,7 +207,7 @@ export function serversView(db, corps, at = Date.now(), { datacenterId = null } 
 
 /** 머리 요약 — 탭 수와 숫자 칸. */
 export function computeSummary(db, corps, at = Date.now()) {
-  if (!corps.length) return { vcenters: 0, clusters: 0, clusterIssues: 0, hosts: 0, maintHosts: 0, vms: 0, vmsOn: 0, servers: 0, esxi: 0, hwIssues: 0 };
+  if (!corps.length) return { vcenters: 0, clusters: 0, clusterIssues: 0, hosts: 0, maintHosts: 0, vms: 0, vmsOn: 0, servers: 0, esxi: 0, hwIssues: 0, services: 0 };
   const q = (sql) => db.prepare(sql).get(ids(corps));
   const dev = q(`SELECT SUM(type = 'vcenter') AS vc, SUM(type = 'esxi_host') AS esxi, SUM(type IN ('esxi_host', 'server')) AS servers FROM devices
     WHERE status != 'retired' AND corp_id IN (SELECT value FROM json_each(?))`);
@@ -217,10 +217,11 @@ export function computeSummary(db, corps, at = Date.now()) {
     WHERE v.status != 'retired' AND c.corp_id IN (SELECT value FROM json_each(?))`);
   const hw = q(`SELECT COUNT(*) AS n FROM device_hardware h JOIN devices d ON d.id = h.device_id
     WHERE d.status != 'retired' AND d.type IN ('esxi_host', 'server') AND h.health IN ('warning', 'critical') AND d.corp_id IN (SELECT value FROM json_each(?))`);
+  const svc = q('SELECT COUNT(*) AS n FROM services WHERE corp_id IN (SELECT value FROM json_each(?))');
   let maint = 0;
   for (const m of maintCountsByCorp(db, corps.map((c) => c.id), at, getAlerting(db)).values()) maint += m.hosts;
   return {
     vcenters: dev.vc || 0, clusters: cl.n || 0, clusterIssues: cl.issues || 0, hosts: cl.hosts || 0, maintHosts: maint,
-    vms: vm.n || 0, vmsOn: vm.on_n || 0, servers: dev.servers || 0, esxi: dev.esxi || 0, hwIssues: hw.n || 0,
+    vms: vm.n || 0, vmsOn: vm.on_n || 0, servers: dev.servers || 0, esxi: dev.esxi || 0, hwIssues: hw.n || 0, services: svc.n || 0,
   };
 }

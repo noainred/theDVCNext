@@ -83,6 +83,9 @@ CENTRAL_URL=https://dvc.example.com AGENT_TOKEN=dvce_xxx node edge/agent.js
 - **클러스터 과할당**(엣지 0.8.0): 클러스터 호스트마다 물리 코어 수(`summary.hardware.numCpuCores`)를 `cores` 로 함께 싣습니다. 중앙은 VM 목록의 켜진 VM vCPU·메모리와
   맞춰 vCPU:pCPU 와 메모리 할당률을 계산합니다. 따로 켤 설정은 없습니다(0.7.0 이하 엣지는 코어가 없어 vCPU 비율이 '—').
 
+- **VM 데이터스토어**(엣지 0.9.0): VM 목록에 VM 이 쓰는 데이터스토어 참조(`datastore` — `datastore-NN`, VM 당 16개까지)를 `datastores` 로 싣습니다.
+  중앙은 데이터스토어 보고의 key 와 맞춰 컴퓨팅 › 서비스 상세의 '저장소' 열과 '가득 찬 데이터스토어에 있는 VM' 경고를 만듭니다(0.8.0 이하 엣지는 그 열이 비어 보임).
+
 vCenter 에 없는 장비는 관리 주소 TCP 도달 여부로 판단합니다. 그 밖의 지표는 `METRICS_FILE` 로 넘길 수 있습니다.
 
 ## 서버 하드웨어 수집(Redfish)

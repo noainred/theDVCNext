@@ -1,0 +1,190 @@
+// 서비스 API — 컴퓨팅 › 서비스.
+//   GET    /api/services?corpId=     목록(나쁜 순) + 서비스 미지정 VM 묶음 후보 + 쓸 수 있는 법인
+//   GET    /api/services/:id         상세(역할 · 실행 위치 · 저장소 · 살펴볼 것 · 직접 지정)
+//   POST   /api/services/preview     저장 전 미리보기 { corpId, id?, key?, vmPatterns } — 조회 권한만 있으면 된다(저장하지 않음)
+//   POST   /api/services · PATCH/DELETE /api/services/:id
+//   쓰기는 그 법인 관리자·운영자(canManageDevices — 장비 쓰기와 같은 범위, 중앙 역할만으로는 쓰기 없음). 볼 수 없는 법인 것은 404, 보기만 되면 403.
+import express from 'express';
+import { requireAuth, canReadCorp, canManageDevices } from '../auth/access.js';
+import { audit } from '../audit.js';
+import { now, tx } from '../db.js';
+import { wrap, bad, notFound, forbidden, conflict, reqStr, optStr, intId, mapUnique } from '../validate.js';
+import { readCorpOr404 } from '../routes/corps.js';
+import { scopeCorps } from '../compute/routes.js';
+import {
+  buildServices, summarize, byBadness, suggestGroups, previewPatterns, cleanPattern, parsePatterns,
+  TIERS, KEY_RE, MAX_PATTERNS, MAX_PINS, MAX_SERVICES_PER_CORP,
+} from './services.js';
+
+/** 이름 → 키 후보(영문 소문자·숫자·_ . -). 한글뿐이면 빈 문자열. 정규식 반복 없이 한 글자씩. */
+export function slugOf(name) {
+  let out = '';
+  for (const ch of String(name || '').toLowerCase()) {
+    if (/[a-z0-9_.]/.test(ch)) out += ch;
+    else if (out && !out.endsWith('-')) out += '-';
+    if (out.length >= 40) break;
+  }
+  while (out.endsWith('-') || out.endsWith('.') || out.endsWith('_')) out = out.slice(0, -1);
+  return KEY_RE.test(out) ? out : '';
+}
+
+function patternsOf(v) {
+  if (!Array.isArray(v)) throw bad('vmPatterns 는 배열이어야 합니다.');
+  if (v.length > MAX_PATTERNS) throw bad(`VM 이름 패턴은 ${MAX_PATTERNS}개까지입니다.`);
+  const out = [];
+  for (const p of v) {
+    if (typeof p === 'string' && !p.trim()) continue;
+    const c = cleanPattern(p);
+    if (!c) throw bad(`VM 이름 패턴 '${String(p).slice(0, 40)}' 이 올바르지 않습니다 — 1~100자, * 를 뺀 글자 2개 이상.`);
+    if (!out.some((x) => x.toLowerCase() === c.toLowerCase())) out.push(c);
+  }
+  return out;
+}
+function pinNamesOf(v) {
+  if (!Array.isArray(v)) throw bad('pinNames 는 배열이어야 합니다.');
+  const out = [...new Set(v.filter((x) => typeof x === 'string').map((x) => x.trim()).filter(Boolean))];
+  if (out.length > MAX_PINS) throw bad(`직접 지정은 ${MAX_PINS}대까지입니다.`);
+  if (out.some((x) => x.length > 200)) throw bad('VM 이름이 너무 깁니다.');
+  return out;
+}
+function tierOf(v) {
+  const n = Number(v);
+  if (![1, 2, 3].includes(n)) throw bad('tier 는 1(핵심)·2(중요)·3(일반) 중 하나여야 합니다.');
+  return n;
+}
+
+/** 입력 검증 — cur 가 있으면 보낸 필드만 바꾼다. 알 수 없는 필드는 버린다. */
+export function serviceInput(b, cur) {
+  const has = (k) => b[k] !== undefined;
+  const name = has('name') || !cur ? reqStr(b.name, 60, 'name') : cur.name;
+  let key = cur ? cur.key : '';
+  if (has('key') && b.key !== '') {
+    key = typeof b.key === 'string' ? b.key.trim().toLowerCase() : '';
+    if (!KEY_RE.test(key)) throw bad('key 는 영문 소문자·숫자·_ . - 로 1~40자여야 합니다(장비 태그 service:<key> 로 씁니다).');
+  } else if (!cur) {
+    key = slugOf(name);
+    if (!key) throw bad('이름에 영문이 없어 key 를 만들 수 없습니다 — key 를 정해 주세요(예: erp).');
+  }
+  return {
+    name, key,
+    tier: has('tier') ? tierOf(b.tier) : cur ? cur.tier : 2,
+    owner: has('owner') ? optStr(b.owner, 60, 'owner') : cur ? cur.owner : '',
+    note: has('note') ? optStr(b.note, 500, 'note') : cur ? cur.note : '',
+    patterns: has('vmPatterns') ? patternsOf(b.vmPatterns) : cur ? parsePatterns(cur.vm_patterns) : [],
+    pinNames: has('pinNames') ? pinNamesOf(b.pinNames) : null, // null = 그대로 둠
+  };
+}
+
+/** VM 이름 → 그 법인 VM(같은 이름이 여러 vCenter 에 있으면 모두). 없는 이름이 있으면 400. */
+function resolvePins(db, corpId, names) {
+  if (!names.length) return [];
+  const rows = db.prepare(`SELECT v.vcenter_id, v.vm_key, v.name FROM vms v JOIN devices d ON d.id = v.vcenter_id
+    WHERE v.corp_id = ? AND d.status != 'retired' AND v.name IN (SELECT value FROM json_each(?))`).all(corpId, JSON.stringify(names));
+  const found = new Set(rows.map((r) => r.name));
+  const missing = names.filter((n) => !found.has(n));
+  if (missing.length) throw bad(`이 법인 VM 목록에 없는 이름: ${missing.slice(0, 5).join(', ')}${missing.length > 5 ? ` 외 ${missing.length - 5}개` : ''}`);
+  return rows;
+}
+function savePins(db, serviceId, corpId, rows) {
+  db.prepare('DELETE FROM service_pins WHERE service_id = ?').run(serviceId);
+  const ins = db.prepare(`INSERT INTO service_pins (vcenter_id, vm_key, service_id, corp_id, name) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT (vcenter_id, vm_key) DO UPDATE SET service_id = excluded.service_id, name = excluded.name`);
+  for (const r of rows) ins.run(r.vcenter_id, r.vm_key, serviceId, corpId, r.name);
+}
+function pinsOf(db, serviceId) {
+  return db.prepare(`SELECT p.name, v.vm_key IS NOT NULL AS present FROM service_pins p LEFT JOIN vms v ON v.vcenter_id = p.vcenter_id AND v.vm_key = p.vm_key
+    WHERE p.service_id = ? ORDER BY p.name`).all(serviceId).map((r) => ({ name: r.name, present: r.present === 1 }));
+}
+
+/** 서비스 행 — 볼 수 없으면 404, writable 이면 쓰기 권한까지(없으면 403). */
+function serviceOr404(db, user, idRaw, writable = false) {
+  const row = db.prepare('SELECT * FROM services WHERE id = ?').get(intId(idRaw, 'id'));
+  if (!row || !canReadCorp(user, row.corp_id)) throw notFound('service');
+  if (writable && !canManageDevices(user, row.corp_id)) throw forbidden('서비스는 그 법인 관리자·운영자만 고칠 수 있습니다.');
+  return row;
+}
+
+export function serviceRouter(db) {
+  const r = express.Router();
+  r.use(requireAuth);
+
+  r.get('/services', wrap((req, res) => {
+    const corps = scopeCorps(db, req.user, req.query.corpId);
+    const { services, unassigned, totalVms } = buildServices(db, corps);
+    const corpCode = new Map(corps.map((c) => [c.id, c.code]));
+    const deviceIds = new Set();
+    for (const s of services) for (const role of s.roles) for (const d of role.devices) deviceIds.add(d.id);
+    res.json({
+      services: services.map(summarize).sort(byBadness),
+      unassigned: suggestGroups(unassigned, corpCode),
+      totals: { services: services.length, vms: totalVms, vmsAssigned: totalVms - unassigned.length, devices: deviceIds.size, bad: services.filter((s) => s.status === 'bad').length, warn: services.filter((s) => s.status === 'warn').length },
+      writableCorps: corps.filter((c) => canManageDevices(req.user, c.id)).map((c) => ({ id: c.id, code: c.code })),
+      tiers: TIERS,
+    });
+  }));
+
+  r.get('/services/:id(\\d+)', wrap((req, res) => {
+    const row = serviceOr404(db, req.user, req.params.id);
+    const corp = db.prepare('SELECT id, code, name FROM corporations WHERE id = ?').get(row.corp_id);
+    const svc = buildServices(db, [corp], Date.now(), { onlyId: row.id }).services[0];
+    res.json({ service: svc, pins: pinsOf(db, row.id), canWrite: canManageDevices(req.user, row.corp_id), tiers: TIERS });
+  }));
+
+  r.post('/services/preview', wrap((req, res) => {
+    const b = req.body || {};
+    const corp = readCorpOr404(db, req.user, b.corpId);
+    let id = null;
+    if (b.id !== undefined && b.id !== null) {
+      const row = serviceOr404(db, req.user, b.id);
+      if (row.corp_id !== corp.id) throw notFound('service');
+      id = row.id;
+    }
+    const key = typeof b.key === 'string' && KEY_RE.test(b.key.trim().toLowerCase()) ? b.key.trim().toLowerCase() : '';
+    res.json(previewPatterns(db, corp.id, { id, key, patterns: patternsOf(b.vmPatterns ?? []) }));
+  }));
+
+  r.post('/services', wrap((req, res) => {
+    const b = req.body || {};
+    const corp = readCorpOr404(db, req.user, b.corpId);
+    if (!canManageDevices(req.user, corp.id)) throw forbidden('서비스는 그 법인 관리자·운영자만 만들 수 있습니다.');
+    const x = serviceInput(b, null);
+    const n = db.prepare('SELECT COUNT(*) AS n FROM services WHERE corp_id = ?').get(corp.id).n;
+    if (n >= MAX_SERVICES_PER_CORP) throw conflict(`서비스는 법인당 ${MAX_SERVICES_PER_CORP}개까지입니다.`);
+    const pins = x.pinNames ? resolvePins(db, corp.id, x.pinNames) : [];
+    let id;
+    try {
+      id = tx(db, () => {
+        const t = now();
+        const newId = Number(db.prepare(`INSERT INTO services (corp_id, key, name, tier, owner, note, vm_patterns, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .run(corp.id, x.key, x.name, x.tier, x.owner, x.note, JSON.stringify(x.patterns), req.user.id, t, t).lastInsertRowid);
+        if (pins.length) savePins(db, newId, corp.id, pins);
+        return newId;
+      });
+    } catch (e) { mapUnique(e, `이 법인에 key '${x.key}' 인 서비스가 이미 있습니다.`); }
+    audit(db, req.user, 'service.create', { corpId: corp.id, target: x.name, detail: { key: x.key, patterns: x.patterns, pins: pins.length } });
+    res.status(201).json({ id });
+  }));
+
+  r.patch('/services/:id(\\d+)', wrap((req, res) => {
+    const row = serviceOr404(db, req.user, req.params.id, true);
+    const x = serviceInput(req.body || {}, row);
+    const pins = x.pinNames ? resolvePins(db, row.corp_id, x.pinNames) : null;
+    try {
+      tx(db, () => {
+        db.prepare('UPDATE services SET key = ?, name = ?, tier = ?, owner = ?, note = ?, vm_patterns = ?, updated_at = ? WHERE id = ?')
+          .run(x.key, x.name, x.tier, x.owner, x.note, JSON.stringify(x.patterns), now(), row.id);
+        if (pins) savePins(db, row.id, row.corp_id, pins);
+      });
+    } catch (e) { mapUnique(e, `이 법인에 key '${x.key}' 인 서비스가 이미 있습니다.`); }
+    audit(db, req.user, 'service.update', { corpId: row.corp_id, target: x.name, detail: { key: x.key, patterns: x.patterns, ...(pins ? { pins: pins.length } : {}) } });
+    res.json({ ok: true });
+  }));
+
+  r.delete('/services/:id(\\d+)', wrap((req, res) => {
+    const row = serviceOr404(db, req.user, req.params.id, true);
+    db.prepare('DELETE FROM services WHERE id = ?').run(row.id); // 직접 지정은 ON DELETE CASCADE
+    audit(db, req.user, 'service.delete', { corpId: row.corp_id, target: row.name, detail: { key: row.key } });
+    res.json({ ok: true });
+  }));
+  return r;
+}
