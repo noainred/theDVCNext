@@ -3,7 +3,7 @@
 // 정책 종류(type)
 //   naming          : rules = { pattern: '^KR-[A-Z0-9-]+$', deviceTypes?: [...] }  장비 이름 규칙
 //   required_fields : rules = { fields: ['serial','model',...], tagKeys?: ['env',...], deviceTypes?: [...] } 필수 입력 항목·필수 태그 키
-//   monitoring      : rules = { pollIntervalSec, thresholds: { cpu, memory, disk, ready(%), latency(ms), certDays(일), portErrors(건/수집 1회) }, forMinutes?, tagFilter? }  법인에 배포하는 감시 설정
+//   monitoring      : rules = { pollIntervalSec, thresholds: { cpu, memory, disk, ready(%), latency(ms), certDays(일), fullDays(일), portErrors(건/수집 1회) }, forMinutes?, tagFilter? }  법인에 배포하는 감시 설정
 //                     forMinutes: 조건이 그만큼 이어져야 이벤트를 연다(깜빡임 억제). tagFilter: 그 태그 장비에만 적용(임계치·지속 시간만 — 주기는 법인 단위)
 //
 // enforcement
@@ -84,6 +84,12 @@ export function normalizeRules(type, rules) {
       const v = Number(th.certDays);
       if (!Number.isInteger(v) || v < 0 || v > 365) return { error: '인증서 만료 경고(certDays)는 0~365일 정수입니다(0 = 끔).' };
       thresholds.certDays = v;
+    }
+    // 용량 가득 참 예고 — 예측상 디스크·메모리가 이 날수 안에 100% 가 되면 이벤트. 0~90 정수, 0 = 끔(지정하지 않으면 7일).
+    if (th.fullDays !== undefined && th.fullDays !== null && th.fullDays !== '') {
+      const v = Number(th.fullDays);
+      if (!Number.isInteger(v) || v < 0 || v > 90) return { error: '용량 가득 참 예고(fullDays)는 0~90일 정수입니다(0 = 끔).' };
+      thresholds.fullDays = v;
     }
     // 스위치 포트 오류 증가(직전 수집 이후 합계) — 1~1e9 정수. 지정하지 않으면 오류 증가로는 이벤트를 열지 않는다.
     if (th.portErrors !== undefined && th.portErrors !== null && th.portErrors !== '') {

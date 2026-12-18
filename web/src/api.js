@@ -36,13 +36,14 @@ export const LABEL = {
 };
 export const label = (k) => LABEL[k] || k;
 /** 이벤트 값의 단위 — 서버 notify.valueUnit 과 같다. */
-export const valueUnit = (kind) => (kind === 'breach:latency' ? 'ms' : kind === 'cert' ? '일' : kind === 'port' || kind === 'check' ? '개' : kind === 'port_errors' || kind === 'log' ? '건' : '%');
+export const valueUnit = (kind) => (kind === 'breach:latency' ? 'ms' : kind === 'cert' || kind === 'forecast' ? '일' : kind === 'port' || kind === 'check' ? '개' : kind === 'port_errors' || kind === 'log' ? '건' : '%');
 /** 이벤트 값 표기 — 인증서는 '남은 N일 / 경고 M일'. */
 export function eventValueText(e) {
   if (e.value == null) return '—';
   const u = valueUnit(e.kind);
   const v = Math.round(e.value * 10) / 10;
   if (e.kind === 'cert') return v < 0 ? `${-v}일 지남` : `${v}일 남음${e.threshold != null ? ` / 경고 ${e.threshold}일` : ''}`;
+  if (e.kind === 'forecast') return `${v}일 뒤 가득 참${e.threshold != null ? ` / 예고 ${e.threshold}일` : ''}`;
   return `${v}${u}${e.threshold != null ? ` / ${e.threshold}${u}` : ''}`;
 }
 export const fmtTime = (ms) => (ms ? new Date(ms).toLocaleString('ko-KR') : '—');
