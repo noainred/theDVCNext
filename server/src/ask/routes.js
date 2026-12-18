@@ -33,6 +33,7 @@ import { getAlerting } from '../settings.js';
 import { buildServices, summarize, byBadness } from '../service/services.js';
 import { serviceSlos } from '../service/slo.js';
 import { reclaimView } from '../capacity/reclaim.js';
+import { rightsizeView } from '../capacity/rightsize.js';
 import { listVmChanges, KINDS as VM_CHANGE_KINDS } from '../vms/changes.js';
 
 const SHOW = 200;
@@ -295,8 +296,8 @@ export function josa(word, a, b) {
   return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? a : b;
 }
 
-const NOUN = { devices: '장비', violations: '정책 위반 장비', events: '이벤트', incidents: '사건', anomalies: '평소와 다른 지표', forecasts: '용량 예측', certs: '인증서', lifecycle: '보증·EOL 장비', changes: '구성 변경', baselines: '버전 기준 미달', slos: 'SLO 결과', storage: '스토리지', ports: '스위치', checks: '서비스 점검', vms: '가상 머신', datastores: '데이터스토어', clusters: '클러스터', maint: '유지보수 모드 호스트', vcalarms: 'vCenter 경보', services: '서비스', reclaim: '여유 호스트가 있는 클러스터', vmchanges: 'VM 변경' };
-const UNIT = { devices: '대', violations: '대', events: '건', incidents: '건', anomalies: '건', forecasts: '건', certs: '건', lifecycle: '대', changes: '건', baselines: '건', slos: '건', storage: '대', ports: '대', checks: '개', vms: '대', datastores: '곳', clusters: '곳', maint: '대', vcalarms: '건', services: '개', reclaim: '곳', vmchanges: '건' };
+const NOUN = { devices: '장비', violations: '정책 위반 장비', events: '이벤트', incidents: '사건', anomalies: '평소와 다른 지표', forecasts: '용량 예측', certs: '인증서', lifecycle: '보증·EOL 장비', changes: '구성 변경', baselines: '버전 기준 미달', slos: 'SLO 결과', storage: '스토리지', ports: '스위치', checks: '서비스 점검', vms: '가상 머신', datastores: '데이터스토어', clusters: '클러스터', maint: '유지보수 모드 호스트', vcalarms: 'vCenter 경보', services: '서비스', reclaim: '여유 호스트가 있는 클러스터', vmchanges: 'VM 변경', rightsize: '크기를 맞출 VM' };
+const UNIT = { devices: '대', violations: '대', events: '건', incidents: '건', anomalies: '건', forecasts: '건', certs: '건', lifecycle: '대', changes: '건', baselines: '건', slos: '건', storage: '대', ports: '대', checks: '개', vms: '대', datastores: '곳', clusters: '곳', maint: '대', vcalarms: '건', services: '개', reclaim: '곳', vmchanges: '건', rightsize: '대' };
 
 export function answer(db, user, q, at = Date.now()) {
   const scope = scopeOf(db, user);
@@ -323,6 +324,15 @@ export function answer(db, user, q, at = Date.now()) {
     const r = listVmChanges(db, corps.map((c) => c.id), { since: p.since ?? at - 7 * 86400000, until: p.until, kind: p.vmChangeKind, q: p.names?.[0] || null, datacenterIds: p.dcIds, limit: SHOW }, at);
     rows = r.rows.map((x) => ({ ...x, corpCode: code.get(x.corpId) || '' })); total = r.counts[p.vmChangeKind] ?? (p.vmChangeKind ? 0 : r.total);
     extra = { counts: r.counts, kinds: VM_CHANGE_KINDS, defaultPeriod: p.since === null };
+  } else if (p.topic === 'rightsize') {
+    // 이름 조각은 VM 이름이나 서비스 이름에 들어 있으면 맞음(조각 중 하나라도). 데이터센터는 VM 이 놓인 호스트가 아니라 vCenter 의 데이터센터로 거른다.
+    const r = rightsizeView(db, corps, at, { top: 100000 });
+    const dcOfVc = p.dcIds.length ? new Map(db.prepare("SELECT id, datacenter_id FROM devices WHERE type = 'vcenter' AND corp_id IN (SELECT value FROM json_each(?))").all(JSON.stringify(corps.map((c) => c.id))).map((d) => [d.id, d.datacenter_id])) : null;
+    const names = (p.names || []).map((n) => n.toLowerCase());
+    const all = (p.rsMode === 'under' ? r.under : r.over).filter((x) => (!dcOfVc || p.dcIds.includes(dcOfVc.get(x.vcenterId)))
+      && (!names.length || names.some((n) => x.name.toLowerCase().includes(n) || (x.service?.name || '').toLowerCase().includes(n))));
+    rows = all.slice(0, SHOW); total = all.length;
+    extra = { rsMode: p.rsMode, totals: r.totals, thresholds: r.thresholds };
   } else if (p.topic === 'reclaim') {
     const all = reclaimView(db, corps, at).clusters;
     rows = all.slice(0, SHOW); total = all.length;

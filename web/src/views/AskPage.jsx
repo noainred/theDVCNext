@@ -17,11 +17,12 @@ import { ClusterTable } from '../components/Clusters.jsx';
 import { MaintTable } from '../components/MaintHosts.jsx';
 import { AlarmTable } from '../components/VcAlarms.jsx';
 import { SpareClusters } from './CapacityPage.jsx';
+import { RightsizeTable } from '../components/Rightsize.jsx';
 import { ChangeList } from '../components/VmChanges.jsx';
 
 const EXAMPLES = [
   'CPU 80% 넘는 ESXi 몇 대?', '보고 끊긴 장비', '어제 장애 이벤트', '열린 사건', '메모리 상위 10',
-  '디스크 가득 찰 장비', '평소와 다른 장비', '정책 위반 서버', 'env:prod 장애 장비', '인증서 만료 임박', '보증·EOL 임박 장비', '최근 30일 구성 변경', '버전 기준 미달 ESXi', 'SLO 어때', '스토리지 용량', 'err-disabled 포트', '서비스 점검 실패', '스냅숏 오래된 VM', 'Tools 꺼진 VM', 'N+1 부족 클러스터', '가득 찰 데이터스토어', '오래된 유지보수 모드 호스트', '확인 안 된 vCenter 경보', '문제 있는 서비스', '여유 호스트', '서비스 SLO', '어제 옮긴 VM',
+  '디스크 가득 찰 장비', '평소와 다른 장비', '정책 위반 서버', 'env:prod 장애 장비', '인증서 만료 임박', '보증·EOL 임박 장비', '최근 30일 구성 변경', '버전 기준 미달 ESXi', 'SLO 어때', '스토리지 용량', 'err-disabled 포트', '서비스 점검 실패', '스냅숏 오래된 VM', 'Tools 꺼진 VM', 'N+1 부족 클러스터', '가득 찰 데이터스토어', '오래된 유지보수 모드 호스트', '확인 안 된 vCenter 경보', '문제 있는 서비스', '여유 호스트', '서비스 SLO', '어제 옮긴 VM', '과하게 잡힌 VM',
 ];
 const pct = (v) => (v === null || v === undefined ? '—' : `${Math.round(v * 10) / 10}%`);
 const num = (v, u) => (v === null || v === undefined ? '—' : `${Math.round(v)}${u}`);
@@ -210,7 +211,7 @@ export default function AskPage({ q }) {
   return (
     <>
       <div className="head"><div><h2>질문</h2>
-      <p className="sub muted">포탈 안에서 규칙으로 해석합니다(외부로 보내지 않음). 법인·데이터센터 코드, 장비 종류, 상태(장애·보고 끊김·임계 초과·하드웨어 이상), 지표 조건(CPU 80% 이상), 태그(env:prod), 기간(오늘·어제·지난 3시간), 개수·상위 N, 주제(인증서·보증·EOL·구성 변경·버전 기준 미달·SLO·스토리지 용량·스위치 포트·서비스 점검·가상 머신·데이터스토어·클러스터 N+1·과할당·유지보수 모드 호스트·vCenter 경보·서비스·서비스 SLO·여유 호스트·VM 변경)를 알아듣습니다.</p></div></div>
+      <p className="sub muted">포탈 안에서 규칙으로 해석합니다(외부로 보내지 않음). 법인·데이터센터 코드, 장비 종류, 상태(장애·보고 끊김·임계 초과·하드웨어 이상), 지표 조건(CPU 80% 이상), 태그(env:prod), 기간(오늘·어제·지난 3시간), 개수·상위 N, 주제(인증서·보증·EOL·구성 변경·버전 기준 미달·SLO·스토리지 용량·스위치 포트·서비스 점검·가상 머신·데이터스토어·클러스터 N+1·과할당·유지보수 모드 호스트·vCenter 경보·서비스·서비스 SLO·여유 호스트·VM 변경·VM 크기 맞추기)를 알아듣습니다.</p></div></div>
       <div className="asklarge"><AskBox initial={q} /></div>
       <div className="chips ask-examples">{EXAMPLES.map((x) => <a key={x} className="chip" href={`#/ask?q=${encodeURIComponent(x)}`}>{x}</a>)}</div>
       <ErrorBox error={error} />
@@ -244,6 +245,13 @@ export default function AskPage({ q }) {
               {d.topic === 'reclaim' && <><SpareClusters rows={d.rows} /><p className="muted small">지난 7일 최대 사용량으로, 작은 호스트부터 빼도 N+1 사용률 80% 이하인 만큼의 추정입니다. HA 예약·DRS 규칙·라이선스는 보지 않습니다. <a href="#/capacity">용량 화면</a></p></>}
               {d.topic === 'vcalarms' && <AlarmTable rows={d.rows} showVcenter />}
               {d.topic === 'services' && <ServiceRows rows={d.rows} />}
+              {d.topic === 'rightsize' && (
+                <>
+                  {d.rows.length > 0 && <RightsizeTable rows={d.rows} mode={d.rsMode} high={d.thresholds.high} limit={50} />}
+                  <p className="muted small">켜진 VM 의 최근 {d.thresholds.days}일 사용률 표본(엣지 0.10.0 이상)으로 본 추정입니다 — 판단한 VM {d.totals.judged}대 · 표본 부족 {d.totals.noData}대.
+                    {d.rsMode === 'under' ? ' 늘릴 VM 을 물었습니다(줄일 VM 은 ‘과하게 잡힌 VM’).' : ' 줄일 VM 을 물었습니다(늘릴 VM 은 ‘모자란 VM’).'} 포탈은 vCenter 에 아무것도 바꾸지 않습니다. <a href="#/capacity">용량 › VM 크기 맞추기</a></p>
+                </>
+              )}
               {d.topic === 'vmchanges' && (
                 <>
                   {d.rows.length > 0 && <ChangeList rows={d.rows} />}

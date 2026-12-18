@@ -21,6 +21,23 @@ export function sizeText(cpu, memGb, v) {
 const VmLink = ({ r }) => <a href={`#/compute/vm${qs({ vc: r.vcenterId, key: r.key })}`}>{r.name}</a>;
 const SvcCell = ({ r }) => (r.service ? <a href={`#/compute/services${qs({ svc: r.service.id })}`}>{r.service.name}</a> : <span className="muted">—</span>);
 
+/** 과하게 잡힌 VM(mode 'over') · 모자란 VM('under') 표 — 용량 카드·질문이 함께 쓴다. */
+export function RightsizeTable({ rows, mode, high, limit = 15 }) {
+  return (
+    <Table rows={rows} rowKey={(r) => `${r.vcenterId}|${r.key}`} limit={limit} columns={[
+      { key: 'name', title: 'VM', render: (r) => <VmLink r={r} /> },
+      { key: 'corpCode', title: '법인' },
+      { key: 'service', title: '서비스', sort: (r) => r.service?.name || '', render: (r) => <SvcCell r={r} /> },
+      mode === 'under'
+        ? { key: 'hotDays', title: `${high}% 넘은 날`, render: (r) => <b className="warn-text-inline">{r.hotDays}일</b> }
+        : { key: 'now', title: '지금', sort: (r) => r.cpu, render: (r) => `${r.cpu ?? '—'} vCPU · ${gbOf(r.memGb)}` },
+      { key: 'cpuPeak', title: 'CPU 봉우리', render: (r) => pct(r.cpuPeak) },
+      { key: 'memPeak', title: '활성 메모리 봉우리', render: (r) => pct(r.memPeak) },
+      { key: 'to', title: '제안', nosort: true, render: (r) => <b>{sizeText(r.cpu, r.memGb, r)}</b> },
+    ]} />
+  );
+}
+
 /** 용량 화면 카드 — 과하게 잡힌 VM(줄일 수 있음) · 모자란 VM(늘릴 것). 켜진 VM 이 없으면 숨긴다. */
 export function RightsizeCard({ corpId }) {
   const [d, setD] = useState(null);
@@ -40,29 +57,13 @@ export function RightsizeCard({ corpId }) {
       {d.over.length > 0 && (
         <>
           <h4 className="sub-h">과하게 잡힌 VM — 되찾는 양 큰 순 {d.over.length}대{t.over > d.over.length ? ` (전체 ${t.over}대)` : ''}</h4>
-          <Table rows={d.over} rowKey={(r) => `${r.vcenterId}|${r.key}`} limit={15} columns={[
-            { key: 'name', title: 'VM', render: (r) => <VmLink r={r} /> },
-            { key: 'corpCode', title: '법인' },
-            { key: 'service', title: '서비스', sort: (r) => r.service?.name || '', render: (r) => <SvcCell r={r} /> },
-            { key: 'now', title: '지금', sort: (r) => r.cpu, render: (r) => `${r.cpu ?? '—'} vCPU · ${gbOf(r.memGb)}` },
-            { key: 'cpuPeak', title: 'CPU 봉우리', render: (r) => pct(r.cpuPeak) },
-            { key: 'memPeak', title: '활성 메모리 봉우리', render: (r) => pct(r.memPeak) },
-            { key: 'to', title: '제안', nosort: true, render: (r) => <b>{sizeText(r.cpu, r.memGb, r)}</b> },
-          ]} />
+          <RightsizeTable rows={d.over} mode="over" high={th.high} />
         </>
       )}
       {d.under.length > 0 && (
         <>
           <h4 className="sub-h">모자란 VM — 하루 최대 {th.high}% 넘은 날 많은 순 {d.under.length}대</h4>
-          <Table rows={d.under} rowKey={(r) => `${r.vcenterId}|${r.key}`} limit={15} columns={[
-            { key: 'name', title: 'VM', render: (r) => <VmLink r={r} /> },
-            { key: 'corpCode', title: '법인' },
-            { key: 'service', title: '서비스', sort: (r) => r.service?.name || '', render: (r) => <SvcCell r={r} /> },
-            { key: 'hotDays', title: `${th.high}% 넘은 날`, render: (r) => <b className="warn-text-inline">{r.hotDays}일</b> },
-            { key: 'cpuPeak', title: 'CPU 봉우리', render: (r) => pct(r.cpuPeak) },
-            { key: 'memPeak', title: '활성 메모리 봉우리', render: (r) => pct(r.memPeak) },
-            { key: 'to', title: '제안', nosort: true, render: (r) => <b>{sizeText(r.cpu, r.memGb, r)}</b> },
-          ]} />
+          <RightsizeTable rows={d.under} mode="under" high={th.high} />
         </>
       )}
       {!d.over.length && !d.under.length && <p className="muted small">판단한 VM 은 모두 크기가 맞습니다.</p>}
