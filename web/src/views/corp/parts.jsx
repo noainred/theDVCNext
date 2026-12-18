@@ -1,46 +1,59 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { get, post, patch, del, label, fmtTime } from '../api.js';
-import Table from '../components/Table.jsx';
-import { ErrorBox, Card, Field } from '../components/ui.jsx';
+import { get, post, patch, del, label, fmtTime, actionLabel } from '../../api.js';
+import Table from '../../components/Table.jsx';
+import { ErrorBox, Card, Field } from '../../components/ui.jsx';
+import { HealthBadge } from '../../components/health.jsx';
 import DeviceImport from './DeviceImport.jsx';
 
 const DEVICE_TYPES = ['vcenter', 'esxi_host', 'server', 'storage', 'network', 'san_switch', 'other'];
+const HEALTH_ORDER = { down: 0, stale: 1, unknown: 2, unreported: 3, up: 4 };
 const EMPTY_DEV = { datacenterId: '', type: 'server', name: '', mgmtAddress: '', vendor: '', model: '', serial: '', owner: '', status: 'active', notes: '' };
 
-export default function CorpWorkspace({ corpId, me }) {
-  const [corp, setCorp] = useState(null);
-  const [tab, setTab] = useState('devices');
-  const [error, setError] = useState(null);
-  useEffect(() => { get(`/api/corps/${corpId}`).then(setCorp, setError); }, [corpId]);
-  if (error) return <ErrorBox error={error} />;
-  if (!corp) return <div className="muted">불러오는 중…</div>;
-  const showAudit = corp.canManageCorp || me.globalRole === 'central_admin';
+export const DEVICE_TYPES_ALL = DEVICE_TYPES;
+
+/** 장비 등록·수정 양식 — 목록과 장비 상세가 같이 쓴다. */
+export function DeviceForm({ form, setForm, dcs, onSave, onCancel }) {
+  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
   return (
-    <>
-      <h2>{corp.code} · {corp.name}</h2>
-      <p className="sub">
-        {corp.country} {corp.region} · 내 권한: {corp.myRole ? label(corp.myRole) : `${label(me.globalRole)}(조회 전용)`}
-      </p>
-      {!corp.canManageDevices && (
-        <div className="note">이 법인의 장비는 법인에 등록된 관리자·운영자만 등록·수정할 수 있습니다. 소속 지정은 중앙 사용자 관리에서 합니다.</div>
-      )}
-      <div className="tabs">
-        {[['devices', '장비'], ['datacenters', '데이터센터'], ['policies', '적용 정책'], ['members', '구성원'], ...(showAudit ? [['audit', '감사 로그']] : [])]
-          .map(([k, t]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{t}</button>)}
-      </div>
-      {tab === 'devices' && <Devices corp={corp} />}
-      {tab === 'datacenters' && <Datacenters corp={corp} />}
-      {tab === 'policies' && <CorpPolicies corp={corp} />}
-      {tab === 'members' && <Members corp={corp} />}
-      {tab === 'audit' && <CorpAudit corp={corp} />}
-    </>
+    <Card title={form.id ? `장비 수정 — ${form.name}` : '장비 등록'}>
+          {dcs.length === 0 && <div className="note">먼저 데이터센터를 등록하세요.</div>}
+          <div className="form">
+            <Field label="데이터센터 *">
+              <select value={form.datacenterId} onChange={set('datacenterId')}>
+                <option value="">선택</option>
+                {dcs.map((d) => <option key={d.id} value={d.id}>{d.code} · {d.name}</option>)}
+              </select>
+            </Field>
+            <Field label="종류 *">
+              <select value={form.type} onChange={set('type')}>{DEVICE_TYPES.map((t) => <option key={t} value={t}>{label(t)}</option>)}</select>
+            </Field>
+            <Field label="이름 *"><input value={form.name} onChange={set('name')} /></Field>
+            <Field label="관리 주소"><input value={form.mgmtAddress} onChange={set('mgmtAddress')} placeholder="IP 또는 FQDN" /></Field>
+            <Field label="제조사"><input value={form.vendor} onChange={set('vendor')} /></Field>
+            <Field label="모델"><input value={form.model} onChange={set('model')} /></Field>
+            <Field label="시리얼"><input value={form.serial} onChange={set('serial')} /></Field>
+            <Field label="담당자"><input value={form.owner} onChange={set('owner')} /></Field>
+            <Field label="상태">
+              <select value={form.status} onChange={set('status')}>{['active', 'maintenance', 'retired'].map((s) => <option key={s} value={s}>{label(s)}</option>)}</select>
+            </Field>
+            <Field label="메모"><input value={form.notes} onChange={set('notes')} /></Field>
+          </div>
+          <div className="actions" style={{ marginTop: 12 }}>
+            <button className="primary" onClick={onSave} disabled={!form.name || !form.datacenterId}>저장</button>
+            <button onClick={onCancel}>취소</button>
+          </div>
+        </Card>
   );
 }
 
-function Devices({ corp }) {
+const HEALTH_FILTERS = [['', '전체 상태'], ['down', '장애'], ['stale', '보고 끊김'], ['breach', '임계 초과'], ['unknown', '확인 불가'], ['unreported', '미보고'], ['up', '정상']];
+
+/** 장비 목록 — fixedDc 를 주면 그 데이터센터 장비만(데이터센터 화면). */
+export function Devices({ corp, fixedDc = null, initialHealth = '' }) {
   const [rows, setRows] = useState([]);
   const [dcs, setDcs] = useState([]);
-  const [filter, setFilter] = useState({ type: '', datacenterId: '', q: '' });
+  const [filter, setFilter] = useState({ type: '', datacenterId: fixedDc ? String(fixedDc) : '', q: '' });
+  const [hf, setHf] = useState(initialHealth);
   const [form, setForm] = useState(null);
   const [importing, setImporting] = useState(false);
   const [error, setError] = useState(null);
@@ -72,51 +85,26 @@ function Devices({ corp }) {
     if (!window.confirm(`${d.name} 을(를) 삭제할까요?`)) return;
     try { await del(`${base}/devices/${d.id}`); load(); } catch (e) { setError(e); }
   };
+  const shown = hf ? rows.filter((d) => (hf === 'breach' ? d.health.breaches.length > 0 : d.health.state === hf)) : rows;
   const dcName = (id) => dcs.find((d) => d.id === id)?.code || '—';
-  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
-
   return (
     <>
       <ErrorBox error={error} />
       {msg && <div className="ok">{msg}</div>}
       {importing && <DeviceImport corp={corp} onClose={() => setImporting(false)} onDone={() => load()} />}
-      {form && (
-        <Card title={form.id ? `장비 수정 — ${form.name}` : '장비 등록'}>
-          {dcs.length === 0 && <div className="note">먼저 데이터센터를 등록하세요.</div>}
-          <div className="form">
-            <Field label="데이터센터 *">
-              <select value={form.datacenterId} onChange={set('datacenterId')}>
-                <option value="">선택</option>
-                {dcs.map((d) => <option key={d.id} value={d.id}>{d.code} · {d.name}</option>)}
-              </select>
-            </Field>
-            <Field label="종류 *">
-              <select value={form.type} onChange={set('type')}>{DEVICE_TYPES.map((t) => <option key={t} value={t}>{label(t)}</option>)}</select>
-            </Field>
-            <Field label="이름 *"><input value={form.name} onChange={set('name')} /></Field>
-            <Field label="관리 주소"><input value={form.mgmtAddress} onChange={set('mgmtAddress')} placeholder="IP 또는 FQDN" /></Field>
-            <Field label="제조사"><input value={form.vendor} onChange={set('vendor')} /></Field>
-            <Field label="모델"><input value={form.model} onChange={set('model')} /></Field>
-            <Field label="시리얼"><input value={form.serial} onChange={set('serial')} /></Field>
-            <Field label="담당자"><input value={form.owner} onChange={set('owner')} /></Field>
-            <Field label="상태">
-              <select value={form.status} onChange={set('status')}>{['active', 'maintenance', 'retired'].map((s) => <option key={s} value={s}>{label(s)}</option>)}</select>
-            </Field>
-            <Field label="메모"><input value={form.notes} onChange={set('notes')} /></Field>
-          </div>
-          <div className="actions" style={{ marginTop: 12 }}>
-            <button className="primary" onClick={save} disabled={!form.name || !form.datacenterId}>저장</button>
-            <button onClick={() => setForm(null)}>취소</button>
-          </div>
-        </Card>
-      )}
+      {form && <DeviceForm form={form} setForm={setForm} dcs={dcs} onSave={save} onCancel={() => setForm(null)} />}
       <Card
-        title={`장비 ${rows.length}대`}
+        title={`장비 ${shown.length}대`}
         actions={(
           <>
-            <select value={filter.datacenterId} onChange={(e) => setFilter({ ...filter, datacenterId: e.target.value })}>
-              <option value="">전체 데이터센터</option>
-              {dcs.map((d) => <option key={d.id} value={d.id}>{d.code}</option>)}
+            {!fixedDc && (
+              <select value={filter.datacenterId} onChange={(e) => setFilter({ ...filter, datacenterId: e.target.value })}>
+                <option value="">전체 데이터센터</option>
+                {dcs.map((d) => <option key={d.id} value={d.id}>{d.code}</option>)}
+              </select>
+            )}
+            <select value={hf} onChange={(e) => setHf(e.target.value)}>
+              {HEALTH_FILTERS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}
             </select>
             <select value={filter.type} onChange={(e) => setFilter({ ...filter, type: e.target.value })}>
               <option value="">전체 종류</option>
@@ -125,33 +113,29 @@ function Devices({ corp }) {
             <input placeholder="이름·주소·시리얼" value={filter.q} onChange={(e) => setFilter({ ...filter, q: e.target.value })} />
             <a className="btn" href={`${base}/devices/export.csv`} download>CSV 내보내기</a>
             {corp.canManageDevices && <button onClick={() => setImporting(true)}>CSV 가져오기</button>}
-            {corp.canManageDevices && <button className="primary" onClick={() => setForm({ ...EMPTY_DEV, datacenterId: dcs[0]?.id || '' })}>장비 등록</button>}
+            {corp.canManageDevices && <button className="primary" onClick={() => setForm({ ...EMPTY_DEV, datacenterId: fixedDc || dcs[0]?.id || '' })}>장비 등록</button>}
           </>
         )}
       >
         <Table
-          rows={rows}
+          rows={shown}
           limit={500}
           columns={[
-            { key: 'name', title: '이름' },
+            { key: 'name', title: '이름', render: (d) => <a href={`#/corps/${corp.id}/devices/${d.id}`}>{d.name}</a> },
             { key: 'type', title: '종류', render: (d) => label(d.type) },
-            { key: 'datacenterId', title: '데이터센터', sort: (d) => dcName(d.datacenterId), render: (d) => dcName(d.datacenterId) },
+            { key: 'health', title: '상태', sort: (d) => HEALTH_ORDER[d.health.state] * 10 - d.health.breaches.length, render: (d) => <HealthBadge health={d.health} /> },
+            ...(fixedDc ? [] : [{ key: 'datacenterId', title: '데이터센터', sort: (d) => dcName(d.datacenterId), render: (d) => <a href={`#/corps/${corp.id}/dc/${d.datacenterId}`}>{dcName(d.datacenterId)}</a> }]),
             { key: 'mgmtAddress', title: '관리 주소' },
-            { key: 'vendor', title: '제조사' },
             { key: 'model', title: '모델' },
             { key: 'serial', title: '시리얼' },
             { key: 'owner', title: '담당자' },
-            { key: 'status', title: '상태', render: (d) => label(d.status) },
+            { key: 'status', title: '운영', render: (d) => label(d.status) },
             {
               key: 'violations', title: '정책', sort: (d) => d.violations.length,
               render: (d) => (d.violations.length
                 ? <span className="badge warn" title={d.violations.map((v) => `[${v.policyName}] ${v.message}`).join('\n')}>위반 {d.violations.length}</span>
                 : <span className="badge good">준수</span>),
             },
-            ...(corp.canManageDevices ? [{
-              key: 'act', title: '', nosort: true,
-              render: (d) => <div className="actions"><button onClick={() => setForm({ ...d })}>수정</button><button className="danger" onClick={() => remove(d)}>삭제</button></div>,
-            }] : []),
           ]}
         />
       </Card>
@@ -159,7 +143,7 @@ function Devices({ corp }) {
   );
 }
 
-function Datacenters({ corp }) {
+export function Datacenters({ corp, onChange }) {
   const [rows, setRows] = useState([]);
   const [form, setForm] = useState({ code: '', name: '', location: '' });
   const [error, setError] = useState(null);
@@ -168,11 +152,11 @@ function Datacenters({ corp }) {
   useEffect(() => { load(); }, [load]);
   const add = async () => {
     setError(null);
-    try { await post(base, form); setForm({ code: '', name: '', location: '' }); load(); } catch (e) { setError(e); }
+    try { await post(base, form); setForm({ code: '', name: '', location: '' }); load(); onChange?.(); } catch (e) { setError(e); }
   };
   const remove = async (d) => {
     if (!window.confirm(`${d.code} 을(를) 삭제할까요?`)) return;
-    try { await del(`${base}/${d.id}`); load(); } catch (e) { setError(e); }
+    try { await del(`${base}/${d.id}`); load(); onChange?.(); } catch (e) { setError(e); }
   };
   return (
     <>
@@ -205,7 +189,7 @@ function Datacenters({ corp }) {
   );
 }
 
-function CorpPolicies({ corp }) {
+export function CorpPolicies({ corp }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const base = `/api/corps/${corp.id}/policies`;
@@ -253,7 +237,7 @@ function CorpPolicies({ corp }) {
   );
 }
 
-function Members({ corp }) {
+export function Members({ corp }) {
   const [rows, setRows] = useState([]);
   const [error, setError] = useState(null);
   useEffect(() => { get(`/api/corps/${corp.id}/members`).then(setRows, setError); }, [corp.id]);
@@ -274,7 +258,7 @@ function Members({ corp }) {
   );
 }
 
-function CorpAudit({ corp }) {
+export function CorpAudit({ corp }) {
   const [rows, setRows] = useState([]);
   const [error, setError] = useState(null);
   useEffect(() => { get(`/api/corps/${corp.id}/audit`).then(setRows, setError); }, [corp.id]);
@@ -286,7 +270,7 @@ function CorpAudit({ corp }) {
         columns={[
           { key: 'ts', title: '시각', render: (r) => fmtTime(r.ts) },
           { key: 'username', title: '사용자' },
-          { key: 'action', title: '동작' },
+          { key: 'action', title: '동작', render: (r) => actionLabel(r.action) },
           { key: 'target', title: '대상' },
         ]}
       />

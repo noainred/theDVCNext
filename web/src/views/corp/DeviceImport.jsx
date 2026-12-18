@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { post } from '../api.js';
-import Table from '../components/Table.jsx';
-import { ErrorBox, Card } from '../components/ui.jsx';
+import { post } from '../../api.js';
+import Table from '../../components/Table.jsx';
+import { ErrorBox, Card } from '../../components/ui.jsx';
 
 const TEMPLATE = '\uFEFFdatacenter,type,name,mgmtAddress,vendor,model,serial,owner,status,notes\r\n'
   + 'ICN1,vcenter,kr-vc-icn1,10.1.0.10,VMware,vCenter 8,,홍길동,active,\r\n'

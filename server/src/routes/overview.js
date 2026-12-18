@@ -3,7 +3,10 @@
 // 장비 8,000대 × 정책 수십 개 수준을 가정한 O(장비 × 정책) 한 번 계산. 정규식은 엔진이 캐시한다.
 import express from 'express';
 import { requireAuth, readableCorpIds, requireCentralAdmin } from '../auth/access.js';
-import { evaluateDevice } from '../policy/engine.js';
+import { evaluateDevice, effectiveMonitoring } from '../policy/engine.js';
+import { loadStatusMap } from '../edge/status.js';
+import { deviceHealth, emptyHealthCounts } from '../edge/health.js';
+import { listAgents } from '../edge/agents.js';
 import { listPolicies, policiesForCorp } from '../policy/store.js';
 import { corpOut, deviceOut } from './corps.js';
 import { DEVICE_TYPES } from '../policy/engine.js';
@@ -29,6 +32,16 @@ export function buildOverview(db, user) {
       if (v.length) violating += 1;
       if (v.some((x) => x.enforcement === 'enforce')) blocking += 1;
     }
+    const monitoring = effectiveMonitoring(policies);
+    const statuses = loadStatusMap(db, c.id);
+    const health = emptyHealthCounts();
+    const t = Date.now();
+    for (const d of devices) {
+      const h = deviceHealth(statuses.get(d.id) || null, monitoring, t);
+      health[h.state] += 1;
+      if (h.breaches.length) health.breaching += 1;
+    }
+    const agents = listAgents(db, c.id, t).filter((a) => !a.revoked);
     const pendingAcks = policies.filter((p) => p.enabled && (ackMap.get(`${p.id}:${c.id}`) ?? 0) < p.version).length;
     return {
       ...corpOut(c),
@@ -40,6 +53,8 @@ export function buildOverview(db, user) {
       enforceViolatingDevices: blocking,
       appliedPolicies: policies.filter((p) => p.enabled).length,
       pendingAcks,
+      health,
+      agents: { total: agents.length, online: agents.filter((a) => a.online).length, lastSeenAt: Math.max(0, ...agents.map((a) => a.lastSeenAt || 0)) || null },
     };
   });
   const sum = (k) => rows.reduce((a, r) => a + r[k], 0);
@@ -52,6 +67,11 @@ export function buildOverview(db, user) {
       vcenters: rows.reduce((a, r) => a + r.byType.vcenter, 0),
       violatingDevices: sum('violatingDevices'),
       pendingAcks: sum('pendingAcks'),
+      down: rows.reduce((a, r) => a + r.health.down, 0),
+      stale: rows.reduce((a, r) => a + r.health.stale, 0),
+      breaching: rows.reduce((a, r) => a + r.health.breaching, 0),
+      agentsOnline: rows.reduce((a, r) => a + r.agents.online, 0),
+      agents: rows.reduce((a, r) => a + r.agents.total, 0),
     },
     generatedAt: Date.now(),
   };

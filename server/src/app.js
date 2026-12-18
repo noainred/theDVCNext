@@ -8,6 +8,8 @@ import { usersRouter } from './routes/users.js';
 import { corpsRouter } from './routes/corps.js';
 import { policiesRouter } from './routes/policies.js';
 import { overviewRouter } from './routes/overview.js';
+import { agentsRouter } from './edge/agents.js';
+import { agentApiRouter } from './edge/agentApi.js';
 import { HttpError } from './validate.js';
 
 export function createApp(db, { webDist = null, secureCookie = false } = {}) {
@@ -22,7 +24,7 @@ export function createApp(db, { webDist = null, secureCookie = false } = {}) {
   // CSV 가져오기만 큰 본문(최대 1만 행)을 받는다. 나머지 API 는 256KB.
   const bigJson = express.json({ limit: '8mb' });
   const smallJson = express.json({ limit: '256kb' });
-  app.use((req, res, next) => (/^\/api\/corps\/\d+\/devices\/import$/.test(req.path) ? bigJson : smallJson)(req, res, next));
+  app.use((req, res, next) => (/^\/api\/corps\/\d+\/devices\/import$|^\/api\/agent\/v1\/report$/.test(req.path) ? bigJson : smallJson)(req, res, next));
   app.use(sessionMiddleware(db));
 
   // 상태를 바꾸는 요청은 JSON 만 받는다(폼 POST 를 이용한 교차 사이트 요청 차단 — SameSite 쿠키와 이중 방어).
@@ -37,6 +39,8 @@ export function createApp(db, { webDist = null, secureCookie = false } = {}) {
   app.get('/api/health', (_req, res) => res.json({ ok: true }));
   app.use('/api/auth', authRouter(db, { secureCookie }));
   app.use('/api/users', usersRouter(db));
+  app.use('/api/agent/v1', agentApiRouter(db));
+  app.use('/api/corps', agentsRouter(db));
   app.use('/api/corps', corpsRouter(db));
   app.use('/api/policies', policiesRouter(db));
   app.use('/api', overviewRouter(db));

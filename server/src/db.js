@@ -101,6 +101,35 @@ CREATE TABLE IF NOT EXISTS policy_acks (
   acked_at INTEGER NOT NULL,
   PRIMARY KEY (policy_id, corp_id)
 );
+CREATE TABLE IF NOT EXISTS edge_agents (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  corp_id INTEGER NOT NULL REFERENCES corporations(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  revoked INTEGER NOT NULL DEFAULT 0,
+  created_by INTEGER,
+  created_at INTEGER NOT NULL,
+  last_seen_at INTEGER,
+  last_report_at INTEGER,
+  last_ip TEXT NOT NULL DEFAULT '',
+  last_version TEXT NOT NULL DEFAULT '',
+  last_summary TEXT NOT NULL DEFAULT '',
+  UNIQUE (corp_id, name)
+);
+-- 장비별 '최신' 상태만 둔다(키별 최신값을 GROUP BY + MAX(ts) 로 만들지 않기 위해 최신 전용 표).
+CREATE TABLE IF NOT EXISTS device_status (
+  device_id INTEGER PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+  corp_id INTEGER NOT NULL,
+  state TEXT NOT NULL,
+  cpu REAL,
+  memory REAL,
+  disk REAL,
+  detail TEXT NOT NULL DEFAULT '',
+  observed_at INTEGER NOT NULL,
+  received_at INTEGER NOT NULL,
+  agent_id INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_device_status_corp ON device_status(corp_id);
 CREATE TABLE IF NOT EXISTS audit_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts INTEGER NOT NULL,

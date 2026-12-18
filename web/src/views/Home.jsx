@@ -1,0 +1,63 @@
+import React, { useEffect, useState } from 'react';
+import { get, fmtTime } from '../api.js';
+import Table from '../components/Table.jsx';
+import { ErrorBox, Card, Stat } from '../components/ui.jsx';
+import { HealthBar, ago } from '../components/health.jsx';
+
+const n = (v, tone) => (v ? <span className={`badge ${tone}`}>{v}</span> : <span className="muted">0</span>);
+
+/** 현황 — 중앙은 전 법인, 법인 사용자는 소속 법인. 숫자 하나하나가 법인 화면으로 이어진다. */
+export default function Home({ me }) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState(null);
+  const load = () => get('/api/overview').then((d) => { setData(d); setError(null); }, setError);
+  useEffect(() => { load(); }, []);
+  const central = me.globalRole !== 'none';
+  if (error) return <ErrorBox error={error} />;
+  if (!data) return <div className="muted">불러오는 중…</div>;
+  const t = data.totals;
+  return (
+    <>
+      <div className="head">
+        <div>
+          <h2>{central ? '글로벌 현황' : '내 법인 현황'}</h2>
+          <p className="sub">기준 {fmtTime(data.generatedAt)} · 상태는 각 법인 엣지가 보낸 최신 보고입니다.</p>
+        </div>
+        <button onClick={load}>새로고침</button>
+      </div>
+      <div className="stats">
+        <Stat label="법인" value={t.corporations} />
+        <Stat label="데이터센터" value={t.datacenters} />
+        <Stat label="vCenter" value={t.vcenters} />
+        <Stat label="장비" value={t.devices} />
+        <Stat label="장애" value={t.down} tone={t.down ? 'bad' : ''} />
+        <Stat label="보고 끊김" value={t.stale} tone={t.stale ? 'warn' : ''} />
+        <Stat label="임계치 초과" value={t.breaching} tone={t.breaching ? 'warn' : ''} />
+        <Stat label="정책 위반 장비" value={t.violatingDevices} tone={t.violatingDevices ? 'warn' : ''} />
+        <Stat label="엣지 온라인" value={`${t.agentsOnline}/${t.agents}`} tone={t.agentsOnline < t.agents ? 'warn' : ''} />
+      </div>
+      <Card title="법인별 상태">
+        <Table
+          rows={data.corporations}
+          columns={[
+            { key: 'code', title: '법인', render: (c) => <a href={`#/corps/${c.id}`}>{c.code} · {c.name}</a> },
+            { key: 'region', title: '지역' },
+            { key: 'datacenters', title: '데이터센터' },
+            { key: 'vc', title: 'vCenter', sort: (c) => c.byType.vcenter, render: (c) => c.byType.vcenter },
+            { key: 'devices', title: '장비' },
+            { key: 'bar', title: '상태 분포', nosort: true, render: (c) => <HealthBar counts={c.health} /> },
+            { key: 'down', title: '장애', sort: (c) => c.health.down, render: (c) => n(c.health.down, 'bad') },
+            { key: 'stale', title: '보고 끊김', sort: (c) => c.health.stale, render: (c) => n(c.health.stale, 'warn') },
+            { key: 'breaching', title: '임계 초과', sort: (c) => c.health.breaching, render: (c) => n(c.health.breaching, 'warn') },
+            { key: 'violatingDevices', title: '정책 위반', render: (c) => n(c.violatingDevices, 'warn') },
+            { key: 'pendingAcks', title: '미확인 정책', render: (c) => n(c.pendingAcks, 'warn') },
+            {
+              key: 'agents', title: '엣지', sort: (c) => c.agents.lastSeenAt || 0,
+              render: (c) => (c.agents.total ? <span title={`마지막 접속 ${fmtTime(c.agents.lastSeenAt)}`}>{c.agents.online}/{c.agents.total} · {ago(c.agents.lastSeenAt)}</span> : <span className="muted">없음</span>),
+            },
+          ]}
+        />
+      </Card>
+    </>
+  );
+}

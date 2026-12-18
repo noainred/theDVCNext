@@ -10,6 +10,8 @@ import {
   requireAuth, requireCentralAdmin, canReadCorp, canManageDevices, canManageCorp, readableCorpIds, isCentralAdmin, corpRole,
 } from '../auth/access.js';
 import { DEVICE_TYPES, evaluateDevice, effectiveMonitoring } from '../policy/engine.js';
+import { loadStatusMap } from '../edge/status.js';
+import { deviceHealth } from '../edge/health.js';
 import { policiesForCorp } from '../policy/store.js';
 import { audit } from '../audit.js';
 import { now, tx } from '../db.js';
@@ -41,18 +43,20 @@ export const deviceOut = (d) => ({
   createdAt: d.created_at, updatedAt: d.updated_at,
 });
 
+/** 조회 가능한 법인을 읽는다. 범위 밖·없음 모두 404(존재를 드러내지 않는다). */
+export function readCorpOr404(db, user, corpIdRaw) {
+  const id = intId(corpIdRaw, 'corpId');
+  if (!canReadCorp(user, id)) throw notFound('corporation');
+  const c = db.prepare('SELECT * FROM corporations WHERE id = ?').get(id);
+  if (!c) throw notFound('corporation');
+  return c;
+}
+
 export function corpsRouter(db) {
   const r = express.Router();
   r.use(requireAuth);
 
-  /** 조회 가능한 법인을 읽는다. 범위 밖·없음 모두 404. */
-  function readCorp(req) {
-    const id = intId(req.params.corpId, 'corpId');
-    if (!canReadCorp(req.user, id)) throw notFound('corporation');
-    const c = db.prepare('SELECT * FROM corporations WHERE id = ?').get(id);
-    if (!c) throw notFound('corporation');
-    return c;
-  }
+  const readCorp = (req) => readCorpOr404(db, req.user, req.params.corpId);
   const needDevices = (req, c) => {
     if (!canManageDevices(req.user, c.id)) throw forbidden('법인 소속 관리자·운영자만 이 법인의 장비를 관리할 수 있습니다.');
   };
@@ -192,10 +196,32 @@ export function corpsRouter(db) {
     }
     const rows = db.prepare(`SELECT * FROM devices WHERE ${where.join(' AND ')} ORDER BY name`).all(...args);
     const policies = policiesForCorp(db, c.id);
+    const monitoring = effectiveMonitoring(policies);
+    const statuses = loadStatusMap(db, c.id);
+    const t = now();
     res.json(rows.map((d) => {
       const out = deviceOut(d);
-      return { ...out, violations: evaluateDevice(out, policies) };
+      const st = statuses.get(d.id) || null;
+      return { ...out, violations: evaluateDevice(out, policies), live: st, health: deviceHealth(st, monitoring, t) };
     }));
+  }));
+
+  /** 장비 상세 — 장비 · 데이터센터 · 최신 상태(live — 운영 상태 status 와 다르다) · 정책 위반 · 이 장비의 변경 기록. */
+  r.get('/:corpId/devices/:id(\\d+)', wrap((req, res) => {
+    const c = readCorp(req);
+    const d = readDevice(c, req.params.id);
+    const out = deviceOut(d);
+    const policies = policiesForCorp(db, c.id);
+    const monitoring = effectiveMonitoring(policies);
+    const st = loadStatusMap(db, c.id).get(d.id) || null;
+    const dc = db.prepare('SELECT * FROM datacenters WHERE id = ?').get(d.datacenter_id);
+    const history = db.prepare(
+      "SELECT ts, username, action, detail FROM audit_log WHERE corp_id = ? AND target = ? AND action LIKE 'device.%' ORDER BY id DESC LIMIT 50",
+    ).all(c.id, d.name);
+    res.json({
+      ...out, datacenter: dcOut(dc), violations: evaluateDevice(out, policies), live: st, health: deviceHealth(st, monitoring, now()),
+      monitoring, history, canManage: canManageDevices(req.user, c.id),
+    });
   }));
 
   /** 요청 본문 → 장비 필드(부분 수정 시 cur 값을 기본으로). */

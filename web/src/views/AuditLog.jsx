@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { get, fmtTime } from '../api.js';
+import { get, fmtTime, actionLabel } from '../api.js';
 import Table from '../components/Table.jsx';
 import { ErrorBox, Card } from '../components/ui.jsx';
 
@@ -20,7 +20,7 @@ export default function AuditLog({ corps }) {
             { key: 'ts', title: '시각', render: (r) => fmtTime(r.ts) },
             { key: 'username', title: '사용자' },
             { key: 'corp', title: '법인', sort: (r) => corpCode(r.corp_id), render: (r) => corpCode(r.corp_id) },
-            { key: 'action', title: '동작' },
+            { key: 'action', title: '동작', render: (r) => actionLabel(r.action) },
             { key: 'target', title: '대상' },
             { key: 'detail', title: '내용', render: (r) => <span className="muted">{r.detail.slice(0, 120) || '—'}</span> },
           ]}

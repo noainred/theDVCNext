@@ -1,0 +1,132 @@
+import React, { useEffect, useState } from 'react';
+import { get, label } from '../../api.js';
+import { ErrorBox, Card, Stat } from '../../components/ui.jsx';
+import { Crumbs, Tabs } from '../../components/nav.jsx';
+import { HealthBar, HealthBadge } from '../../components/health.jsx';
+import Table from '../../components/Table.jsx';
+import { Devices, Datacenters, CorpPolicies, Members, CorpAudit } from './parts.jsx';
+import Agents from './Agents.jsx';
+
+/** 법인 화면 — 탭 넷: 개요 · 장비 · 정책 · 운영(구성원·엣지·기록). */
+export default function CorpPage({ corpId, tab, me }) {
+  const [corp, setCorp] = useState(null);
+  const [error, setError] = useState(null);
+  useEffect(() => { get(`/api/corps/${corpId}`).then(setCorp, setError); }, [corpId]);
+  if (error) return <ErrorBox error={error} />;
+  if (!corp) return <div className="muted">불러오는 중…</div>;
+  const go = (k) => { window.location.hash = `#/corps/${corp.id}${k === 'overview' ? '' : `/${k}`}`; };
+  const showAudit = corp.canManageCorp || me.globalRole === 'central_admin';
+  return (
+    <>
+      <Crumbs items={[{ text: '법인', href: '#/corps' }, { text: `${corp.code} · ${corp.name}` }]} />
+      <div className="head">
+        <div>
+          <h2>{corp.code} · {corp.name}</h2>
+          <p className="sub">
+            {[corp.country, corp.region].filter(Boolean).join(' · ') || '—'} · 내 권한: {corp.myRole ? label(corp.myRole) : `${label(me.globalRole)}(조회 전용)`}
+          </p>
+        </div>
+      </div>
+      {!corp.canManageDevices && tab === 'devices' && (
+        <div className="note">이 법인의 장비는 법인에 등록된 관리자·운영자만 등록·수정할 수 있습니다. 소속 지정은 중앙 관리에서 합니다.</div>
+      )}
+      <Tabs tabs={[['overview', '개요'], ['devices', '장비'], ['policies', '정책'], ['ops', '운영']]} value={tab} onChange={go} />
+      {tab === 'overview' && <CorpOverview corp={corp} />}
+      {tab === 'devices' && <Devices corp={corp} />}
+      {tab === 'policies' && <CorpPolicies corp={corp} />}
+      {tab === 'ops' && (
+        <>
+          <Agents corp={corp} me={me} />
+          <Members corp={corp} />
+          {showAudit && <CorpAudit corp={corp} />}
+        </>
+      )}
+    </>
+  );
+}
+
+const STATES = ['up', 'down', 'unknown', 'stale', 'unreported'];
+const METRIC = { cpu: 'CPU', memory: '메모리', disk: '디스크' };
+
+/** 주의 사유 — 장애면 엣지가 보낸 내용, 임계치 초과는 값, 정책 위반은 메시지. */
+function reasons(d) {
+  const out = [];
+  if (d.health.state === 'down') out.push(d.live?.detail || '응답 없음');
+  if (d.health.state === 'stale') out.push('엣지 보고가 끊김');
+  for (const b of d.health.breaches) out.push(`${METRIC[b.metric]} ${b.value}% ≥ ${b.threshold}%`);
+  for (const v of d.violations) out.push(v.message);
+  return out;
+}
+
+function CorpOverview({ corp }) {
+  const [dcs, setDcs] = useState(null);
+  const [devices, setDevices] = useState([]);
+  const [manage, setManage] = useState(false);
+  const [error, setError] = useState(null);
+  const load = () => Promise.all([get(`/api/corps/${corp.id}/datacenters`), get(`/api/corps/${corp.id}/devices`)])
+    .then(([d, v]) => { setDcs(d); setDevices(v); }, setError);
+  useEffect(() => { load(); }, [corp.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (error) return <ErrorBox error={error} />;
+  if (!dcs) return <div className="muted">불러오는 중…</div>;
+
+  const counts = (list) => {
+    const c = Object.fromEntries(STATES.map((k) => [k, 0]));
+    for (const d of list) c[d.health.state] += 1;
+    return c;
+  };
+  const all = counts(devices);
+  const breaching = devices.filter((d) => d.health.breaches.length).length;
+  const violating = devices.filter((d) => d.violations.length).length;
+  const attention = devices
+    .filter((d) => d.health.state === 'down' || d.health.state === 'stale' || d.health.breaches.length || d.violations.length)
+    .sort((a, b) => ({ down: 0, stale: 1 }[a.health.state] ?? 2) - ({ down: 0, stale: 1 }[b.health.state] ?? 2));
+  const dcCode = (id) => dcs.find((d) => d.id === id)?.code || '—';
+
+  return (
+    <>
+      <div className="stats">
+        <Stat label="데이터센터" value={dcs.length} />
+        <Stat label="vCenter" value={devices.filter((d) => d.type === 'vcenter').length} />
+        <Stat label="장비" value={devices.length} />
+        <Stat label="장애" value={all.down} tone={all.down ? 'bad' : ''} />
+        <Stat label="보고 끊김" value={all.stale} tone={all.stale ? 'warn' : ''} />
+        <Stat label="임계치 초과" value={breaching} tone={breaching ? 'warn' : ''} />
+        <Stat label="정책 위반" value={violating} tone={violating ? 'warn' : ''} />
+      </div>
+      <Card
+        title="데이터센터"
+        actions={corp.canManageCorp && <button onClick={() => setManage(!manage)}>{manage ? '닫기' : '데이터센터 관리'}</button>}
+      >
+        {manage ? <Datacenters corp={corp} onChange={load} /> : (
+          <div className="tiles">
+            {dcs.length === 0 && <span className="muted">등록된 데이터센터가 없습니다.{corp.canManageCorp ? ' 데이터센터 관리에서 추가하세요.' : ''}</span>}
+            {dcs.map((dc) => {
+              const list = devices.filter((d) => d.datacenterId === dc.id);
+              return (
+                <a key={dc.id} className="tile" href={`#/corps/${corp.id}/dc/${dc.id}`}>
+                  <div className="t"><span>{dc.code} · {dc.name}</span></div>
+                  <div className="m">{dc.location || '—'} · vCenter {dc.vcenterCount} · 장비 {dc.deviceCount}</div>
+                  <HealthBar counts={counts(list)} />
+                </a>
+              );
+            })}
+          </div>
+        )}
+      </Card>
+      <Card title={`주의가 필요한 장비 ${attention.length}대`} actions={<a className="btn" href={`#/corps/${corp.id}/devices`}>전체 장비</a>}>
+        <Table
+          rows={attention}
+          limit={20}
+          empty="장애·보고 끊김·임계치 초과·정책 위반 장비가 없습니다."
+          columns={[
+            { key: 'name', title: '이름', render: (d) => <a href={`#/corps/${corp.id}/devices/${d.id}`}>{d.name}</a> },
+            { key: 'type', title: '종류', render: (d) => label(d.type) },
+            { key: 'dc', title: '데이터센터', sort: (d) => dcCode(d.datacenterId), render: (d) => dcCode(d.datacenterId) },
+            { key: 'health', title: '상태', nosort: true, render: (d) => <HealthBadge health={d.health} /> },
+            { key: 'why', title: '사유', nosort: true, render: (d) => reasons(d).join(' / ') || '—' },
+          ]}
+        />
+      </Card>
+    </>
+  );
+}
