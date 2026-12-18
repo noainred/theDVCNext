@@ -8,7 +8,7 @@ const DEVICE_TYPES = ['vcenter', 'esxi_host', 'server', 'storage', 'network', 's
 const FIELDS = { mgmtAddress: '관리 주소', vendor: '제조사', model: '모델', serial: '시리얼', owner: '담당자' };
 const EMPTY = {
   name: '', type: 'naming', enforcement: 'audit', description: '', targetAll: true, targetCorpIds: [], enabled: true,
-  rules: { pattern: '', fields: [], deviceTypes: [], pollIntervalSec: '', thresholds: { cpu: '', memory: '', disk: '' } },
+  rules: { pattern: '', fields: [], tagKeys: '', deviceTypes: [], pollIntervalSec: '', thresholds: { cpu: '', memory: '', disk: '' } },
 };
 
 function toggleIn(list, v) { return list.includes(v) ? list.filter((x) => x !== v) : [...list, v]; }
@@ -16,7 +16,7 @@ function toggleIn(list, v) { return list.includes(v) ? list.filter((x) => x !== 
 function rulesBody(f) {
   const r = f.rules;
   if (f.type === 'naming') return { pattern: r.pattern, deviceTypes: r.deviceTypes };
-  if (f.type === 'required_fields') return { fields: r.fields, deviceTypes: r.deviceTypes };
+  if (f.type === 'required_fields') return { fields: r.fields, tagKeys: Array.isArray(r.tagKeys) ? r.tagKeys : String(r.tagKeys || ''), deviceTypes: r.deviceTypes };
   const th = Object.fromEntries(Object.entries(r.thresholds || {}).filter(([, v]) => v !== '' && v != null).map(([k, v]) => [k, Number(v)]));
   return { ...(r.pollIntervalSec !== '' && r.pollIntervalSec != null ? { pollIntervalSec: Number(r.pollIntervalSec) } : {}), thresholds: th };
 }
@@ -25,7 +25,7 @@ function describeRules(p) {
   const r = p.rules;
   const types = r.deviceTypes?.length ? ` (${r.deviceTypes.map(label).join(', ')})` : '';
   if (p.type === 'naming') return `${r.pattern}${types}`;
-  if (p.type === 'required_fields') return `${r.fields.map((f) => FIELDS[f] || f).join(', ')}${types}`;
+  if (p.type === 'required_fields') return `${[...r.fields.map((f) => FIELDS[f] || f), ...(r.tagKeys || []).map((k) => `태그 ${k}:…`)].join(', ')}${types}`;
   const th = r.thresholds || {};
   return [r.pollIntervalSec != null && `주기 ${r.pollIntervalSec}초`, th.cpu != null && `CPU ${th.cpu}%`, th.memory != null && `메모리 ${th.memory}%`, th.disk != null && `디스크 ${th.disk}%`]
     .filter(Boolean).join(' · ');
@@ -105,6 +105,11 @@ export default function PoliciesAdmin({ corps, canEdit }) {
                     <label key={k}><input type="checkbox" checked={form.rules.fields.includes(k)} onChange={() => setRule('fields', toggleIn(form.rules.fields, k))} />{t}</label>
                   ))}
                 </div>
+              </Field>
+            )}
+            {form.type === 'required_fields' && (
+              <Field label="필수 태그 키(공백 구분 · 예: env team) — 장비에 그 키의 태그가 있어야 합니다">
+                <input value={Array.isArray(form.rules.tagKeys) ? form.rules.tagKeys.join(' ') : form.rules.tagKeys || ''} onChange={(e) => setRule('tagKeys', e.target.value)} />
               </Field>
             )}
             {form.type !== 'monitoring' && (

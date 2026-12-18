@@ -4,10 +4,11 @@ import Table from '../../components/Table.jsx';
 import { ErrorBox, Card, Field } from '../../components/ui.jsx';
 import { HealthBadge } from '../../components/health.jsx';
 import DeviceImport from './DeviceImport.jsx';
+import { TagChips, TagFilter } from '../../components/Tags.jsx';
 
 const DEVICE_TYPES = ['vcenter', 'esxi_host', 'server', 'storage', 'network', 'san_switch', 'other'];
 const HEALTH_ORDER = { down: 0, stale: 1, unknown: 2, unreported: 3, up: 4 };
-const EMPTY_DEV = { datacenterId: '', type: 'server', name: '', mgmtAddress: '', vendor: '', model: '', serial: '', owner: '', status: 'active', notes: '' };
+const EMPTY_DEV = { datacenterId: '', type: 'server', name: '', mgmtAddress: '', vendor: '', model: '', serial: '', owner: '', status: 'active', notes: '', tags: '' };
 
 export const DEVICE_TYPES_ALL = DEVICE_TYPES;
 
@@ -36,6 +37,9 @@ export function DeviceForm({ form, setForm, dcs, onSave, onCancel }) {
             <Field label="상태">
               <select value={form.status} onChange={set('status')}>{['active', 'maintenance', 'retired'].map((s) => <option key={s} value={s}>{label(s)}</option>)}</select>
             </Field>
+            <Field label="태그 (공백 구분 · 예: env:prod role:db)">
+              <input value={Array.isArray(form.tags) ? form.tags.join(' ') : form.tags || ''} onChange={set('tags')} />
+            </Field>
             <Field label="메모"><input value={form.notes} onChange={set('notes')} /></Field>
           </div>
           <div className="actions" style={{ marginTop: 12 }}>
@@ -49,10 +53,10 @@ export function DeviceForm({ form, setForm, dcs, onSave, onCancel }) {
 const HEALTH_FILTERS = [['', '전체 상태'], ['down', '장애'], ['stale', '보고 끊김'], ['breach', '임계 초과'], ['unknown', '확인 불가'], ['unreported', '미보고'], ['up', '정상']];
 
 /** 장비 목록 — fixedDc 를 주면 그 데이터센터 장비만(데이터센터 화면). */
-export function Devices({ corp, fixedDc = null, initialHealth = '' }) {
+export function Devices({ corp, fixedDc = null, initialHealth = '', initialTags = '' }) {
   const [rows, setRows] = useState([]);
   const [dcs, setDcs] = useState([]);
-  const [filter, setFilter] = useState({ type: '', datacenterId: fixedDc ? String(fixedDc) : '', q: '' });
+  const [filter, setFilter] = useState({ type: '', datacenterId: fixedDc ? String(fixedDc) : '', q: '', tags: initialTags });
   const [hf, setHf] = useState(initialHealth);
   const [form, setForm] = useState(null);
   const [importing, setImporting] = useState(false);
@@ -111,6 +115,7 @@ export function Devices({ corp, fixedDc = null, initialHealth = '' }) {
               {DEVICE_TYPES.map((t) => <option key={t} value={t}>{label(t)}</option>)}
             </select>
             <input placeholder="이름·주소·시리얼" value={filter.q} onChange={(e) => setFilter({ ...filter, q: e.target.value })} />
+            <TagFilter corpId={corp.id} value={filter.tags} onChange={(v) => setFilter((f) => ({ ...f, tags: v }))} />
             <a className="btn" href={`${base}/devices/export.csv`} download>CSV 내보내기</a>
             {corp.canManageDevices && <button onClick={() => setImporting(true)}>CSV 가져오기</button>}
             {corp.canManageDevices && <button className="primary" onClick={() => setForm({ ...EMPTY_DEV, datacenterId: fixedDc || dcs[0]?.id || '' })}>장비 등록</button>}
@@ -129,6 +134,7 @@ export function Devices({ corp, fixedDc = null, initialHealth = '' }) {
             { key: 'model', title: '모델' },
             { key: 'serial', title: '시리얼' },
             { key: 'owner', title: '담당자' },
+            { key: 'tags', title: '태그', sort: (d) => d.tags.join(' '), render: (d) => <TagChips tags={d.tags} /> },
             { key: 'status', title: '운영', render: (d) => label(d.status) },
             {
               key: 'violations', title: '정책', sort: (d) => d.violations.length,

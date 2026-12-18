@@ -10,7 +10,7 @@ import EventsTable from '../../components/EventsTable.jsx';
 import { CorpMetrics } from '../../components/MetricsPanel.jsx';
 
 /** 법인 화면 — 탭 넷: 개요 · 장비 · 정책 · 운영(구성원·엣지·기록). */
-export default function CorpPage({ corpId, tab, me }) {
+export default function CorpPage({ corpId, tab, me, tags = '' }) {
   const [corp, setCorp] = useState(null);
   const [error, setError] = useState(null);
   useEffect(() => { get(`/api/corps/${corpId}`).then(setCorp, setError); }, [corpId]);
@@ -34,7 +34,7 @@ export default function CorpPage({ corpId, tab, me }) {
       )}
       <Tabs tabs={[['overview', '개요'], ['devices', '장비'], ['policies', '정책'], ['ops', '운영']]} value={tab} onChange={go} />
       {tab === 'overview' && <CorpOverview corp={corp} />}
-      {tab === 'devices' && <Devices corp={corp} />}
+      {tab === 'devices' && <Devices key={tags} corp={corp} initialTags={tags} />}
       {tab === 'policies' && <CorpPolicies corp={corp} />}
       {tab === 'ops' && (
         <>

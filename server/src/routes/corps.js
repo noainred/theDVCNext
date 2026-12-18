@@ -17,6 +17,7 @@ import { policiesForCorp } from '../policy/store.js';
 import { audit } from '../audit.js';
 import { now, tx } from '../db.js';
 import { parseCsv, toCsv, unescapeFormula } from '../csv.js';
+import { normalizeTags, tagsToCol, colToTags, parseTagFilter, matchTags, tagKey } from '../tags.js';
 import {
   wrap, bad, notFound, forbidden, conflict, reqStr, optStr, oneOf, intId, mapUnique, HttpError,
 } from '../validate.js';
@@ -24,11 +25,11 @@ import {
 const CORP_STATUS = ['active', 'inactive'];
 const DEVICE_STATUS = ['active', 'maintenance', 'retired'];
 export const MAX_IMPORT_ROWS = 10000;
-const CSV_COLUMNS = ['datacenter', 'type', 'name', 'mgmtAddress', 'vendor', 'model', 'serial', 'owner', 'status', 'notes'];
+const CSV_COLUMNS = ['datacenter', 'type', 'name', 'mgmtAddress', 'vendor', 'model', 'serial', 'owner', 'status', 'tags', 'notes'];
 const CSV_ALIASES = {
   ...Object.fromEntries(CSV_COLUMNS.flatMap((k) => [[k, k], [k.toLowerCase(), k]])),
   데이터센터: 'datacenter', 종류: 'type', 이름: 'name', 관리주소: 'mgmtAddress', '관리 주소': 'mgmtAddress',
-  제조사: 'vendor', 모델: 'model', 시리얼: 'serial', 담당자: 'owner', 상태: 'status', 메모: 'notes',
+  제조사: 'vendor', 모델: 'model', 시리얼: 'serial', 담당자: 'owner', 상태: 'status', 태그: 'tags', 메모: 'notes',
 };
 
 export const corpOut = (c) => ({
@@ -40,7 +41,7 @@ const dcOut = (d) => ({
 });
 export const deviceOut = (d) => ({
   id: d.id, corpId: d.corp_id, datacenterId: d.datacenter_id, type: d.type, name: d.name, mgmtAddress: d.mgmt_address,
-  vendor: d.vendor, model: d.model, serial: d.serial, owner: d.owner, status: d.status, notes: d.notes,
+  vendor: d.vendor, model: d.model, serial: d.serial, owner: d.owner, status: d.status, notes: d.notes, tags: colToTags(d.tags),
   createdAt: d.created_at, updatedAt: d.updated_at,
 });
 
@@ -195,7 +196,10 @@ export function corpsRouter(db) {
       where.push("(name LIKE ? ESCAPE '\\' OR mgmt_address LIKE ? ESCAPE '\\' OR serial LIKE ? ESCAPE '\\')");
       args.push(q, q, q);
     }
-    const rows = db.prepare(`SELECT * FROM devices WHERE ${where.join(' AND ')} ORDER BY name`).all(...args);
+    const tf = parseTagFilter(req.query.tags);
+    if (tf.error) throw bad(tf.error);
+    let rows = db.prepare(`SELECT * FROM devices WHERE ${where.join(' AND ')} ORDER BY name`).all(...args);
+    if (tf.terms.length) rows = rows.filter((d) => matchTags(colToTags(d.tags), tf.terms));
     const policies = policiesForCorp(db, c.id);
     const monitoring = effectiveMonitoring(policies);
     const statuses = loadStatusMap(db, c.id);
@@ -205,6 +209,17 @@ export function corpsRouter(db) {
       const st = statuses.get(d.id) || null;
       return { ...out, violations: evaluateDevice(out, policies), live: st, health: deviceHealth(st, monitoring, t) };
     }));
+  }));
+
+  /** 태그 목록 — 필터 고르기용. 태그별 장비 수와 키별 묶음. */
+  r.get('/:corpId/tags', wrap((req, res) => {
+    const c = readCorp(req);
+    const count = new Map();
+    for (const d of db.prepare("SELECT tags FROM devices WHERE corp_id = ? AND tags != ''").all(c.id)) {
+      for (const t of colToTags(d.tags)) count.set(t, (count.get(t) || 0) + 1);
+    }
+    const tags = [...count].map(([tag, n]) => ({ tag, key: tagKey(tag), count: n })).sort((a, b) => a.tag.localeCompare(b.tag));
+    res.json(tags);
   }));
 
   /** 장비 상세 — 장비 · 데이터센터 · 최신 상태(live — 운영 상태 status 와 다르다) · 정책 위반 · 이 장비의 변경 기록. */
@@ -239,7 +254,13 @@ export function corpsRouter(db) {
       owner: pick('owner', 100),
       status: b.status === undefined ? (cur ? cur.status : 'active') : oneOf(b.status, DEVICE_STATUS, 'status'),
       notes: optStr(b.notes, 2000, 'notes') ?? (cur ? cur.notes : ''),
+      tags: cur ? cur.tags : [],
     };
+    if (b.tags !== undefined) {
+      const t = normalizeTags(b.tags);
+      if (t.error) throw bad(t.error);
+      out.tags = t.tags;
+    }
     // 장비는 자기 법인의 데이터센터에만 둘 수 있다(다른 법인 데이터센터 id 를 넣어 넘기는 것 차단).
     if (!db.prepare('SELECT 1 FROM datacenters WHERE id = ? AND corp_id = ?').get(out.datacenterId, c.id)) {
       throw bad('이 법인의 데이터센터가 아닙니다.');
@@ -269,9 +290,9 @@ export function corpsRouter(db) {
     let info;
     try {
       info = db.prepare(
-        `INSERT INTO devices (corp_id, datacenter_id, type, name, mgmt_address, vendor, model, serial, owner, status, notes,
-                              created_by, updated_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).run(c.id, d.datacenterId, d.type, d.name, d.mgmtAddress, d.vendor, d.model, d.serial, d.owner, d.status, d.notes,
+        `INSERT INTO devices (corp_id, datacenter_id, type, name, mgmt_address, vendor, model, serial, owner, status, notes, tags,
+                              created_by, updated_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(c.id, d.datacenterId, d.type, d.name, d.mgmtAddress, d.vendor, d.model, d.serial, d.owner, d.status, d.notes, tagsToCol(d.tags),
         req.user.id, req.user.id, t, t);
     } catch (e) { mapUnique(e, '이 법인에 같은 이름의 장비가 있습니다.'); }
     audit(db, req.user, 'device.create', { corpId: c.id, target: d.name, detail: { type: d.type, datacenterId: d.datacenterId } });
@@ -293,8 +314,8 @@ export function corpsRouter(db) {
     try {
       db.prepare(
         `UPDATE devices SET datacenter_id = ?, type = ?, name = ?, mgmt_address = ?, vendor = ?, model = ?, serial = ?, owner = ?,
-                            status = ?, notes = ?, updated_by = ?, updated_at = ? WHERE id = ?`,
-      ).run(d.datacenterId, d.type, d.name, d.mgmtAddress, d.vendor, d.model, d.serial, d.owner, d.status, d.notes, req.user.id, now(), cur.id);
+                            status = ?, notes = ?, tags = ?, updated_by = ?, updated_at = ? WHERE id = ?`,
+      ).run(d.datacenterId, d.type, d.name, d.mgmtAddress, d.vendor, d.model, d.serial, d.owner, d.status, d.notes, tagsToCol(d.tags), req.user.id, now(), cur.id);
     } catch (e) { mapUnique(e, '이 법인에 같은 이름의 장비가 있습니다.'); }
     audit(db, req.user, 'device.update', { corpId: c.id, target: d.name });
     res.json({ ...deviceOut(db.prepare('SELECT * FROM devices WHERE id = ?').get(cur.id)), violations: warnings });
@@ -317,7 +338,7 @@ export function corpsRouter(db) {
     const rows = db.prepare(
       `SELECT v.*, d.code AS dc_code FROM devices v JOIN datacenters d ON d.id = v.datacenter_id WHERE v.corp_id = ? ORDER BY v.name`,
     ).all(c.id);
-    const body = toCsv(CSV_COLUMNS, rows.map((d) => [d.dc_code, d.type, d.name, d.mgmt_address, d.vendor, d.model, d.serial, d.owner, d.status, d.notes]));
+    const body = toCsv(CSV_COLUMNS, rows.map((d) => [d.dc_code, d.type, d.name, d.mgmt_address, d.vendor, d.model, d.serial, d.owner, d.status, d.tags, d.notes]));
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="devices-${c.code}.csv"`);
     res.send(body);
@@ -390,19 +411,19 @@ export function corpsRouter(db) {
 
     const t = now();
     const ins = db.prepare(
-      `INSERT INTO devices (corp_id, datacenter_id, type, name, mgmt_address, vendor, model, serial, owner, status, notes,
-                            created_by, updated_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO devices (corp_id, datacenter_id, type, name, mgmt_address, vendor, model, serial, owner, status, notes, tags,
+                            created_by, updated_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const upd = db.prepare(
       `UPDATE devices SET datacenter_id = ?, type = ?, mgmt_address = ?, vendor = ?, model = ?, serial = ?, owner = ?,
-                          status = ?, notes = ?, updated_by = ?, updated_at = ? WHERE id = ? AND corp_id = ?`,
+                          status = ?, notes = ?, tags = ?, updated_by = ?, updated_at = ? WHERE id = ? AND corp_id = ?`,
     );
     // 장비마다 변경 기록을 남긴다(장비 상세의 '변경 기록' 이 CSV 로 들어온 장비에도 보이게). 같은 트랜잭션 안에서.
     const log = db.prepare("INSERT INTO audit_log (ts, user_id, username, corp_id, action, target, detail) VALUES (?, ?, ?, ?, ?, ?, '{\"via\":\"csv\"}')");
     tx(db, () => {
       for (const { cur, d } of plan) {
-        if (cur) upd.run(d.datacenterId, d.type, d.mgmtAddress, d.vendor, d.model, d.serial, d.owner, d.status, d.notes, req.user.id, t, cur.id, c.id);
-        else ins.run(c.id, d.datacenterId, d.type, d.name, d.mgmtAddress, d.vendor, d.model, d.serial, d.owner, d.status, d.notes, req.user.id, req.user.id, t, t);
+        if (cur) upd.run(d.datacenterId, d.type, d.mgmtAddress, d.vendor, d.model, d.serial, d.owner, d.status, d.notes, tagsToCol(d.tags), req.user.id, t, cur.id, c.id);
+        else ins.run(c.id, d.datacenterId, d.type, d.name, d.mgmtAddress, d.vendor, d.model, d.serial, d.owner, d.status, d.notes, tagsToCol(d.tags), req.user.id, req.user.id, t, t);
         log.run(t, req.user.id, req.user.username, c.id, cur ? 'device.update' : 'device.create', d.name);
       }
     });

@@ -2,7 +2,7 @@
 //
 // 정책 종류(type)
 //   naming          : rules = { pattern: '^KR-[A-Z0-9-]+$', deviceTypes?: [...] }  장비 이름 규칙
-//   required_fields : rules = { fields: ['serial','model',...], deviceTypes?: [...] } 필수 입력 항목
+//   required_fields : rules = { fields: ['serial','model',...], tagKeys?: ['env',...], deviceTypes?: [...] } 필수 입력 항목·필수 태그 키
 //   monitoring      : rules = { pollIntervalSec, thresholds: { cpu, memory, disk } }  법인에 배포하는 감시 설정
 //
 // enforcement
@@ -21,6 +21,7 @@ const MAX_NAME = 128;
 // 반복자(+ * {n,})가 들어 있는 그룹에 다시 반복자가 붙는 형태 · 선택(|)이 든 그룹에 반복자가 붙는 형태.
 const NESTED_QUANTIFIER = /\([^()]*(?:[+*]|\{\d+,\d*\}|\|)[^()]*\)\s*(?:[+*]|\{\d+,\d*\})/;
 const BACKREF = /\\[1-9]/;
+const TAG_KEY_RE = /^[a-z0-9][a-z0-9_.\-/]{0,63}$/;
 
 /** 정책 rules 검증·정규화. 문제가 있으면 { error } */
 export function normalizeRules(type, rules) {
@@ -39,8 +40,11 @@ export function normalizeRules(type, rules) {
   }
   if (type === 'required_fields') {
     const fields = Array.isArray(r.fields) ? [...new Set(r.fields.filter((f) => DEVICE_FIELDS.includes(f)))] : [];
-    if (!fields.length) return { error: `필수 항목(fields)을 하나 이상 고르세요: ${DEVICE_FIELDS.join(', ')}` };
-    return { rules: { fields, deviceTypes } };
+    const rawKeys = Array.isArray(r.tagKeys) ? r.tagKeys : typeof r.tagKeys === 'string' ? r.tagKeys.split(/[\s,;]+/) : [];
+    const tagKeys = [...new Set(rawKeys.filter((k) => typeof k === 'string').map((k) => k.trim().toLowerCase()).filter(Boolean))];
+    if (tagKeys.length > 20 || tagKeys.some((k) => !TAG_KEY_RE.test(k))) return { error: '필수 태그 키는 영문 소문자·숫자·_ . - / 로 20개까지입니다.' };
+    if (!fields.length && !tagKeys.length) return { error: `필수 항목(fields)이나 필수 태그 키(tagKeys)를 하나 이상 지정하세요: ${DEVICE_FIELDS.join(', ')}` };
+    return { rules: { fields, tagKeys, deviceTypes } };
   }
   if (type === 'monitoring') {
     const out = {};
@@ -90,8 +94,13 @@ export function evaluateDevice(device, policies) {
       const ok = !!re && re.test(name);
       if (!ok) violations.push({ policyId: p.id, policyName: p.name, enforcement: p.enforcement, message: `이름이 규칙(${rules.pattern})에 맞지 않습니다.` });
     } else if (p.type === 'required_fields') {
-      const missing = rules.fields.filter((f) => !String(device[f] ?? '').trim());
-      if (missing.length) violations.push({ policyId: p.id, policyName: p.name, enforcement: p.enforcement, message: `필수 항목 누락: ${missing.join(', ')}` });
+      const missing = (rules.fields || []).filter((f) => !String(device[f] ?? '').trim());
+      const keys = new Set((device.tags || []).map((t) => (t.includes(':') ? t.slice(0, t.indexOf(':')) : t)));
+      const missingTags = (rules.tagKeys || []).filter((k) => !keys.has(k));
+      const parts = [];
+      if (missing.length) parts.push(`필수 항목 누락: ${missing.join(', ')}`);
+      if (missingTags.length) parts.push(`필수 태그 없음: ${missingTags.map((k) => `${k}:…`).join(', ')}`);
+      if (parts.length) violations.push({ policyId: p.id, policyName: p.name, enforcement: p.enforcement, message: parts.join(' · ') });
     }
   }
   return violations;

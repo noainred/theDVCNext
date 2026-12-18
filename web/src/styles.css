@@ -120,3 +120,10 @@ td a { color: #1d4ed8; text-decoration: none; }
 .trend-top { margin-top: 14px; }
 .mini { display: inline-block; width: 90px; height: 6px; background: #eef1f5; border-radius: 3px; overflow: hidden; vertical-align: middle; }
 .mini span { display: block; height: 100%; background: #257de0; border-radius: 3px; }
+/* ── 태그 ─────────────────────────────────────────────── */
+.chips { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.chip { display: inline-block; padding: 0 7px; border-radius: 4px; font-size: 12px; line-height: 20px; background: #f1f5f9; border: 1px solid #e2e8f0; color: #334155; font-family: ui-monospace, monospace; white-space: nowrap; text-decoration: none; }
+a.chip:hover { border-color: #93c5fd; color: #1d4ed8; }
+input.tagfilter { min-width: 220px; }
+@media (max-width: 760px) { input.tagfilter { min-width: 0; width: 100%; } }
+td .chips { flex-wrap: nowrap; }

@@ -27,7 +27,9 @@ const useHash = () => {
 export default function App() {
   const [me, setMe] = useState(undefined);
   const [corps, setCorps] = useState([]);
-  const path = useHash();
+  const full = useHash();
+  const [path, queryStr = ''] = full.split('?');
+  const query = new URLSearchParams(queryStr);
 
   const loadMe = useCallback(async () => {
     try {
@@ -52,7 +54,7 @@ export default function App() {
     const corpId = Number(seg[1]);
     if (seg[2] === 'dc' && seg[3]) view = <DatacenterPage key={path} corpId={corpId} dcId={Number(seg[3])} me={me} />;
     else if (seg[2] === 'devices' && seg[3]) view = <DevicePage key={path} corpId={corpId} deviceId={Number(seg[3])} me={me} />;
-    else view = <CorpPage key={corpId} corpId={corpId} tab={seg[2] || 'overview'} me={me} />;
+    else view = <CorpPage key={corpId} corpId={corpId} tab={seg[2] || 'overview'} me={me} tags={query.get('tags') || ''} />;
   } else if (seg[0] === 'corps') {
     section = 'corps';
     view = <CorpList corps={corps} />;

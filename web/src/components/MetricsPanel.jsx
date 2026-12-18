@@ -3,6 +3,7 @@ import { get } from '../api.js';
 import { ErrorBox } from './ui.jsx';
 import TrendChart from './TrendChart.jsx';
 import Table from './Table.jsx';
+import { TagFilter } from './Tags.jsx';
 
 export const RANGES = [['1h', '1시간'], ['6h', '6시간'], ['24h', '24시간'], ['7d', '7일'], ['30d', '30일']];
 const CHARTS = [['cpu', 'CPU'], ['memory', '메모리'], ['disk', '디스크']];
@@ -72,12 +73,16 @@ export function DeviceMetrics({ corpId, deviceId }) {
 export function CorpMetrics({ corpId, datacenterId }) {
   const [range, setRange] = useState('24h');
   const [metric, setMetric] = useState('cpu');
+  const [tags, setTags] = useState('');
   const dc = datacenterId ? `&datacenterId=${datacenterId}` : '';
-  const [data, error] = useSeries(`/api/corps/${corpId}/metrics?range=${range}&metric=${metric}${dc}`);
+  const tq = tags ? `&tags=${encodeURIComponent(tags)}` : '';
+  const [data, error] = useSeries(`/api/corps/${corpId}/metrics?range=${range}&metric=${metric}${dc}${tq}`);
   return (
     <>
       <div className="trend-bar">
         <RangePicker value={range} onChange={setRange} />
+        <TagFilter corpId={corpId} value={tags} onChange={setTags} />
+        {data && data.deviceCount !== null && <span className="badge">대상 장비 {data.deviceCount}대</span>}
         {data && <span className="muted">{resLabel(data.resolutionSec)} 단위 · 선은 장비 전체 평균, 옅은 띠는 가장 높은 장비 값</span>}
       </div>
       <ErrorBox error={error} />

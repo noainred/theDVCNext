@@ -3,9 +3,9 @@ import { post } from '../../api.js';
 import Table from '../../components/Table.jsx';
 import { ErrorBox, Card } from '../../components/ui.jsx';
 
-const TEMPLATE = '\uFEFFdatacenter,type,name,mgmtAddress,vendor,model,serial,owner,status,notes\r\n'
-  + 'ICN1,vcenter,kr-vc-icn1,10.1.0.10,VMware,vCenter 8,,홍길동,active,\r\n'
-  + 'ICN1,server,kr-esx-001,10.1.1.11,Dell,PowerEdge R760,ABC1234,홍길동,active,\r\n';
+const TEMPLATE = '\uFEFFdatacenter,type,name,mgmtAddress,vendor,model,serial,owner,status,tags,notes\r\n'
+  + 'ICN1,vcenter,kr-vc-icn1,10.1.0.10,VMware,vCenter 8,,홍길동,active,env:prod role:vcenter,\r\n'
+  + 'ICN1,server,kr-esx-001,10.1.1.11,Dell,PowerEdge R760,ABC1234,홍길동,active,env:prod role:esxi,\r\n';
 
 /** 장비 CSV 가져오기 — 미리 검사 후 가져오기. 한 줄이라도 오류면 서버가 아무것도 저장하지 않는다. */
 export default function DeviceImport({ corp, onDone, onClose }) {
@@ -46,7 +46,7 @@ export default function DeviceImport({ corp, onDone, onClose }) {
   return (
     <Card title="장비 CSV 가져오기" actions={<><button onClick={template}>양식 받기</button><button onClick={onClose}>닫기</button></>}>
       <p className="muted">
-        열: datacenter(데이터센터 코드) · type · name · mgmtAddress · vendor · model · serial · owner · status · notes. 이름이 같은 장비는 고치고, 없으면 새로 만듭니다.
+        열: datacenter(데이터센터 코드) · type · name · mgmtAddress · vendor · model · serial · owner · status · tags(공백 구분) · notes. 이름이 같은 장비는 고치고, 없으면 새로 만듭니다.
         머리글에 없는 열은 기존 값을 그대로 둡니다. 한 줄이라도 오류가 있으면 아무것도 저장하지 않습니다(최대 1만 행).
       </p>
       <div className="actions">
