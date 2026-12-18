@@ -12,12 +12,10 @@ import { vcenterClusters, TIGHT_PCT } from '../cluster/clusters.js';
 import { healthOf } from '../compute/compute.js';
 import { MAINT_FRESH_MS } from '../hostmaint/hostmaint.js';
 
-const SAFE_NAME = /^[\p{L}\p{N} _.()-]{1,80}$/u;
+import { safeName, psq as q, psComment as clean } from '../util/powercli.js';
+
 const BAD_STATES = new Set(['down', 'stale']);
 const r1 = (v) => Math.round(v * 10) / 10;
-const q = (s) => `'${s}'`;
-// 주석 줄에 넣는 이름 — 줄바꿈 등 제어 문자를 지운다(주석을 벗어나 명령 줄이 되지 않게).
-const clean = (s) => String(s ?? '').replace(/[\u0000-\u001f\u007f\u0085\u2028\u2029]/g, ' ').slice(0, 120);
 
 /** 역할 이름 → 규칙 이름 조각(영문·숫자·-만, 40자) */
 function ruleSlug(s) {
@@ -99,7 +97,7 @@ export function spreadPlans(db, svc, at = Date.now()) {
 
 /** PowerCLI 초안 — 이름이 안전한 줄만. 아무 줄도 못 만들면 빈 문자열. */
 export function powercliOf(svc, plan) {
-  const safe = (s) => typeof s === 'string' && SAFE_NAME.test(s);
+  const safe = safeName;
   const lines = [];
   const skipped = [];
   for (const m of plan.moves) {

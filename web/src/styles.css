@@ -537,6 +537,10 @@ a.badge { text-decoration: none; } a.badge:hover { filter: brightness(.95); }
 .wi-after { opacity: 0.85; } .wi-after.t-ok { background: #17b26a; } .wi-after.t-warn { background: #f79009; } .wi-after.t-bad { background: #d92d20; }
 .wi-ok { color: #067647; } .wi-warn { color: #b54708; } .wi-bad { color: #b42318; }
 .wi-h4 { margin: 10px 0 6px; font-size: 13px; }
+.cmp-bal-btn { cursor: pointer; border: 1px solid #fec84b; font: inherit; font-size: 12px; }
+.cmp-bal-btn:hover, .cmp-bal-btn.on { background: #fef0c7; border-color: #f79009; }
+.bal { border-color: #fec84b; }
+.bal .wi-bar + .wi-bar { margin-top: 4px; }
 .wi-svc { display: flex; align-items: baseline; gap: 6px 8px; flex-wrap: wrap; padding: 3px 0; }
 .wi-roles { display: inline-flex; gap: 4px 10px; flex-wrap: wrap; }
 /* VM 한 대 */

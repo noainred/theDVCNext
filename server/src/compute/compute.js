@@ -2,6 +2,7 @@
 // 새로 수집하지 않는다: clusters(엣지 vCenter 보고) · vms(VM 목록) · devices · device_status · device_hardware(Redfish) ·
 // host_maintenance · 보증을 읽는 시점에 맞춘다. 판정은 각 모듈의 것을 그대로 쓴다(N+1·과할당 = cluster/clusters.js, VM 점검 = vms/vms.js).
 import { vcenterClusters } from '../cluster/clusters.js';
+import { balanceOf, balanceText } from '../cluster/balance.js';
 import { flagsOf } from '../vms/vms.js';
 import { getAlerting } from '../settings.js';
 import { MAINT_FRESH_MS, maintCountsByCorp } from '../hostmaint/hostmaint.js';
@@ -101,11 +102,14 @@ export function vcenterView(db, vc, at = Date.now()) {
       vmsOn: on.length, vcpuOn: on.reduce((a, m) => a + (m.cpu || 0), 0), vms,
     };
   };
-  const out = clusters.map((c) => ({
-    key: c.key, name: c.name, ha: c.ha, admission: c.admission, drs: c.drs, drsMode: c.drsMode, status: c.status,
-    cpuPct: c.cpuPct, cpuN1: c.cpuN1, memPct: c.memPct, memN1: c.memN1, hostCount: c.hostCount, activeCount: c.activeCount, overcommit: c.overcommit,
-    hosts: c.hosts.map(hostOut),
-  }));
+  const out = clusters.map((c) => {
+    const hosts = c.hosts.map(hostOut);
+    return {
+      key: c.key, name: c.name, ha: c.ha, admission: c.admission, drs: c.drs, drsMode: c.drsMode, status: c.status,
+      cpuPct: c.cpuPct, cpuN1: c.cpuN1, memPct: c.memPct, memN1: c.memN1, hostCount: c.hostCount, activeCount: c.activeCount, overcommit: c.overcommit,
+      balance: balanceOf(hosts), hosts,
+    };
+  });
   const loose = [...byHost.keys()].filter((h) => !placed.has(h)).sort();
   if (loose.length) {
     out.push({ key: null, name: '클러스터 밖', status: null, hostCount: loose.length, activeCount: null, overcommit: null,
@@ -120,11 +124,17 @@ function vcenterChecks(clusters, rows, sync, at) {
   const out = [];
   for (const c of clusters) {
     if (c.key === null) continue;
-    if (c.status === 'over') out.push({ level: 'bad', text: `${c.name}: 호스트 1대 장애 시 메모리 ${c.memN1}% — 남은 호스트가 받지 못합니다${c.admission === false ? ' · 승인 제어 꺼짐' : ''}.` });
-    else if (c.status === 'tight') out.push({ level: 'warn', text: `${c.name}: 호스트 1대 장애 시 메모리 ${c.memN1}% — 빠듯합니다.` });
+    // over·tight 는 CPU·메모리 중 나쁜 쪽으로 정해진다(clusterCapacity) — 글도 그 자원으로
+    const [res, n1] = (c.cpuN1 ?? -1) > (c.memN1 ?? -1) ? ['CPU', c.cpuN1] : ['메모리', c.memN1];
+    if (c.status === 'over') out.push({ level: 'bad', text: `${c.name}: 호스트 1대 장애 시 ${res} ${n1}% — 남은 호스트가 받지 못합니다${c.admission === false ? ' · 승인 제어 꺼짐' : ''}.` });
+    else if (c.status === 'tight') out.push({ level: 'warn', text: `${c.name}: 호스트 1대 장애 시 ${res} ${n1}% — 빠듯합니다.` });
     else if (c.status === 'single') out.push({ level: 'warn', text: `${c.name}: 일하는 호스트가 1대뿐입니다(${c.activeCount}/${c.hostCount}대).` });
     if (c.ha === false) out.push({ level: 'warn', text: `${c.name}: vSphere HA 가 꺼져 있습니다 — 호스트가 멈추면 VM 이 다른 호스트에서 다시 켜지지 않습니다.` });
     if (c.overcommit?.known && c.overcommit.high) out.push({ level: 'warn', text: `${c.name}: 과할당 vCPU ${c.overcommit.vcpuRatio ?? '—'}:1 · 메모리 ${c.overcommit.vramPct ?? '—'}% (참고 기준 4:1 · 100%).` });
+    if (c.balance?.imbalanced) {
+      const drs = c.drs === false ? ' · DRS 꺼짐' : c.drs && c.drsMode && c.drsMode !== 'fullyAutomated' ? ` · DRS ${c.drsMode === 'manual' ? '수동' : c.drsMode === 'partiallyAutomated' ? '부분 자동' : c.drsMode}` : '';
+      out.push({ level: 'warn', kind: 'balance', cluster: c.key, metric: c.balance.metric, text: `${c.name}: ${balanceText(c.balance)}${drs}.` });
+    }
     for (const h of c.hosts) if (h.maintenance && h.vmsOn) out.push({ level: 'warn', text: `${h.name}: 유지보수 모드인데 켜진 VM ${h.vmsOn}대가 남아 있습니다.` });
   }
   if (!sync) out.push({ level: 'info', text: 'VM 목록을 아직 받지 못했습니다 — 엣지 0.4.0 이상이 VM 목록을 보내면 호스트마다 VM 칸이 채워집니다.' });
