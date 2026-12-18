@@ -40,6 +40,7 @@ function useSeries(url) {
 const resLabel = (sec) => (sec >= 3600 ? '1시간' : `${sec / 60}분`);
 
 function Charts({ data, withAvailability }) {
+  const usual = (k) => (withAvailability ? { loKey: `${k}Lo`, hiKey: `${k}Hi` } : {});
   const [hover, setHover] = useState(null);
   const s = data.summary;
   const sum = (k) => (s ? (s[k].avg === null ? '값 없음' : `평균 ${s[k].avg}% · 최대 ${s[k].max}%`) : '');
@@ -48,13 +49,13 @@ function Charts({ data, withAvailability }) {
       {CHARTS.map(([k, t]) => (
         <TrendChart
           key={k} title={t} points={data.points} valueKey={k} maxKey={`${k}Max`} threshold={data.thresholds?.[k]}
-          resolutionSec={data.resolutionSec} hover={hover} onHover={setHover} summary={sum(k)} gap={data.gapBuckets}
+          resolutionSec={data.resolutionSec} hover={hover} onHover={setHover} summary={sum(k)} gap={data.gapBuckets} {...usual(k)}
         />
       ))}
       {withAvailability && HW.filter(([k]) => s?.[k]?.samples > 0).map(([k, t, unit]) => (
         <TrendChart
           key={k} title={t} points={data.points} valueKey={k} maxKey={`${k}Max`} unit={unit} yMax={niceMax(s[k].max)}
-          resolutionSec={data.resolutionSec} hover={hover} onHover={setHover} gap={data.gapBuckets}
+          resolutionSec={data.resolutionSec} hover={hover} onHover={setHover} gap={data.gapBuckets} {...usual(k)}
           summary={`평균 ${s[k].avg}${unit} · 최대 ${s[k].max}${unit}`}
         />
       ))}
@@ -76,7 +77,7 @@ export function DeviceMetrics({ corpId, deviceId }) {
     <>
       <div className="trend-bar">
         <RangePicker value={range} onChange={setRange} />
-        {data && <span className="muted">{resLabel(data.resolutionSec)} 단위 · 선은 평균, 옅은 띠는 그 구간의 최대</span>}
+        {data && <span className="muted">{resLabel(data.resolutionSec)} 단위 · 선은 평균, 옅은 파란 띠는 그 구간의 최대, 회색 띠는 평소 범위(같은 시각 지난 14일)</span>}
       </div>
       <ErrorBox error={error} />
       {data ? <Charts data={data} withAvailability /> : !error && <div className="muted">불러오는 중…</div>}

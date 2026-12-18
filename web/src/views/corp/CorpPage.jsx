@@ -10,6 +10,7 @@ import Downtimes from './Downtimes.jsx';
 import EventsTable from '../../components/EventsTable.jsx';
 import { CorpMetrics } from '../../components/MetricsPanel.jsx';
 import IncidentsTable from '../../components/IncidentsTable.jsx';
+import Insights from '../../components/Insights.jsx';
 
 /** 법인 화면 — 탭 넷: 개요 · 장비 · 정책 · 운영(구성원·엣지·기록). */
 export default function CorpPage({ corpId, tab, me, tags = '' }) {
@@ -129,6 +130,9 @@ function CorpOverview({ corp }) {
       </Card>
       <Card title={`사건 — 진행 중 ${incidents.filter((i) => i.open).length}건`}>
         <IncidentsTable rows={incidents} limit={10} empty="기록된 사건이 없습니다." />
+      </Card>
+      <Card title="인사이트 — 이상 탐지 · 용량 예측">
+        <Insights url={`/api/corps/${corp.id}/insights`} />
       </Card>
       <Card title={`이벤트 — 열림 ${events.filter((e) => e.open).length}건`}>
         <EventsTable
