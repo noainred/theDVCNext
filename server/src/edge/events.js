@@ -11,6 +11,7 @@
 //                  이번 보고에 점검 결과가 없으면 그대로(엣지가 못 본 것은 판단하지 않는다).
 //   log          : 엣지 syslog 요약에서 이번 주기 심각(emerg·alert·crit) 로그가 1건 이상 → 열림(값 = 건수, 최신값, 내용 = 가장 심각한 패턴),
 //                  요약이 왔는데 0건이면 닫힘. syslog 를 켜지 않은 엣지(요약 없음)는 판단하지 않는다.
+//   forecast     : 보고가 아니라 인사이트 주기(10분)가 연다 — insight/forecastEvents.js(용량 예측상 fullDays 안에 100%).
 //   stale        : 보고가 '수집 주기 × 3' 넘게 없으면 주기 점검(sweepStale)이 연다. 다음 보고가 오면 닫힌다.
 // '판단할 수 없음' 은 열지도 닫지도 않는다 — 못 읽은 값을 정상으로도 장애로도 세지 않는다.
 //
@@ -252,4 +253,4 @@ export function pruneEvents(db, at = Date.now()) {
     .run(at - EVENT_RETENTION_MS).changes;
 }
 
-export const KIND_LABEL = { down: '장애', stale: '보고 끊김', 'breach:cpu': 'CPU 임계 초과', 'breach:memory': '메모리 임계 초과', 'breach:disk': '디스크 임계 초과', 'breach:ready': 'CPU 준비율 임계 초과', 'breach:latency': '디스크 지연 임계 초과', hardware: '하드웨어 이상', cert: '인증서 만료 임박', port: '스위치 포트 err-disabled', port_errors: '스위치 포트 오류 증가', check: '서비스 점검 실패', log: '심각 로그(syslog)' };
+export const KIND_LABEL = { down: '장애', stale: '보고 끊김', 'breach:cpu': 'CPU 임계 초과', 'breach:memory': '메모리 임계 초과', 'breach:disk': '디스크 임계 초과', 'breach:ready': 'CPU 준비율 임계 초과', 'breach:latency': '디스크 지연 임계 초과', hardware: '하드웨어 이상', cert: '인증서 만료 임박', forecast: '용량 가득 참 예고', port: '스위치 포트 err-disabled', port_errors: '스위치 포트 오류 증가', check: '서비스 점검 실패', log: '심각 로그(syslog)' };

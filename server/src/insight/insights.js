@@ -7,9 +7,12 @@
 //   이상은 이벤트·알림을 만들지 않는다(고정 임계치 알림과 겹쳐 소음이 되지 않게) — 화면에 '평소와 다름' 으로만 보인다.
 // 용량 예측(forecast)
 //   최근 30일 1시간 칸의 하루 평균으로 최소제곱 직선. 7일 이상·증가 추세·R² ≥ 0.5 일 때만 임계치·100% 도달 일수를 낸다.
+//   100% 도달이 감시 설정 fullDays(기본 7일) 안이면 'forecast' 이벤트를 연다(forecastEvents.js — 알림 대상).
 import { monitoringFor } from '../policy/engine.js';
 import { policiesForCorp, listPolicies } from '../policy/store.js';
 import { colToTags } from '../tags.js';
+import { tx } from '../db.js';
+import { applyForecastEvents } from './forecastEvents.js';
 
 export const BASELINE_DAYS = 14;
 export const MIN_SAMPLES = 5;
@@ -118,6 +121,7 @@ export function computeCorp(db, corpId, at = Date.now(), all = listPolicies(db))
       forecasts.push({
         deviceId, metric: m, current: r1(current), slopePerDay: Math.round(fit.slope * 100) / 100, r2: Math.round(fit.r2 * 100) / 100, days: pts.length,
         threshold: th[m] ?? null, daysToThreshold: r1(until(th[m] ?? null)), daysToFull: r1(until(100)),
+        lastDay: Math.max(...pts.map((p) => p[0])), // 마지막 하루 평균의 날(일 단위 epoch) — 보고가 끊긴 장비의 옛 추세를 걸러 내는 데 쓴다
       });
     }
   }
@@ -148,7 +152,10 @@ export async function refreshInsights(db, at = Date.now()) {
     const all = listPolicies(db);
     const corps = db.prepare('SELECT id FROM corporations').all();
     for (const c of corps) {
-      storeCorp(db, c.id, computeCorp(db, c.id, at, all), at);
+      const res = computeCorp(db, c.id, at, all);
+      storeCorp(db, c.id, res, at);
+      // 용량 가득 참 예고 이벤트(forecast) — 예측 저장과 따로 묶는다(이벤트 반영이 실패해도 예측 화면은 갱신되게).
+      try { tx(db, () => applyForecastEvents(db, c.id, res.forecasts, at, all)); } catch (e) { console.error('[insight] 예고 이벤트 반영 실패:', e.message); }
       await new Promise((r) => setImmediate(r));
     }
     return { corps: corps.length };
