@@ -2,6 +2,7 @@
 // 해석(parse.js) → 사용자가 볼 수 있는 법인 안에서만 조회. 질문 문장은 저장하지 않는다.
 // 범위: 법인 조회 규칙과 같다(중앙은 전 법인, 법인 사용자는 소속 법인). 질문에 볼 수 없는 법인 코드를 넣어도
 // 해석 단계에서 알아듣지 못한 낱말로 남을 뿐 그 법인을 드러내지 않는다.
+import { listChecks } from '../checks/checks.js';
 import express from 'express';
 import { requireAuth, readableCorpIds } from '../auth/access.js';
 import { evaluateDevice, monitoringFor } from '../policy/engine.js';
@@ -145,6 +146,22 @@ function askPorts(db, p, corps, at) {
   return rows;
 }
 
+/** 서비스 점검 — 실패한 것(결과가 최신이고 실패). '정상' 을 물으면 사용 중인 점검 전부. */
+function askChecks(db, p, corps, at) {
+  const match = deviceFilter(p);
+  const rows = [];
+  for (const c of corps) {
+    const devs = new Map(db.prepare('SELECT id, datacenter_id, type, name, tags FROM devices WHERE corp_id = ?').all(c.id).map((d) => [d.id, d]));
+    for (const x of listChecks(db, c.id, { at })) {
+      const d = devs.get(x.deviceId);
+      if (!x.enabled || !d || !match({ datacenterId: d.datacenter_id, type: d.type, name: d.name, tags: colToTags(d.tags) })) continue;
+      if (!p.states.includes('up') && !(x.result && !x.result.stale && !x.result.ok)) continue;
+      rows.push({ corpId: c.id, corpCode: c.code, ...x });
+    }
+  }
+  return rows;
+}
+
 /** 구성 변경 — 기간을 말하지 않으면 최근 7일. */
 function askChanges(db, p, corps, at) {
   const match = deviceFilter(p);
@@ -229,8 +246,8 @@ export function josa(word, a, b) {
   return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? a : b;
 }
 
-const NOUN = { devices: '장비', violations: '정책 위반 장비', events: '이벤트', incidents: '사건', anomalies: '평소와 다른 지표', forecasts: '용량 예측', certs: '인증서', changes: '구성 변경', slos: 'SLO 결과', storage: '스토리지', ports: '스위치' };
-const UNIT = { devices: '대', violations: '대', events: '건', incidents: '건', anomalies: '건', forecasts: '건', certs: '건', changes: '건', slos: '건', storage: '대', ports: '대' };
+const NOUN = { devices: '장비', violations: '정책 위반 장비', events: '이벤트', incidents: '사건', anomalies: '평소와 다른 지표', forecasts: '용량 예측', certs: '인증서', changes: '구성 변경', slos: 'SLO 결과', storage: '스토리지', ports: '스위치', checks: '서비스 점검' };
+const UNIT = { devices: '대', violations: '대', events: '건', incidents: '건', anomalies: '건', forecasts: '건', certs: '건', changes: '건', slos: '건', storage: '대', ports: '대', checks: '개' };
 
 export function answer(db, user, q, at = Date.now()) {
   const scope = scopeOf(db, user);
@@ -250,6 +267,7 @@ export function answer(db, user, q, at = Date.now()) {
   else if (p.topic === 'slos') rows = askSlos(db, corps, at);
   else if (p.topic === 'storage') rows = askStorage(db, p, corps, at);
   else if (p.topic === 'ports') rows = askPorts(db, p, corps, at);
+  else if (p.topic === 'checks') rows = askChecks(db, p, corps, at);
   else rows = askInsights(db, p, corpIds, p.topic);
   const total = rows.length;
   const noun = NOUN[p.topic];

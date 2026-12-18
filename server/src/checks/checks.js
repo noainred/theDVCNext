@@ -162,6 +162,12 @@ export function listChecks(db, corpId, { deviceId = null, at = now() } = {}) {
   return rows.map((c) => ({ ...checkOut(c, st.get(c.id), agg.get(c.id), staleMs, at), deviceName: c.device_name }));
 }
 
+/** 점검 개수 요약 — 실패·성공은 최신 결과만, 결과 없음·오래됨은 따로(꺼진 점검은 세지 않음). 법인 화면·전 법인 요약이 같은 판정을 쓴다. */
+export function countChecks(items) {
+  const live = items.filter((x) => x.enabled && x.result && !x.result.stale);
+  return { total: items.length, failing: live.filter((x) => !x.result.ok).length, ok: live.filter((x) => x.result.ok).length, unknown: items.filter((x) => x.enabled).length - live.length };
+}
+
 export function checksRouter(db) {
   const r = express.Router();
   r.use(requireAuth);
@@ -184,8 +190,7 @@ export function checksRouter(db) {
     const items = listChecks(db, c.id);
     const rank = (x) => (!x.enabled ? 3 : !x.result ? 2 : x.result.stale ? 2 : x.result.ok ? 1 : 0);
     items.sort((a, b) => rank(a) - rank(b) || a.deviceName.localeCompare(b.deviceName) || a.name.localeCompare(b.name));
-    const live = items.filter((x) => x.enabled && x.result && !x.result.stale);
-    res.json({ total: items.length, failing: live.filter((x) => !x.result.ok).length, ok: live.filter((x) => x.result.ok).length, unknown: items.filter((x) => x.enabled).length - live.length, items, canManage: canManageDevices(req.user, c.id) });
+    res.json({ ...countChecks(items), items, canManage: canManageDevices(req.user, c.id) });
   }));
 
   r.get('/corps/:corpId/devices/:deviceId/checks', wrap((req, res) => {

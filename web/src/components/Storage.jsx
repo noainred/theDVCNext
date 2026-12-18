@@ -106,7 +106,7 @@ export function InfraSummary() {
   useEffect(() => { get('/api/infra/summary').then(setRows, () => setRows([])); }, []);
   if (!rows.length) return null;
   return (
-    <Card title="법인별 스토리지 용량 · 스위치 포트">
+    <Card title="법인별 스토리지 · 스위치 포트 · 서비스 점검">
       <Table rows={rows} rowKey={(r) => r.corpId} columns={[
         { key: 'code', title: '법인', render: (r) => <a href={`#/corps/${r.corpId}`}>{r.code} · {r.name}</a> },
         { key: 'stPct', title: '스토리지 사용률', sort: (r) => r.storage?.usedPct ?? null, render: (r) => (r.storage ? <UsageBar pct={r.storage.usedPct} /> : '—') },
@@ -115,6 +115,7 @@ export function InfraSummary() {
         { key: 'sw', title: '스위치', sort: (r) => r.network?.switches ?? null, render: (r) => r.network?.switches ?? '—' },
         { key: 'ed', title: 'err-disabled', sort: (r) => r.network?.errDisabled ?? null, render: (r) => (r.network ? (r.network.errDisabled ? <b className="bad-text">{r.network.errDisabled}</b> : '0') : '—') },
         { key: 'down', title: '포트 down', sort: (r) => r.network?.down ?? null, render: (r) => r.network?.down ?? '—' },
+        { key: 'ck', title: '서비스 점검 실패', sort: (r) => r.checks?.failing ?? null, render: (r) => (r.checks ? <span title={`전체 ${r.checks.total} · 성공 ${r.checks.ok} · 결과 없음·오래됨 ${r.checks.unknown}`}>{r.checks.failing ? <b className="bad-text">{r.checks.failing}</b> : '0'} / {r.checks.total}</span> : '—') },
         { key: 'stale', title: '오래된 값', sort: (r) => (r.storage?.excluded || 0) + (r.network?.stale || 0), render: (r) => { const n = (r.storage?.excluded || 0) + (r.network?.stale || 0); return n ? <span className="warn-fact">{n}대</span> : '0'; } },
       ]} />
     </Card>
