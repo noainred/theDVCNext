@@ -48,6 +48,8 @@ export function vmCell(r, at) {
   return {
     key: r.vm_key, name: r.name, power: r.power, tone, flags, cpu: r.cpu, memMb: r.mem_mb, guestOs: r.guest_os, ip: r.ip,
     snapshots: r.snapshots, oldestSnapshotAt: r.oldest_snapshot_at, tools: r.tools, status: r.status, powerSince: r.power_since ?? r.first_seen_at,
+    // 마지막 사용률 표본(엣지 0.10.0+, 켜진 VM) — 없으면 null('VM 색: CPU·메모리' 에서 회색)
+    cpuPct: r.power === 'on' ? r.cpu_pct ?? null : null, memPct: r.power === 'on' ? r.mem_pct ?? null : null,
   };
 }
 

@@ -60,6 +60,11 @@ test('엣지 표본 → 일별 · API · VM 상세', async () => {
     assert.deepEqual([d.verdict.kind, d.nowCpu, d.days.at(-1).cpuMax, d.days.at(-1).cpuAvg, d.days.at(-1).samples], ['over', 7.5, 12.5, 10, 2]);
     assert.equal((await t.call(tok.krview, 'GET', `/api/compute/vcenters/${vcId}/vms/v2`)).body.usage.verdict, null); // 꺼진 VM 은 판단 안 함
 
+    // 가상화 칸 — 마지막 표본(꺼진 VM 은 null)
+    const cells = (await t.call(tok.krview, 'GET', `/api/compute/vcenters/${vcId}`)).body.clusters.flatMap((c) => c.hosts.flatMap((h) => h.vms));
+    const cell = Object.fromEntries(cells.map((v) => [v.key, v]));
+    assert.deepEqual([cell.v1.cpuPct, cell.v1.memPct, cell.v2.cpuPct, cell.v3.cpuPct], [7.5, 11, null, null]);
+
     // 질문 — 줄일 VM · 늘릴 VM · 이름 조각 · 범위
     const ask = async (tk, q) => (await t.call(tk, 'POST', '/api/ask', { q })).body;
     let a = await ask(tok.krview, '과하게 잡힌 VM');

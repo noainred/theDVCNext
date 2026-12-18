@@ -518,6 +518,8 @@ a.badge { text-decoration: none; } a.badge:hover { filter: brightness(.95); }
 .svc-node-sub { font-size: 11px; fill: #667085; }
 /* 호스트를 빼면? */
 .cmp-host-f { display: flex; align-items: center; gap: 6px; justify-content: space-between; flex-wrap: wrap; }
+.cmp-host-top { margin-top: 4px; color: #344054; overflow-wrap: anywhere; }
+.cmp-host-top .link-btn { font-size: inherit; padding: 0; }
 .cmp-out-btn { font: inherit; font-size: 11px; line-height: 1.4; padding: 1px 7px; border-radius: 999px; border: 1px solid #d0d5dd; background: #fff; color: #475467; cursor: pointer; white-space: nowrap; }
 .cmp-out-btn:hover { border-color: #98a2b3; }
 .cmp-out-btn.on { border-color: #d92d20; color: #b42318; background: #fef3f2; }

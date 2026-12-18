@@ -20,6 +20,14 @@ const DAY = 86400000;
 const SVC_COLORS = ['#257de0', '#f47230', '#00b894'];
 const SVC_OTHER = '#667085';
 const SVC_NONE = '#e4e7ec';
+// 'VM 색: CPU·메모리' — 마지막 사용률 표본(엣지 0.10.0+)을 한 색(파랑) 밝음→짙음 다섯 칸으로. 칸이 작은 표시라 가장 옅은 칸도 바탕과 구분되는
+// 단계(250)부터 쓴다. 표본 없음(꺼짐·옛 엣지)은 회색 — 범례 칩으로 칸마다 골라 볼 수 있다(색에만 기대지 않음).
+const USE_BUCKETS = [[0, 20, '#84b9f3', '20% 미만'], [20, 40, '#519ced', '20~40%'], [40, 60, '#257de0', '40~60%'], [60, 80, '#1b64be', '60~80%'], [80, Infinity, '#0e3d7e', '80% 이상']];
+const USE_NONE = '#e4e7ec';
+const useOf = (m, mode) => (mode === 'cpu' ? m.cpuPct : m.memPct);
+const bucketOf = (v) => (v === null || v === undefined ? 'none' : USE_BUCKETS.findIndex(([a, b]) => v >= a && v < b));
+const useColor = (v) => { const b = bucketOf(v); return b === 'none' ? USE_NONE : USE_BUCKETS[b][2]; };
+const isUse = (mode) => mode === 'cpu' || mode === 'mem';
 const svcColor = (services, sid) => {
   if (sid === null || sid === undefined) return SVC_NONE;
   const i = services.findIndex((x) => x.id === sid);
@@ -119,7 +127,9 @@ function ClusterChips({ c }) {
 }
 
 function HostCard({ h, corpId, focus, picked, onPick, mode, services, isOut, onOut }) {
-  const dimOf = (m) => (focus === null ? false : mode === 'svc' ? (focus === 'none' ? m.svc !== null : m.svc !== focus) : focus !== m.tone);
+  const dimOf = (m) => (focus === null ? false : mode === 'svc' ? (focus === 'none' ? m.svc !== null : m.svc !== focus) : isUse(mode) ? bucketOf(useOf(m, mode)) !== focus : focus !== m.tone);
+  // 사용률 모드 — 이 호스트에서 가장 바쁜 VM(마지막 표본)
+  const top = isUse(mode) ? h.vms.reduce((a, m) => (useOf(m, mode) !== null && useOf(m, mode) !== undefined && (!a || useOf(m, mode) > useOf(a, mode)) ? m : a), null) : null;
   const tag = h.maintenance ? <span className="badge warn">유지보수</span> : h.connection && h.connection !== 'connected' ? <span className="badge bad">{h.connection}</span>
     : h.cores ? <span className="muted small">{h.cores}코어 · {gb(h.memTotalMb)}</span> : null;
   return (
@@ -131,11 +141,13 @@ function HostCard({ h, corpId, focus, picked, onPick, mode, services, isOut, onO
       {(h.cpuPct !== null || h.memPct !== null) && <div className="cmp-bars"><Bar label="CPU" v={h.cpuPct} /><Bar label="메모리" v={h.memPct} /></div>}
       <div className="cmp-sq-row">
         {h.vms.map((m) => (
-          <button key={m.key} type="button" className={`cmp-sq ${mode === 'svc' ? '' : `t-${m.tone}`} ${picked === m.key ? 'picked' : ''} ${dimOf(m) ? 'dim' : ''}`}
-            style={mode === 'svc' ? { background: svcColor(services, m.svc) } : undefined}
-            aria-label={`${m.name} · ${mode === 'svc' ? services.find((x) => x.id === m.svc)?.name || '서비스 없음' : TONE_LABEL[m.tone]}`} title={m.name} onClick={() => onPick(picked === m.key ? null : m.key)} />
+          <button key={m.key} type="button" className={`cmp-sq ${mode === 'tone' ? `t-${m.tone}` : ''} ${picked === m.key ? 'picked' : ''} ${dimOf(m) ? 'dim' : ''}`}
+            style={mode === 'svc' ? { background: svcColor(services, m.svc) } : isUse(mode) ? { background: useColor(useOf(m, mode)) } : undefined}
+            aria-label={`${m.name} · ${mode === 'svc' ? services.find((x) => x.id === m.svc)?.name || '서비스 없음' : isUse(mode) ? `${mode === 'cpu' ? 'CPU' : '활성 메모리'} ${pctText(useOf(m, mode))}` : TONE_LABEL[m.tone]}`}
+            title={isUse(mode) ? `${m.name} · ${pctText(useOf(m, mode))}` : m.name} onClick={() => onPick(picked === m.key ? null : m.key)} />
         ))}
       </div>
+      {top && <div className="small cmp-host-top">가장 바쁜 VM <button type="button" className="link-btn" onClick={() => onPick(top.key)}>{top.name}</button> <b>{pctText(useOf(top, mode))}</b></div>}
       <div className="muted small cmp-host-f">
         <span>{h.maintenance && h.vmsOn ? <span className="warn-text-inline">유지보수인데 켜진 VM {h.vmsOn}대</span> : `VM ${h.vms.length}대 · 켜짐 ${h.vmsOn} · vCPU ${h.vcpuOn}`}</span>
         <button type="button" className={`cmp-out-btn ${isOut ? 'on' : ''}`} aria-pressed={isOut} onClick={() => onOut(h.name)} title="이 호스트가 장애·유지보수로 빠지면 무엇이 영향을 받는지 미리 봅니다">{isOut ? '빼 봄 ✓' : '빼 보기'}</button>
@@ -203,6 +215,7 @@ function VmDetail({ vm, host, cluster, services, vcId }) {
         <dt>서비스</dt><dd>{svc ? <a href={`#/compute/services${q({ svc: svc.id })}`}>{svc.name}</a> : <span className="muted">없음</span>}</dd>
         <dt>상태</dt><dd>{vm.power === 'on' ? '켜짐' : vm.power === 'off' ? `꺼짐${vm.powerSince ? ` · ${Math.floor((Date.now() - vm.powerSince) / DAY)}일째(본 때부터)` : ''}` : vm.power || '—'}{vm.status === 'red' ? ' · 빨강 경보' : vm.status === 'yellow' ? ' · 노랑 경보' : ''}</dd>
         <dt>vCPU·메모리</dt><dd>{vm.cpu ?? '—'} vCPU · {gb(vm.memMb)}</dd>
+        {(vm.cpuPct !== null || vm.memPct !== null) && <><dt>사용률(마지막 표본)</dt><dd>CPU {pctText(vm.cpuPct)} · 활성 메모리 {pctText(vm.memPct)}</dd></>}
         <dt>게스트 OS</dt><dd>{vm.guestOs || '—'}</dd>
         <dt>IP</dt><dd>{vm.ip || '—'}</dd>
         <dt>스냅숏</dt><dd>{vm.snapshots ? `${vm.snapshots}개${snapDays !== null ? ` · 가장 오래된 것 ${snapDays}일` : ''}` : '없음'}</dd>
@@ -219,7 +232,7 @@ function VirtualTab({ corpId, vcId, initialOut, onPick }) {
   const cur = vcId && vcs.some((v) => String(v.id) === String(vcId)) ? vcId : vcs[0]?.id ? String(vcs[0].id) : '';
   const [d, err] = useLoad(cur ? `/api/compute/vcenters/${cur}` : null);
   const [focus, setFocus] = useState(null);
-  const [mode, setMode] = useState('tone'); // VM 색: tone(상태) · svc(서비스)
+  const [mode, setMode] = useState('tone'); // VM 색: tone(상태) · svc(서비스) · cpu · mem(마지막 사용률 표본)
   const [picked, setPicked] = useState(null);
   const [outHosts, setOutHosts] = useState([]);
   const sideRef = useReveal(picked ?? (outHosts.length ? outHosts.join(',') : null));
@@ -243,6 +256,12 @@ function VirtualTab({ corpId, vcId, initialOut, onPick }) {
     for (const { vm } of index.values()) o[vm.tone] += 1;
     return o;
   }, [index]);
+  const useCounts = useMemo(() => {
+    if (!isUse(mode)) return null;
+    const o = { none: 0 }; USE_BUCKETS.forEach((_, i) => { o[i] = 0; });
+    for (const { vm } of index.values()) o[bucketOf(useOf(vm, mode))] += 1;
+    return o;
+  }, [index, mode]);
   if (listErr) return <ErrorBox error={listErr} />;
   if (!list) return <div className="muted">불러오는 중…</div>;
   if (!vcs.length) return <div className="card muted">볼 수 있는 vCenter 가 없습니다. 법인 › 장비에서 vCenter 를 등록하고 엣지가 보고하면 여기 나옵니다.</div>;
@@ -270,8 +289,22 @@ function VirtualTab({ corpId, vcId, initialOut, onPick }) {
               <span className="seg cmp-mode" role="group" aria-label="VM 색">
                 <button type="button" className={mode === 'tone' ? 'on' : ''} aria-pressed={mode === 'tone'} onClick={() => { setMode('tone'); setFocus(null); }}>상태</button>
                 <button type="button" className={mode === 'svc' ? 'on' : ''} aria-pressed={mode === 'svc'} onClick={() => { setMode('svc'); setFocus(null); }}>서비스</button>
+                <button type="button" className={mode === 'cpu' ? 'on' : ''} aria-pressed={mode === 'cpu'} onClick={() => { setMode('cpu'); setFocus(null); }}>CPU</button>
+                <button type="button" className={mode === 'mem' ? 'on' : ''} aria-pressed={mode === 'mem'} onClick={() => { setMode('mem'); setFocus(null); }}>메모리</button>
               </span>
-              {mode === 'tone' ? ['ok', 'warn', 'bad', 'off'].map((k) => (
+              {isUse(mode) ? (
+                <>
+                  {USE_BUCKETS.map(([, , color, text], i) => (
+                    <button key={i} type="button" className={`cmp-chip ${focus === i ? 'on' : ''}`} aria-pressed={focus === i} onClick={() => setFocus(focus === i ? null : i)}>
+                      <span className="cmp-sq" style={{ background: color }} aria-hidden="true" />{text} <span className="muted">{useCounts[i]}</span>
+                    </button>
+                  ))}
+                  <button type="button" className={`cmp-chip ${focus === 'none' ? 'on' : ''}`} aria-pressed={focus === 'none'} onClick={() => setFocus(focus === 'none' ? null : 'none')}>
+                    <span className="cmp-sq" style={{ background: USE_NONE }} aria-hidden="true" />표본 없음 <span className="muted">{useCounts.none}</span>
+                  </button>
+                  <span className="muted small">{mode === 'cpu' ? 'CPU' : '활성 메모리'} 마지막 표본(엣지 0.10.0+, 보통 1시간에 하나) — 꺼진 VM 은 표본 없음</span>
+                </>
+              ) : mode === 'tone' ? ['ok', 'warn', 'bad', 'off'].map((k) => (
                 <button key={k} type="button" className={`cmp-chip ${focus === k ? 'on' : ''}`} aria-pressed={focus === k} onClick={() => setFocus(focus === k ? null : k)}>
                   <span className={`cmp-sq t-${k}`} aria-hidden="true" />{TONE_LABEL[k]} <span className="muted">{counts[k]}</span>
                 </button>
