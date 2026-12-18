@@ -63,7 +63,7 @@ export function dailyBriefing(db, corps, at = Date.now()) {
     events: { open: byKind.reduce((a, r) => a + r.n, 0), unacked: byKind.reduce((a, r) => a + (r.unacked || 0), 0), byKind: byKind.map((r) => ({ kind: r.kind, n: r.n })) },
     last24h: { opened, closed },
     capacity: { clusterOver: cap.clusters.over, clusterTight: cap.clusters.tight, datastoreHot: cap.datastores.hot, datastoreInaccessible: cap.datastores.inaccessible, soon: cap.datastores.soon + cap.forecasts.soon,
-      maintLong: cap.maint.long, maintLongDays: capAll.maintLongDays, clusterOvercommit: cap.clusters.overcommit, clusterImbalanced: cap.clusters.imbalanced },
+      maintLong: cap.maint.long, maintLongDays: capAll.maintLongDays, clusterOvercommit: cap.clusters.overcommit, clusterImbalanced: cap.clusters.imbalanced, clusterSoon: cap.clusters.soon },
     compute: { hwIssues: corps.length ? computeSummary(db, corps, at).hwIssues : 0, rightsizeOver: rs.over, reclaimVcpu: rs.reclaimVcpu, reclaimMemGb: rs.reclaimMemGb, rightsizeUnder: rs.under,
       servicesBad: svc.filter((x) => x.status === 'bad').length, servicesWarn: svc.filter((x) => x.status === 'warn').length },
     schedule, oncall,
@@ -74,7 +74,7 @@ export function dailyBriefing(db, corps, at = Date.now()) {
 export function buildDailyPayload(format, b, date) {
   const kinds = b.events.byKind.slice(0, 5).map((k) => `${KIND_LABEL[k.kind] || k.kind} ${k.n}`).join(' · ');
   const capParts = [b.capacity.clusterOver && `N+1 부족 ${b.capacity.clusterOver}`, b.capacity.clusterTight && `빠듯 ${b.capacity.clusterTight}`,
-    b.capacity.datastoreHot && `데이터스토어 85%+ ${b.capacity.datastoreHot}`, b.capacity.datastoreInaccessible && `접근 불가 ${b.capacity.datastoreInaccessible}`, b.capacity.soon && `30일 안 가득 참 ${b.capacity.soon}`,
+    b.capacity.datastoreHot && `데이터스토어 85%+ ${b.capacity.datastoreHot}`, b.capacity.datastoreInaccessible && `접근 불가 ${b.capacity.datastoreInaccessible}`, b.capacity.soon && `30일 안 가득 참 ${b.capacity.soon}`, b.capacity.clusterSoon && `30일 안 클러스터 N+1 초과 ${b.capacity.clusterSoon}`,
     b.capacity.maintLong && `유지보수 모드 ${b.capacity.maintLongDays}일 넘음 ${b.capacity.maintLong}`, b.capacity.clusterOvercommit && `과할당 클러스터 ${b.capacity.clusterOvercommit}`,
     b.capacity.clusterImbalanced && `쏠린 클러스터 ${b.capacity.clusterImbalanced}`].filter(Boolean);
   const c = b.compute || {};

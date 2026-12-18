@@ -115,6 +115,20 @@ for (const a of agents) {
     for (let i = 30; i >= 1; i -= 1) ins.run(d.vcenter_id, d.ds_key, ymd(end - i * 86400000), Math.max(1, Math.round((d.used_pct - i * rate + ((i * 7) % 3) * 0.1) * 10) / 10));
   }
 }
+// 클러스터 N+1 하루 최고값 지난 29일(합성) — 여유가 바닥나는 날 예측을 바로 볼 수 있게(cluster/forecast.js). 오늘 줄은 보고가 적은 실제 값.
+//   us-iad1-prod 는 메모리가 하루 약 0.35%p 늘어 3주쯤 뒤 1대 장애 시 100%, kr-pus1-prod 는 하루 0.2%p(몇 달 뒤), 나머지는 거의 평평(예측 없음).
+{
+  const ins = db.prepare('INSERT OR REPLACE INTO cluster_daily (vcenter_id, cl_key, day, cpu_n1, mem_n1) VALUES (?, ?, ?, ?, ?)');
+  const ymd = (ms) => new Date(ms + 9 * 3600000).toISOString().slice(0, 10);
+  const GROW = { 'us-iad1-prod': 0.35, 'kr-pus1-prod': 0.2 };
+  for (const c of db.prepare('SELECT vcenter_id, cl_key, name, cpu_n1, mem_n1 FROM clusters').all()) {
+    const g = GROW[c.name] || 0;
+    for (let i = 29; i >= 1; i -= 1) {
+      const wob = ((i * 7 + c.name.length) % 5) * 0.3 - 0.6; // ±0.6%p 흔들림
+      ins.run(c.vcenter_id, c.cl_key, ymd(end - i * DAY), c.cpu_n1 === null ? null : Math.round((c.cpu_n1 + wob * 3) * 10) / 10, c.mem_n1 === null ? null : Math.round((c.mem_n1 - g * i + wob) * 10) / 10);
+    }
+  }
+}
 // 유지보수 모드 호스트(합성) — 5일 전부터였던 것으로 돌려 '오래됨' 을 바로 볼 수 있게(보고로는 하루 전까지만 거슬러 갈 수 있다).
 db.prepare('UPDATE host_maintenance SET since = ?').run(end - 5 * 86400000);
 // 꺼진 VM(합성) — 45일 전부터 꺼져 있던 것으로 돌려 '오래 꺼진 VM' 을 바로 볼 수 있게(보고로는 하루 전까지만 거슬러 갈 수 있다).

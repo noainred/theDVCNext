@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { get } from '../api.js';
 import { Card, ErrorBox } from '../components/ui.jsx';
 import Table from '../components/Table.jsx';
-import { HotClusters, OvercommitClusters, ImbalancedClusters } from '../components/Clusters.jsx';
+import { HotClusters, OvercommitClusters, ImbalancedClusters, ClusterTable } from '../components/Clusters.jsx';
 import { HotDatastores, DatastoreTable } from '../components/Datastores.jsx';
 import { ForecastTable } from '../components/Insights.jsx';
 import { MaintHosts } from '../components/MaintHosts.jsx';
@@ -78,7 +78,7 @@ export function capacityChips(t, soonDays, longDays) {
   return [
     ['클러스터 N+1 부족', t.clusters.over, 'bad'], ['빠듯함', t.clusters.tight, 'warn'], ['1대만 일함', t.clusters.single, 'warn'], ['HA 꺼짐', t.clusters.haOff, 'warn'], ['클러스터 과할당', t.clusters.overcommit || 0, 'warn'], ['클러스터 쏠림', t.clusters.imbalanced || 0, 'warn'],
     ['데이터스토어 85% 이상', t.datastores.hot, 'warn'], ['데이터스토어 접근 불가', t.datastores.inaccessible, 'bad'],
-    [`${soonDays}일 안 가득 참 — 데이터스토어`, t.datastores.soon, 'warn'], [`${soonDays}일 안 가득 참 — 장비`, t.forecasts.soon, 'warn'], ['스토리지 기준 넘음', t.storage.over, 'warn'],
+    [`${soonDays}일 안 1대 장애 시 100% — 클러스터`, t.clusters.soon || 0, 'warn'], [`${soonDays}일 안 가득 참 — 데이터스토어`, t.datastores.soon, 'warn'], [`${soonDays}일 안 가득 참 — 장비`, t.forecasts.soon, 'warn'], ['스토리지 기준 넘음', t.storage.over, 'warn'],
     [`유지보수 모드 ${longDays}일 넘음`, t.maint.long, 'warn'],
   ];
 }
@@ -113,7 +113,7 @@ export default function CapacityPage({ corpId = '' }) {
             { key: 'oc', title: '과할당', sort: (c) => c.clusters.overcommit, render: (c) => (c.clusters.total ? n(c.clusters.overcommit, 'warn-text-inline') : <span className="muted">—</span>) },
             { key: 'tilt', title: '쏠림', sort: (c) => c.clusters.imbalanced, render: (c) => (c.clusters.total ? n(c.clusters.imbalanced, 'warn-text-inline') : <span className="muted">—</span>) },
             { key: 'ds', title: `데이터스토어 ${sum.datastorePct}%+ · 접근 불가`, sort: (c) => c.datastores.inaccessible * 1000 + c.datastores.hot, render: (c) => (c.datastores.total ? <>{n(c.datastores.hot, 'warn-text-inline')} · {n(c.datastores.inaccessible, 'bad-text')} <span className="muted small">/ {c.datastores.total}곳</span></> : <span className="muted">—</span>) },
-            { key: 'soon', title: `${sum.soonDays}일 안 가득 참 (데이터스토어 · 장비)`, sort: (c) => c.datastores.soon + c.forecasts.soon, render: (c) => <>{n(c.datastores.soon, 'warn-text-inline')} · {n(c.forecasts.soon, 'warn-text-inline')}</> },
+            { key: 'soon', title: `${sum.soonDays}일 안 (클러스터 N+1 · 데이터스토어 · 장비)`, sort: (c) => (c.clusters.soon || 0) + c.datastores.soon + c.forecasts.soon, render: (c) => <>{n(c.clusters.soon || 0, 'warn-text-inline')} · {n(c.datastores.soon, 'warn-text-inline')} · {n(c.forecasts.soon, 'warn-text-inline')}</> },
             { key: 'st', title: '스토리지 기준 넘음', sort: (c) => c.storage.over, render: (c) => (c.storage.total ? <>{n(c.storage.over, 'warn-text-inline')} <span className="muted small">/ {c.storage.total}대</span></> : <span className="muted">—</span>) },
             { key: 'mm', title: `유지보수 모드 (${sum.maintLongDays}일 넘음)`, sort: (c) => c.maint.long * 1000 + c.maint.hosts, render: (c) => (c.maint.hosts ? <>{c.maint.hosts} <span className="muted small">(</span>{n(c.maint.long, 'warn-text-inline')}<span className="muted small">)</span></> : <span className="muted">0</span>) },
           ]} />
@@ -127,9 +127,10 @@ export default function CapacityPage({ corpId = '' }) {
       <HotDatastores corpId={corpId} />
       <ReclaimCard corpId={corpId} />
       <RightsizeCard corpId={corpId} />
-      <Card title={`${sum.soonDays}일 안에 가득 찰 것`}>
+      <Card title={`${sum.soonDays}일 안에 가득 찰 것 · 여유가 바닥날 클러스터`}>
         {!soon ? <div className="muted">불러오는 중…</div> : (
           <>
+            {soon.clusters?.length > 0 && <><h4 className="sub-h">클러스터 {soon.clusters.length}곳 — 호스트 1대 장애 시 100% 에 닿을 때</h4><ClusterTable rows={soon.clusters} showVcenter /></>}
             {soon.datastores.length > 0 && <><h4 className="sub-h">데이터스토어 {soon.datastores.length}곳</h4><DatastoreTable rows={soon.datastores} showVcenter /></>}
             <h4 className="sub-h">장비 디스크·메모리 {soon.devices.length}건</h4>
             <ForecastTable rows={soon.devices} showCorp limit={20} />

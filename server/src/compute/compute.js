@@ -16,6 +16,7 @@ import { colToTags } from '../tags.js';
 
 const DAY = 86400000;
 export const SOON_DAYS = 90; // 보증·EOL '곧' 기준
+export const RUNWAY_WARN_DAYS = 30; // 클러스터 N+1 100% 예상이 이 안이면 '볼 것'
 export const SERVER_TYPES = Object.freeze(['esxi_host', 'server']);
 // 하드웨어 다섯 부분(Redfish 구성 요소 kind → 화면 칸). cpu 는 칸을 따로 두지 않는다.
 export const PARTS = Object.freeze({ psu: ['psu'], temp: ['temp'], fan: ['fan'], disk: ['drive', 'controller'], memory: ['memory'] });
@@ -132,7 +133,7 @@ export function vcenterView(db, vc, at = Date.now()) {
     return {
       key: c.key, name: c.name, ha: c.ha, admission: c.admission, drs: c.drs, drsMode: c.drsMode, status: c.status,
       cpuPct: c.cpuPct, cpuN1: c.cpuN1, memPct: c.memPct, memN1: c.memN1, hostCount: c.hostCount, activeCount: c.activeCount, overcommit: c.overcommit,
-      balance: balanceOf(hosts), hosts,
+      balance: balanceOf(hosts), forecast: c.forecast ?? null, hosts,
     };
   });
   const loose = [...byHost.keys()].filter((h) => !placed.has(h)).sort();
@@ -171,6 +172,8 @@ function vcenterChecks(clusters, rows, sync, at, datastores = []) {
     if (c.status === 'over') out.push({ level: 'bad', text: `${c.name}: 호스트 1대 장애 시 ${res} ${n1}% — 남은 호스트가 받지 못합니다${c.admission === false ? ' · 승인 제어 꺼짐' : ''}.` });
     else if (c.status === 'tight') out.push({ level: 'warn', text: `${c.name}: 호스트 1대 장애 시 ${res} ${n1}% — 빠듯합니다.` });
     else if (c.status === 'single') out.push({ level: 'warn', text: `${c.name}: 일하는 호스트가 1대뿐입니다(${c.activeCount}/${c.hostCount}대).` });
+    // 여유가 바닥나는 날(추정) — 이미 over 면 예측이 없다(forecast.js). 30일 안이면 경고, 그 뒤는 볼 것에 넣지 않는다(칩에만).
+    if (c.forecast && c.forecast.daysToFull <= RUNWAY_WARN_DAYS) out.push({ level: 'warn', kind: 'runway', cluster: c.key, text: `${c.name}: 지금 추세면 약 ${Math.round(c.forecast.daysToFull)}일 뒤 호스트 1대 장애 시 ${c.forecast.resource === 'cpu' ? 'CPU' : '메모리'} 100% (지금 ${c.forecast.current}%, 하루 +${c.forecast.slopePerDay}%p · 추정).` });
     if (c.ha === false) out.push({ level: 'warn', text: `${c.name}: vSphere HA 가 꺼져 있습니다 — 호스트가 멈추면 VM 이 다른 호스트에서 다시 켜지지 않습니다.` });
     if (c.overcommit?.known && c.overcommit.high) out.push({ level: 'warn', text: `${c.name}: 과할당 vCPU ${c.overcommit.vcpuRatio ?? '—'}:1 · 메모리 ${c.overcommit.vramPct ?? '—'}% (참고 기준 4:1 · 100%).` });
     if (c.balance?.imbalanced) {

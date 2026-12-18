@@ -7,6 +7,7 @@ import Table from '../components/Table.jsx';
 import VmList, { TOOLS_RUN, TOOLS_VER } from '../components/VmList.jsx';
 import VmChangesView, { ChangeList } from '../components/VmChanges.jsx';
 import { VmUsage } from '../components/Rightsize.jsx';
+import { runway } from '../components/Clusters.jsx';
 
 // 컴퓨팅 — 서비스 · vCenter · 클러스터 · 호스트 · VM 과 물리 서버를 한 메뉴에서. 탭: 서비스 · 가상화 · 물리 서버 · VM.
 // 가상화는 vCenter 를 고르면 클러스터 → 호스트 → VM 칸(한 칸 = VM 한 대)이 펼쳐진다. 물리 서버는 데이터센터별 칸에 하드웨어 다섯 부분.
@@ -128,6 +129,11 @@ function ClusterChips({ c, onBalance, balanceOn }) {
       {n1}
       {c.cpuN1 !== null && c.cpuN1 !== undefined && c.cpuN1 > 90 && (c.memN1 === null || c.memN1 === undefined || c.cpuN1 > c.memN1) && (
         <span className={`badge ${c.cpuN1 > 100 ? 'bad' : 'warn'}`} title="일하는 호스트 CPU 사용량 합 ÷ 가장 큰 호스트를 뺀 용량(추정)">CPU {pctText(c.cpuPct)} → 1대 장애 시 {pctText(c.cpuN1)}</span>
+      )}
+      {c.forecast && (
+        <span className={`badge ${c.forecast.daysToFull <= 30 ? 'warn' : ''}`} title={`최근 30일 하루 최고값의 직선(꾸준히 늘 때만) — 지금 ${c.forecast.current}%, 하루 +${c.forecast.slopePerDay}%p. 계단식 변화(이관·정리)는 맞추지 못합니다.`}>
+          1대 장애 시 {c.forecast.resource === 'cpu' ? 'CPU' : '메모리'} 100%까지 약 {runway(c.forecast.daysToFull)}
+        </span>
       )}
       {oc}
       {bal && (

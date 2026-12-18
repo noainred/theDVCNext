@@ -28,6 +28,9 @@ const VCPU_WARN = 4;
 const VRAM_WARN = 100;
 
 /** 과할당 한 칸 — vCPU:pCPU 와 켜진 VM 메모리 ÷ 물리 메모리, 지금 → 1대 장애 시. */
+/** 남은 날 → '12일' · '3개월' · '1년 넘게' (추정치라 큰 값은 거칠게) — 클러스터 표·컴퓨팅 칩 공용 */
+export const runway = (d) => (d == null ? '—' : d > 365 ? '1년 넘게' : d >= 60 ? `${Math.round(d / 30)}개월` : `${Math.max(1, Math.round(d))}일`);
+
 function Overcommit({ oc }) {
   if (!oc) return <span className="muted">—</span>;
   if (!oc.known) return <span className="muted" title={oc.reason || ''}>—</span>;
@@ -80,6 +83,8 @@ export function ClusterTable({ rows, showVcenter = false, onPick = null, picked 
       { key: 'cpuN1', title: 'CPU (지금 → 1대 장애 시)', render: (c) => <N1 pct={c.cpuPct} n1={c.cpuN1} /> },
       { key: 'memN1', title: '메모리 (지금 → 1대 장애 시)', render: (c) => <N1 pct={c.memPct} n1={c.memN1} /> },
       { key: 'overcommit', title: '과할당 (지금 → 1대 장애 시)', sort: (c) => (c.overcommit?.known ? c.overcommit.vcpuRatio : null), render: (c) => <Overcommit oc={c.overcommit} /> },
+      { key: 'forecast', title: '1대 장애 시 100%까지', sort: (c) => c.forecast?.daysToFull ?? null,
+        render: (c) => (c.forecast ? <span className={c.forecast.daysToFull <= 30 ? 'warn-text-inline' : ''} title={`최근 30일 하루 최고값의 직선(추정) — 지금 ${c.forecast.current}%, 하루 +${c.forecast.slopePerDay}%p`}>약 {runway(c.forecast.daysToFull)} <span className="muted small">{c.forecast.resource === 'cpu' ? 'CPU' : '메모리'}</span></span> : <span className="muted">—</span>) },
       { key: 'balance', title: '호스트 간 차이', sort: (c) => (c.balance?.imbalanced ? c.balance[c.balance.metric].spread : Math.max(c.balance?.cpu?.spread ?? -1, c.balance?.mem?.spread ?? -1)), render: (c) => <Balance b={c.balance} /> },
       { key: 'status', title: '상태', sort: (c) => ['over', 'tight', 'single', 'unknown', 'ok', 'empty'].indexOf(c.status), render: (c) => { const [cls, label] = STATUS[c.status] || ['', c.status]; return <span className={`badge ${cls}`}>{label}</span>; } },
     ]} />

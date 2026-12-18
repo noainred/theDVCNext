@@ -1,0 +1,67 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { startServer, seed } from './_helpers.js';
+import { fitRunway, computeClusterForecasts, storeClusterForecasts, asClusterDeviceForecasts } from '../src/cluster/forecast.js';
+import { clusterWriter, vcenterClusters } from '../src/cluster/clusters.js';
+import { forecastDetail, applyForecastEvents } from '../src/insight/forecastEvents.js';
+
+const DAY = 86400000;
+const kst = (ms) => new Date(ms + 9 * 3600000).toISOString().slice(0, 10);
+
+test('fitRunway — 7일 이상·꾸준히 늘 때만, 이미 100 넘으면 예측 아님', () => {
+  const today = 20000;
+  const line = (n, from, slope) => Array.from({ length: n }, (_, i) => [today - (n - 1 - i), from + slope * i]);
+  const f = fitRunway(line(10, 80, 1), today); // 오늘 89 → 11일
+  assert.deepEqual([f.current, f.slopePerDay, f.daysToFull, f.days], [89, 1, 11, 10]);
+  assert.equal(fitRunway(line(6, 80, 1), today), null); // 6일뿐
+  assert.equal(fitRunway(line(10, 80, 0.04), today), null); // 거의 그대로
+  assert.equal(fitRunway(line(10, 95, 1), today), null); // 이미 100 넘음 — 지금 'N+1 초과' 로 보인다
+  assert.equal(fitRunway(line(10, 80, -1), today), null);
+  assert.equal(fitRunway([[1, 80], [2, 99], [3, 70], [4, 95], [5, 60], [6, 98], [7, 81], [8, 75]].map(([d, v]) => [today - 8 + d, v]), today), null); // 들쭉날쭉(R² 낮음)
+});
+
+test('클러스터 여유 예측 — 하루 최고값 기록·예측 저장·목록·용량·곧 목록·예고 이벤트', async () => {
+  const t = await startServer();
+  try {
+    const s = await seed(t);
+    const vc = (await t.call(s.tok.kradmin, 'POST', `/api/corps/${s.kr.id}/devices`, { datacenterId: s.krDc1.id, type: 'vcenter', name: 'kr-vc-1' })).body.id;
+    const at = Date.now();
+    const item = (key, name, cpuN1, memN1) => ({ key, name, ha: true, admission: true, drs: true, drsMode: 'fullyAutomated', hostCount: 3, activeCount: 3, cpuPct: 40, cpuN1, memPct: 50, memN1, status: 'ok', hosts: [] });
+    const w = clusterWriter(t.db, s.kr.id);
+    // 같은 날 두 번 — 큰 값이 남고, 못 읽은 값(null)은 덮지 않는다
+    w(vc, [item('c1', 'prod', 50, 90)], at);
+    w(vc, [item('c1', 'prod', null, 85)], at + 1000);
+    assert.deepEqual({ ...t.db.prepare('SELECT cpu_n1, mem_n1 FROM cluster_daily WHERE vcenter_id = ? AND day = ?').get(vc, kst(at)) }, { cpu_n1: 50, mem_n1: 90 });
+    // 지난 14일: prod 메모리 하루 +0.5%p(오늘 약 95.5 → 약 9일), dev 는 평평, fast 는 하루 +1%p(오늘 약 96 → 약 4일)
+    w(vc, [item('c1', 'prod', 50, 90), item('c2', 'dev', 30, 40), item('c3', 'fast', 20, 83)], at);
+    const ins = t.db.prepare('INSERT OR REPLACE INTO cluster_daily (vcenter_id, cl_key, day, cpu_n1, mem_n1) VALUES (?, ?, ?, ?, ?)');
+    for (let i = 13; i >= 0; i -= 1) {
+      ins.run(vc, 'c1', kst(at - i * DAY), 50 + (i % 3), 89 - i * 0.5 + 6.5);
+      ins.run(vc, 'c2', kst(at - i * DAY), 30, 40 + (i % 2));
+      ins.run(vc, 'c3', kst(at - i * DAY), 20, 96 - i);
+    }
+    const list = computeClusterForecasts(t.db, s.kr.id, at);
+    assert.deepEqual(list.map((f) => [f.name, f.resource]).sort(), [['fast', 'mem'], ['prod', 'mem']]);
+    const fast = list.find((f) => f.name === 'fast');
+    assert.ok(fast.daysToFull > 3 && fast.daysToFull < 5, `fast ${fast.daysToFull}`);
+    storeClusterForecasts(t.db, s.kr.id, list, at);
+    const cl = Object.fromEntries(vcenterClusters(t.db, vc).map((c) => [c.name, c]));
+    assert.equal(cl.dev.forecast, null);
+    assert.equal(cl.fast.forecast.resource, 'mem');
+    // 용량 요약·곧 목록(30일)
+    const sum = (await t.call(s.tok.krview, 'GET', '/api/capacity/summary')).body;
+    assert.equal(sum.totals.clusters.soon, 2);
+    const soon = (await t.call(s.tok.krview, 'GET', '/api/capacity/soon')).body;
+    assert.deepEqual(soon.clusters.map((c) => c.name), ['fast', 'prod']); // 가까운 순
+    assert.equal((await t.call(s.tok.usadmin, 'GET', '/api/capacity/soon')).body.clusters.length, 0); // 다른 법인은 안 보인다
+    // 컴퓨팅 가상화 '볼 것' — 30일 안이면 runway
+    const view = (await t.call(s.tok.krview, 'GET', `/api/compute/vcenters/${vc}`)).body;
+    assert.equal(view.checks.filter((c) => c.kind === 'runway').length, 2);
+    // 예고 이벤트 — 기본 7일 안인 fast 만, 내용은 클러스터 문장
+    const items = asClusterDeviceForecasts(list);
+    assert.match(forecastDetail(items.filter((f) => f.metric === 'cl:fast')), /^클러스터 fast 1대 장애 시 메모리 약 [\d.]+일 뒤 100%\(지금 [\d.]+%, 하루 \+1%p\)$/);
+    applyForecastEvents(t.db, s.kr.id, items, at);
+    const ev = t.db.prepare("SELECT device_id, detail FROM events WHERE kind = 'forecast' AND ended_at IS NULL").all();
+    assert.equal(ev.length, 1); assert.equal(ev[0].device_id, vc); assert.match(ev[0].detail, /^클러스터 fast/);
+  } finally { await t.close(); }
+});

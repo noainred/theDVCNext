@@ -5,6 +5,7 @@ import { readCorpOr404 } from '../routes/corps.js';
 import { wrap, bad } from '../validate.js';
 import { capacitySummary, soonForecasts, SOON_DAYS } from './capacity.js';
 import { findDatastores } from '../datastore/datastores.js';
+import { soonClusters } from '../cluster/clusters.js';
 import { listMaintHosts } from '../hostmaint/hostmaint.js';
 import { getAlerting } from '../settings.js';
 import { reclaimView } from './reclaim.js';
@@ -36,8 +37,8 @@ export function capacityRouter(db) {
   r.get('/capacity/soon', wrap((req, res) => {
     const corps = scope(req); const d = days(req);
     const ids = corps.map((c) => c.id);
-    if (!ids.length) return res.json({ days: d, devices: [], datastores: [] });
-    res.json({ days: d, devices: soonForecasts(db, ids, d), datastores: findDatastores(db, ids, { mode: 'forecast', days: d, limit: 50 }).rows });
+    if (!ids.length) return res.json({ days: d, devices: [], datastores: [], clusters: [] });
+    res.json({ days: d, devices: soonForecasts(db, ids, d), datastores: findDatastores(db, ids, { mode: 'forecast', days: d, limit: 50 }).rows, clusters: soonClusters(db, ids, d) });
   }));
 
   /** 줄일 수 있는 것(추정) — 클러스터 여유 호스트 · 오래 꺼진 VM · 오래된 스냅숏. ?corpId= */

@@ -12,7 +12,7 @@ import { overcommitCounts, imbalancedClusters } from '../cluster/clusters.js';
 export const SOON_DAYS = 30;
 
 const emptyCorp = () => ({
-  clusters: { total: 0, over: 0, tight: 0, single: 0, haOff: 0, overcommit: 0, imbalanced: 0 },
+  clusters: { total: 0, over: 0, tight: 0, single: 0, haOff: 0, overcommit: 0, imbalanced: 0, soon: 0 },
   datastores: { total: 0, hot: 0, inaccessible: 0, soon: 0 },
   forecasts: { soon: 0 },
   storage: { total: 0, over: 0 },
@@ -31,6 +31,11 @@ export function capacitySummary(db, corps, at = Date.now()) {
   }
   for (const [corpId, n] of overcommitCounts(db, corps.map((c) => c.id))) by.get(corpId).clusters.overcommit = n;
   for (const x of imbalancedClusters(db, corps.map((c) => c.id))) by.get(x.corpId).clusters.imbalanced += 1;
+  // 여유가 바닥날 클러스터 — N+1 100% 예상이 SOON_DAYS 안(cluster/forecast.js, 인사이트 10분 주기)
+  for (const r of db.prepare(`SELECT f.corp_id, COUNT(*) AS n FROM cluster_forecasts f JOIN clusters c ON c.vcenter_id = f.vcenter_id AND c.cl_key = f.cl_key JOIN devices v ON v.id = f.vcenter_id
+    WHERE v.status != 'retired' AND f.days_to_full <= ? AND f.corp_id IN (SELECT value FROM json_each(?)) GROUP BY f.corp_id`).all(SOON_DAYS, ids)) {
+    by.get(r.corp_id).clusters.soon = r.n;
+  }
   for (const r of db.prepare(`SELECT s.corp_id, COUNT(*) AS n,
       SUM(s.accessible IS NOT 0 AND s.used_pct >= ?) AS hot,
       SUM(s.accessible = 0 AND COALESCE(s.maintenance, '') != 'inMaintenance') AS bad,

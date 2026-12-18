@@ -1,6 +1,6 @@
 // 용량 가득 참 예고 이벤트(kind 'forecast') — 인사이트의 용량 예측(30일 하루 평균 직선)이 '며칠 안에 100%' 를 가리키면 연다.
 //
-//   기준: 감시 설정 thresholds.fullDays(일, 기본 7, 0 = 끔). 디스크·메모리·(vCenter 는) 데이터스토어 중 하나라도 남은 날수 ≤ fullDays 이면 열고(값 = 가장 짧은 날수),
+//   기준: 감시 설정 thresholds.fullDays(일, 기본 7, 0 = 끔). 디스크·메모리·(vCenter 는) 데이터스토어·클러스터 N+1 중 하나라도 남은 날수 ≤ fullDays 이면 열고(값 = 가장 짧은 날수),
 //   모든 지표가 fullDays × 1.5 + 1 일을 넘거나 예측이 사라지면(추세가 꺾였거나 증가가 멈춤) 닫는다 — 10분마다 다시 맞추는 직선이라 경계에서 깜빡이지 않게 여유를 둔다.
 //   마지막 하루 평균이 2일보다 오래된 장비(보고가 끊긴 장비)는 새로 열지 않는다 — 옛 추세를 오늘까지 늘린 값이라서.
 //   인증서처럼 며칠씩 열려 있는 예고성 이벤트라 사건(장애 묶음)에 넣지 않고 지속 시간·플래핑도 적용하지 않는다. 점검 시간이면 무음.
@@ -17,9 +17,12 @@ const LABEL = { disk: '디스크', memory: '메모리' };
 export const fullDaysOf = (thresholds) => (thresholds?.fullDays == null ? DEFAULT_FULL_DAYS : thresholds.fullDays);
 export const closeAfterDays = (fullDays) => fullDays * 1.5 + 1;
 
-/** 이벤트 내용 — 가까운 것부터. 예: '디스크 약 5.2일 뒤 가득 참(지금 81%, 하루 +3.6%p)' */
+/** 이벤트 내용 — 가까운 것부터. 예: '디스크 약 5.2일 뒤 가득 참(지금 81%, 하루 +3.6%p)' · 클러스터는 '클러스터 x 1대 장애 시 메모리 약 n일 뒤 100%(…)' */
 export function forecastDetail(items) {
-  return items.map((f) => `${LABEL[f.metric] || (f.metric.startsWith('ds:') ? `데이터스토어 ${f.metric.slice(3)}` : f.metric)} 약 ${f.daysToFull}일 뒤 가득 참(지금 ${f.current}%, 하루 +${f.slopePerDay}%p)`).join(' · ').slice(0, 200);
+  return items.map((f) => {
+    if (f.metric.startsWith('cl:')) return `클러스터 ${f.metric.slice(3)} 1대 장애 시 ${f.resource === 'cpu' ? 'CPU' : '메모리'} 약 ${f.daysToFull}일 뒤 100%(지금 ${f.current}%, 하루 +${f.slopePerDay}%p)`;
+    return `${LABEL[f.metric] || (f.metric.startsWith('ds:') ? `데이터스토어 ${f.metric.slice(3)}` : f.metric)} 약 ${f.daysToFull}일 뒤 가득 참(지금 ${f.current}%, 하루 +${f.slopePerDay}%p)`;
+  }).join(' · ').slice(0, 200);
 }
 
 /**

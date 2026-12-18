@@ -8,6 +8,7 @@
 //   이벤트(kind 'cluster', vCenter 장비): 메모리 N+1 이 기준(thresholds.clusterN1, 기본 100%, 0 = 끔) 이상인 클러스터가 있으면 열림.
 //   값 = 가장 나쁜 클러스터의 메모리 N+1(최신값). CPU 는 순간 사용량(quickStats)이라 출렁이고, 넘쳐도 경합일 뿐 VM 이 못 뜨지는 않아
 //   화면에만 보인다. 이번 보고에 클러스터 목록이 없으면 판단하지 않는다.
+import { clusterDailyWriter, forecastOut } from './forecast.js';
 import { balanceFromHosts, balanceScore } from './balance.js';
 import { numOrNull } from '../numOrNull.js';
 
@@ -182,11 +183,13 @@ export function clusterWriter(db, corpId) {
   const ins = db.prepare(`INSERT INTO clusters (vcenter_id, cl_key, corp_id, name, ha, admission, drs, drs_mode, host_count, active_count, cpu_pct, cpu_n1, mem_pct, mem_n1, status, hosts_json, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const b = (v) => (v === null ? null : v ? 1 : 0);
+  const daily = clusterDailyWriter(db);
   return (vcenterId, items, at) => {
     del.run(vcenterId);
     for (const c of items) {
       ins.run(vcenterId, c.key, corpId, c.name, b(c.ha), b(c.admission), b(c.drs), c.drsMode, c.hostCount, c.activeCount, c.cpuPct, c.cpuN1, c.memPct, c.memN1, c.status, JSON.stringify(c.hosts), at);
     }
+    daily(vcenterId, items, at); // N+1 하루 최고값 — 여유가 바닥나는 날 예측용(cluster/forecast.js)
   };
 }
 
@@ -198,9 +201,18 @@ const clOut = (r, withHosts, overcommit = null, balance = null) => ({
   hostCount: r.host_count, activeCount: r.active_count, cpuPct: r.cpu_pct, cpuN1: r.cpu_n1, memPct: r.mem_pct, memN1: r.mem_n1, status: r.status, updatedAt: r.updated_at,
   corpId: r.corp_id, corpCode: r.corp_code, vcenterName: r.vcenter_name, datacenterCode: r.dc_code,
   ...(withHosts ? { hosts: JSON.parse(r.hosts_json) } : {}),
-  overcommit, balance,
+  overcommit, balance, forecast: r.forecast ?? null,
 });
-const outAll = (db, rows, withHosts) => withOvercommit(db, rows).map(({ r, oc, bal }) => clOut(r, withHosts, oc, bal));
+/** 저장된 N+1 100% 예측(cluster_forecasts)을 행에 붙인다 — 행들의 vCenter 로 한 번 읽는다. */
+function withForecasts(db, rows) {
+  if (!rows.length) return rows;
+  const fc = new Map(db.prepare('SELECT vcenter_id, cl_key, resource, current, slope_per_day, days_to_full FROM cluster_forecasts WHERE vcenter_id IN (SELECT value FROM json_each(?))')
+    .all(JSON.stringify([...new Set(rows.map((r) => r.vcenter_id))]))
+    .map((f) => [`${f.vcenter_id}|${f.cl_key}`, forecastOut({ fc_resource: f.resource, fc_current: f.current, fc_slope: f.slope_per_day, fc_days: f.days_to_full })]));
+  for (const r of rows) r.forecast = fc.get(`${r.vcenter_id}|${r.cl_key}`) ?? null;
+  return rows;
+}
+const outAll = (db, rows, withHosts) => withOvercommit(db, withForecasts(db, rows)).map(({ r, oc, bal }) => clOut(r, withHosts, oc, bal));
 
 /** vCenter 하나의 클러스터(나쁜 순, 호스트 포함). 호스트 이름이 같은 법인의 ESXi 장비와 맞으면 deviceId 를 붙인다(장비 상세로 가는 링크). */
 export function vcenterClusters(db, vcenterId) {
@@ -219,6 +231,15 @@ export function hostClusters(db, corpId, hostName) {
     JOIN corporations k ON k.id = c.corp_id LEFT JOIN datacenters d ON d.id = v.datacenter_id
     WHERE c.corp_id = ? AND v.status != 'retired' AND EXISTS (SELECT 1 FROM json_each(c.hosts_json) j WHERE json_extract(j.value, '$.name') = ?) ORDER BY ${ORDER}`)
     .all(corpId, hostName);
+  return outAll(db, rows, false);
+}
+
+/** N+1 100% 예상이 days 일 안인 클러스터(가까운 순) — 용량 화면 '곧' 목록. */
+export function soonClusters(db, corpIds, days, limit = 50) {
+  const rows = db.prepare(`SELECT c.*, v.name AS vcenter_name, k.code AS corp_code, d.code AS dc_code FROM cluster_forecasts f
+    JOIN clusters c ON c.vcenter_id = f.vcenter_id AND c.cl_key = f.cl_key JOIN devices v ON v.id = c.vcenter_id
+    JOIN corporations k ON k.id = c.corp_id LEFT JOIN datacenters d ON d.id = v.datacenter_id
+    WHERE v.status != 'retired' AND f.days_to_full <= ? AND c.corp_id IN (SELECT value FROM json_each(?)) ORDER BY f.days_to_full, c.name LIMIT ?`).all(days, JSON.stringify(corpIds), limit);
   return outAll(db, rows, false);
 }
 
