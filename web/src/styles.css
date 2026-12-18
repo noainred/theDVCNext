@@ -553,3 +553,7 @@ a.badge { text-decoration: none; } a.badge:hover { filter: brightness(.95); }
 .spread-moves li a { overflow-wrap: anywhere; }
 .spread-act { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; }
 .spread-code { margin: 8px 0 0; padding: 10px 12px; background: #101828; color: #e4e7ec; border-radius: 6px; font-size: 12px; line-height: 1.5; overflow-x: auto; white-space: pre; max-width: 100%; }
+/* 줄일 수 있는 것 */
+.reclaim-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 16px; margin-bottom: 8px; }
+.reclaim-kpis > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 10px 12px; border: 1px solid #eaecf0; border-radius: 8px; }
+.reclaim-kpis b { font-size: 20px; }

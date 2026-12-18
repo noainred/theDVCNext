@@ -8,6 +8,62 @@ import { ForecastTable } from '../components/Insights.jsx';
 import { MaintHosts } from '../components/MaintHosts.jsx';
 
 // 용량 한눈에 — 법인별로 클러스터 N+1 · 데이터스토어 · 곧 가득 찰 것 · 스토리지를 모아 본다. 법인을 누르면 아래 목록이 그 법인만.
+const BASIS = { peak7d: '7일 최대', mixed: '7일 최대·지금 섞임', now: '지금 값' };
+const gbText = (gb) => (gb >= 1024 ? `${Math.round(gb / 102.4) / 10}TB` : `${gb}GB`);
+const pairText = (a, b) => (a == null ? '—' : `${a}% → ${b}%`);
+const qs = (o) => { const p = new URLSearchParams(Object.entries(o).filter(([, v]) => v !== '' && v !== null && v !== undefined)); return p.toString() ? `?${p}` : ''; };
+
+/** 줄일 수 있는 것(추정) — 서버 capacity/reclaim.js. 클러스터 여유 호스트 · 오래 꺼진 VM · 오래된 스냅숏. */
+function ReclaimCard({ corpId }) {
+  const [d, setD] = useState(null);
+  const [error, setError] = useState(null);
+  useEffect(() => { setD(null); get(`/api/capacity/reclaim${qs({ corpId })}`).then(setD, setError); }, [corpId]);
+  if (error) return <ErrorBox error={error} />;
+  if (!d) return null;
+  const spare = d.clusters.reduce((a, c) => a + c.spare, 0);
+  const off = d.vms.offLong;
+  if (!spare && !off.count && !d.vms.snapshots) return null;
+  return (
+    <Card title="줄일 수 있는 것 (추정)">
+      <div className="reclaim-kpis">
+        <div><span className="muted small">빼도 되는 호스트</span><b>{spare}대</b><span className="muted small">클러스터 {d.clusters.length}곳 · N+1 {d.target}% 이하 유지</span></div>
+        <div><span className="muted small">{d.offDays}일 넘게 꺼진 VM</span><b><a href={`#/compute/vms${qs({ corpId, flag: 'offLong' })}`}>{off.count}대</a></b><span className="muted small">저장 {gbText(off.committedGb)} · vCPU {off.vcpu} · 메모리 {off.memGb}GB</span></div>
+        <div><span className="muted small">스냅숏 {d.snapshotDays}일 넘음</span><b><a href={`#/compute/vms${qs({ corpId, flag: 'snapshot' })}`}>{d.vms.snapshots}대</a></b><span className="muted small">VMware KB 318825 — 72시간 넘게 두지 말 것</span></div>
+      </div>
+      {d.clusters.length > 0 && (
+        <>
+          <h4 className="sub-h">여유 호스트가 있는 클러스터</h4>
+          <Table rows={d.clusters} rowKey={(c) => `${c.vcenterId}|${c.cluster}`} columns={[
+            { key: 'cluster', title: '클러스터', render: (c) => <a href={`#/compute/virtual${qs({ corpId: c.corpId, vc: c.vcenterId })}`}>{c.corpCode} · {c.vcenter} › {c.cluster}</a> },
+            { key: 'working', title: '일하는 호스트', render: (c) => `${c.working}대` },
+            { key: 'spare', title: '뺄 수 있음', render: (c) => <span title={c.spareHosts.join(', ')}><b>{c.spare}대</b> <span className="muted small">{c.spareHosts.slice(0, 3).join(', ')}{c.spareHosts.length > 3 ? ' …' : ''}</span></span> },
+            { key: 'memN1Now', title: '메모리 N+1 지금 → 뺀 뒤', render: (c) => pairText(c.memN1Now, c.memN1After) },
+            { key: 'cpuN1Now', title: 'CPU N+1 지금 → 뺀 뒤', render: (c) => pairText(c.cpuN1Now, c.cpuN1After) },
+            { key: 'basis', title: '사용량 기준', render: (c) => <span className="muted small">{BASIS[c.basis]}</span> },
+          ]} />
+        </>
+      )}
+      {off.top.length > 0 && (
+        <>
+          <h4 className="sub-h">오래 꺼진 VM — 저장을 많이 차지한 순 {off.top.length}대{off.count > off.top.length ? ` (전체 ${off.count}대)` : ''}</h4>
+          <Table rows={off.top} rowKey={(v) => `${v.vcenterId}|${v.key}`} columns={[
+            { key: 'name', title: 'VM', render: (v) => <a href={`#/compute/vm${qs({ vc: v.vcenterId, key: v.key })}`}>{v.name}</a> },
+            { key: 'corpCode', title: '법인' },
+            { key: 'offDays', title: '꺼진 지', render: (v) => `${v.offDays}일+` },
+            { key: 'committedGb', title: '저장', render: (v) => (v.committedGb == null ? '—' : gbText(Math.round(v.committedGb))) },
+            { key: 'cpu', title: 'vCPU', render: (v) => v.cpu ?? '—' },
+            { key: 'memGb', title: '메모리', render: (v) => (v.memGb == null ? '—' : `${v.memGb}GB`) },
+          ]} />
+        </>
+      )}
+      <p className="muted small" style={{ marginBottom: 0 }}>
+        여유 호스트는 호스트마다 지난 7일 1시간 최대 사용률(없으면 지금 값)을 더해, 작은 호스트부터 빼도 N+1 사용률이 {d.target}% 이하인지 본 추정입니다. HA 예약·DRS 규칙·라이선스·vSAN 용량은 보지 않으니 빼기 전에 확인하세요.
+        {d.unknownClusters > 0 && ` 메모리 값을 못 읽어 판단하지 않은 클러스터 ${d.unknownClusters}곳.`} ‘꺼진 지’ 는 포탈이 꺼진 것을 본 때부터 셉니다(실제로는 더 오래일 수 있음).
+      </p>
+    </Card>
+  );
+}
+
 const n = (v, tone) => (v ? <b className={tone}>{v}</b> : <span className="muted">0</span>);
 
 export function capacityChips(t, soonDays, longDays) {
@@ -33,7 +89,7 @@ export default function CapacityPage({ corpId = '' }) {
       <div className="head">
         <div>
           <h2>용량{corp ? ` — ${corp.code}` : ''}</h2>
-          <p className="sub">클러스터 N+1 · 데이터스토어 · {sum.soonDays}일 안에 가득 찰 것 · 스토리지 · 클러스터 과할당 · 유지보수 모드 호스트를 법인별로 모았습니다. 판정은 각 화면과 같습니다.</p>
+          <p className="sub">클러스터 N+1 · 데이터스토어 · {sum.soonDays}일 안에 가득 찰 것 · 스토리지 · 클러스터 과할당 · 유지보수 모드 호스트 · 줄일 수 있는 것을 법인별로 모았습니다. 판정은 각 화면과 같습니다.</p>
         </div>
         <div className="actions">{corp && <a className="btn" href="#/capacity">전체 법인 보기</a>}<a className="btn" href="#/">현황으로</a></div>
       </div>
@@ -59,6 +115,7 @@ export default function CapacityPage({ corpId = '' }) {
       <OvercommitClusters corpId={corpId} />
       <MaintHosts corpId={corpId} />
       <HotDatastores corpId={corpId} />
+      <ReclaimCard corpId={corpId} />
       <Card title={`${sum.soonDays}일 안에 가득 찰 것`}>
         {!soon ? <div className="muted">불러오는 중…</div> : (
           <>
