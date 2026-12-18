@@ -4,6 +4,8 @@
 //   판정은 화면과 같은 buildServices 하나(판정 코어 복제 금지). 법인 사이에서 이벤트 루프에 양보하고, 법인마다 쓰기는 tx 하나.
 import { tx } from '../db.js';
 import { buildServices } from './services.js';
+import { enqueueService } from '../notify/notify.js';
+import { corpWideDowntime } from '../groupmon/groupMonitors.js';
 
 export const STEP_MS = 5 * 60000;
 export const GAP_MS = 12 * 60000; // 판정을 두 번 넘게 놓치면 끊긴 것으로
@@ -18,22 +20,50 @@ export function reasonOf(svc) {
   return svc.status === 'ok' || !top ? null : top.text.slice(0, MAX_REASON);
 }
 
-/** 한 법인의 판정 결과를 구간으로 적는다. 이미 그 시각 이후를 적었으면(시계가 되돌아감) 건너뛴다. */
+export const ALERT_LEVELS = Object.freeze(['off', 'bad', 'warn']);
+const reaches = (level, status) => (level === 'bad' ? status === 'bad' : level === 'warn' ? status === 'bad' || status === 'warn' : false);
+
+/** 서비스 알림 — 알림 기준에 닿으면 한 번 열고(open), 기준 아래로 내려오면 닫는다(close). 연 시각은 services 에 남겨 재시작해도 다시 열지 않는다.
+ *  기준을 바꾸면 고치기(PATCH)가 연 시각을 지워 조용히 닫는다(여기서 '복구' 를 보내지 않게). corpCode 는 알림 문구용. */
+export function alertStates(db, corpId, corpCode, services, at) {
+  const rows = new Map(db.prepare('SELECT id, alert_level, alert_open_at FROM services WHERE corp_id = ?').all(corpId).map((r) => [r.id, r]));
+  const setOpen = db.prepare('UPDATE services SET alert_open_at = ? WHERE id = ?');
+  let sent = 0;
+  let muted;
+  for (const s of services) {
+    const r = rows.get(s.id);
+    if (!r) continue;
+    const hit = reaches(r.alert_level, s.status);
+    const info = { id: s.id, key: s.key, name: s.name, corpCode, tier: s.tier, status: s.status, reason: reasonOf(s) };
+    if (hit && r.alert_open_at === null) {
+      // 법인 전체 점검 시간이면 열지 않는다 — 끝난 뒤에도 기준을 넘고 있으면 그때 연다.
+      if (muted === undefined) muted = corpWideDowntime(db, corpId, at);
+      if (!muted) { setOpen.run(at, s.id); sent += enqueueService(db, corpId, 'open', info, at); }
+    }
+    else if (!hit && r.alert_open_at !== null) { setOpen.run(null, s.id); sent += enqueueService(db, corpId, 'close', { ...info, minutes: Math.round((at - r.alert_open_at) / 60000) }, at); }
+  }
+  return sent;
+}
+
+/** 한 법인의 판정 결과를 구간으로 적는다(tx 하나). 이미 그 시각 이후를 적었으면(시계가 되돌아감) 건너뛴다. */
 export function recordStates(db, corpId, services, at) {
+  return tx(db, () => writeSegments(db, corpId, services, at));
+}
+
+/** recordStates 의 본체 — 부르는 쪽 트랜잭션 안에서. */
+function writeSegments(db, corpId, services, at) {
   const last = db.prepare('SELECT id, status, end_at FROM service_status_seg WHERE service_id = ? ORDER BY start_at DESC LIMIT 1');
   const extend = db.prepare('UPDATE service_status_seg SET end_at = ? WHERE id = ?');
   const insert = db.prepare('INSERT INTO service_status_seg (service_id, corp_id, status, start_at, end_at, reason) VALUES (?, ?, ?, ?, ?, ?)');
   let changed = 0;
-  tx(db, () => {
-    for (const s of services) {
-      const l = last.get(s.id);
-      if (l && at <= l.end_at) continue;
-      const fresh = l && at - l.end_at <= GAP_MS;
-      if (fresh && l.status === s.status) { extend.run(at, l.id); continue; }
-      insert.run(s.id, corpId, s.status, fresh ? l.end_at : at, at, reasonOf(s));
-      changed += 1;
-    }
-  });
+  for (const s of services) {
+    const l = last.get(s.id);
+    if (l && at <= l.end_at) continue;
+    const fresh = l && at - l.end_at <= GAP_MS;
+    if (fresh && l.status === s.status) { extend.run(at, l.id); continue; }
+    insert.run(s.id, corpId, s.status, fresh ? l.end_at : at, at, reasonOf(s));
+    changed += 1;
+  }
   return changed;
 }
 
@@ -46,7 +76,8 @@ export async function refreshServiceStates(db, at = Date.now()) {
   try {
     const list = db.prepare('SELECT c.id, c.code, c.name FROM corporations c WHERE EXISTS (SELECT 1 FROM services s WHERE s.corp_id = c.id) ORDER BY c.id').all();
     for (const c of list) {
-      recordStates(db, c.id, buildServices(db, [c], at).services, at);
+      const { services } = buildServices(db, [c], at);
+      tx(db, () => { writeSegments(db, c.id, services, at); alertStates(db, c.id, c.code, services, at); });
       corps += 1;
       await new Promise((r) => setImmediate(r));
     }
