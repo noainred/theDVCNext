@@ -26,6 +26,7 @@ import { certsRouter } from './cert/certs.js';
 import { storageRouter } from './storage/storage.js';
 import { networkRouter } from './network/network.js';
 import { infraRouter } from './infra/summary.js';
+import { transfersRouter } from './transfer/transfers.js';
 import { inventoryRouter } from './inventory/routes.js';
 import { sloRouter } from './slo/routes.js';
 import { bindKey } from './auth/secretBox.js';
@@ -93,6 +94,7 @@ export function createApp(db, { webDist = null, secureCookie = false, secretKey 
   app.use('/api', storageRouter(db));
   app.use('/api', networkRouter(db));
   app.use('/api', infraRouter(db));
+  app.use('/api', transfersRouter(db));
   app.use('/api', inventoryRouter(db));
   app.use('/api', sloRouter(db));
   app.use('/api', overviewRouter(db));

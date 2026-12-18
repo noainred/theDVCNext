@@ -180,3 +180,6 @@ a.badge-link { text-decoration: none; }
 .daystrip .day { width: 16px; height: 22px; border-radius: 3px; background: #e3e8ef; }
 .daystrip .day.good { background: #32d583; }
 .daystrip .day.bad { background: #f04438; }
+
+.transfer-item { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid #eef2f6; }
+.transfer-item > div:first-child { min-width: 0; }
