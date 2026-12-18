@@ -65,6 +65,14 @@ const AL_TOPIC = /(?:vcenter|브이센터|v센터)\s*(?:의\s*)?(?:경보|알람
 const AL_RED = /빨간|빨강|위험|심각|(?<![a-z])(?:red|critical)(?![a-z])/;
 const AL_YELLOW = /노란|노랑|(?<![a-z])(?:yellow|warning)(?![a-z])/;
 const AL_UNACK = /확인\s*안\s*(?:된|한)|미확인|(?<![a-z])unack(?:nowledged)?(?![a-z])/;
+// 서비스 — '서비스 점검'(HTTP 점검)과 'service:키' 태그는 제외. '문제'=문제·주의, '장애·위험'=문제만, '주의·경고'=주의만, '정상'=정상만.
+const SV_TOPIC = /서비스(?!\s*(?:점검|체크))|(?<![a-z])services?(?![a-z:])/;
+const SV_STATUS = [
+  [/장애|위험|빨간|빨강|심각|(?<![a-z])(?:down|critical)(?![a-z])/, ['bad'], '문제'],
+  [/주의|경고|노란|노랑|(?<![a-z])warn(?:ing)?(?![a-z])/, ['warn'], '주의'],
+  [/문제\s*(?:있는|가\s*있는|생긴)?|이상\s*(?:있는)?|살펴볼|안\s*좋은|나쁜/, ['bad', 'warn'], '문제·주의'],
+  [/정상|괜찮은|(?<![a-z])(?:ok|healthy)(?![a-z])/, ['ok'], '정상'],
+];
 const VM_FLAGS = [
   [/스냅(?:숏|샷)(?:\s*(?:오래된|남은|있는))?|(?<![a-z])snapshots?(?![a-z])/, 'snapshot', '스냅숏 오래 남음'],
   [/tools\s*(?:가\s*)?(?:업그레이드|업데이트|구버전|오래된|낮은)(?:\s*(?:필요|안\s*된))?/, 'toolsOld', 'Tools 업그레이드 필요'],
@@ -87,7 +95,7 @@ const LE = /^(?:이하|미만|아래|under|below|보다\s*(?:낮|작|적))/;
 // 뜻 없는 낱말(조사 떼고 비교) — 남겨도 해석에 영향이 없다.
 const STOP = new Set(('보여줘 보여 알려줘 알려 줘 주세요 좀 목록 리스트 장비 장비들 기기 있는 있나 있어 있니 있습니까 어디 어느 어떤 뭐 무엇 무슨 중 모든 전체 지금 현재 '
   + '대 개 건 몇 찾아줘 찾아 찾기 는 은 이 가 를 을 의 에 에서 것 거 들 그리고 및 또는 했던 된 난 생긴 발생 발생한 나는 걸린 사용률 사용량 높은 높 낮은 많은 순 상태 현황 어때 어떻게 돼 되나 '
-  + '만료 임박 만료된 곧 남은 바뀐 변경된 '
+  + '만료 임박 만료된 곧 남은 바뀐 변경된 영향 받는 받은 '
   + 'show list me all any which what where how many is are the a an of in on for with that devices device please').split(' '));
 const PARTICLE = /(?:에서는|에서|으로|에는|이랑|하고|까지|부터|보다|은|는|이|가|을|를|의|에|도|만|와|과|로|랑)$/;
 
@@ -99,7 +107,7 @@ function kstMidnight(t) { return Math.floor((t + KST) / DAY) * DAY - KST; }
  */
 export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now()) {
   let q = ` ${String(qRaw || '').slice(0, MAX_LEN).toLowerCase().replace(/[?？!.,，、]/g, ' ').replace(/\s+/g, ' ').trim()} `;
-  const out = { topic: null, vmFlag: null, vmPower: null, infraMode: null, haOff: false, maintLong: false, alarmStatus: null, alarmUnacked: false, count: false, corpIds: [], dcIds: [], types: [], states: [], conds: [], top: null, tags: [], since: null, until: null, open: false, interpretation: [], unknown: [] };
+  const out = { topic: null, vmFlag: null, vmPower: null, infraMode: null, haOff: false, maintLong: false, alarmStatus: null, alarmUnacked: false, svcStatus: null, count: false, corpIds: [], dcIds: [], types: [], states: [], conds: [], top: null, tags: [], since: null, until: null, open: false, interpretation: [], unknown: [] };
   const say = (k, v) => out.interpretation.push({ k, v });
   const cut = (re) => { q = q.replace(re, ' '); };
 
@@ -136,7 +144,12 @@ export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now(
   if (/몇\s*(?:대|개|건|곳)|개수|갯수|숫자|how\s*many|count|총\s*몇|얼마나\s*(?:많|있)/.test(q)) { out.count = true; cut(/몇\s*(?:대|개|건|곳)|개수|갯수|숫자|how\s*many|count|총\s*몇|얼마나\s*(?:많|있)/g); }
   if (/열린|열려|진행\s*중|미해결|해결\s*안|(?<![a-z])open(?![a-z])|아직/.test(q)) { out.open = true; say('상태', '열린 것만'); cut(/열린|열려\s*있는|열려|진행\s*중인?|미해결|해결\s*안\s*된|(?<![a-z])open(?![a-z])|아직/g); }
 
-  if (VM_TOPIC.test(q)) {
+  if (SV_TOPIC.test(q) && !VM_TOPIC.test(q)) {
+    out.topic = 'services'; say('대상', '서비스');
+    cut(new RegExp(SV_TOPIC.source, 'g'));
+    for (const [re, st, label] of SV_STATUS) if (!out.svcStatus && re.test(q)) { out.svcStatus = st; say('상태', label); cut(new RegExp(re.source, 'g')); }
+  }
+  if (!out.topic && VM_TOPIC.test(q)) {
     out.topic = 'vms'; say('대상', '가상 머신');
     cut(/vmware/g);
     for (const [re, flag, label] of VM_FLAGS) if (!out.vmFlag && re.test(q)) { out.vmFlag = flag; say('점검', VM_FLAG_TEXT[flag] || label); cut(new RegExp(re.source, 'g')); }
@@ -229,5 +242,10 @@ export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now(
   if (out.names.length) say('이름', out.names.join(', '));
 
   out.unknown = q.split(' ').map((w) => w.replace(PARTICLE, '')).filter((w) => w && !STOP.has(w) && !/^\d+$/.test(w) && !/^[%~·\-()]+$/.test(w));
+  // 서비스 이름은 'ERP'·'인사' 처럼 하이픈·숫자가 없는 낱말이 많다 — 남은 낱말을 이름 조각으로 쓴다.
+  if (out.topic === 'services' && out.unknown.length) {
+    out.names.push(...out.unknown.slice(0, 4)); out.unknown = [];
+    say('이름', out.names.join(', '));
+  }
   return out;
 }
