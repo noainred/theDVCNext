@@ -196,3 +196,55 @@ test('API — 소속 · 역할 쏠림 · 저장소 · 미지정 묶음 · 직접
     assert.ok(t.db.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE action LIKE 'service.%'").get().n >= 4);
   } finally { await t.close(); }
 });
+
+test('의존 관계 — 고르기 검사(같은 법인·자기·고리) · 상위 문제가 하위로 번짐 · 간접 영향', async () => {
+  const t = await startServer(); const s = await seed(t);
+  try {
+    const { kr, us, tok, krDc1 } = s;
+    const mk = (name, extra = {}) => t.call(tok.krop, 'POST', '/api/services', { corpId: kr.id, name, vmPatterns: [`${name.toLowerCase()}-*`], ...extra });
+    const erp = (await mk('ERP')).body.id;
+    const shop = (await mk('SHOP', { dependsOn: [erp] })).body.id;
+    const web = (await mk('WEB', { dependsOn: [shop] })).body.id;
+    const usSvc = (await t.call(tok.usadmin, 'POST', '/api/services', { corpId: us.id, name: 'US', vmPatterns: ['us-*'] })).body.id;
+    // 검사 — 다른 법인 · 없는 id · 자기 자신 · 고리(ERP → WEB → SHOP → ERP)
+    assert.equal((await mk('X', { dependsOn: [usSvc] })).status, 400);
+    assert.equal((await mk('Y', { dependsOn: [99999] })).status, 400);
+    assert.equal((await t.call(tok.krop, 'PATCH', `/api/services/${erp}`, { dependsOn: [erp] })).status, 400);
+    const cyc = await t.call(tok.krop, 'PATCH', `/api/services/${erp}`, { dependsOn: [web] });
+    assert.equal(cyc.status, 400); assert.match(cyc.body.message, /고리.*WEB/);
+    assert.equal((await t.call(tok.krop, 'PATCH', `/api/services/${erp}`, { dependsOn: 'x' })).status, 400);
+    // 이름 목록 — 범위 밖 404
+    assert.deepEqual((await t.call(tok.krview, 'GET', `/api/services/names?corpId=${kr.id}`)).body.services.map((x) => x.name).sort(), ['ERP', 'SHOP', 'WEB']);
+    assert.equal((await t.call(tok.usadmin, 'GET', `/api/services/names?corpId=${kr.id}`)).status, 404);
+
+    // ERP 를 문제로 — ERP 태그 장비 장애
+    const dev = (await t.call(tok.kradmin, 'POST', `/api/corps/${kr.id}/devices`, { datacenterId: krDc1.id, type: 'server', name: 'erp-db', tags: ['service:erp'] })).body.id;
+    const token = (await t.call(tok.admin, 'POST', `/api/corps/${kr.id}/agents`, { name: 'e1' })).body.token;
+    const r = await fetch(`${t.base}/api/agent/v1/report`, { method: 'POST', headers: { authorization: `Agent ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ collectedAt: Date.now(), devices: [{ name: 'erp-db', state: 'down' }] }) });
+    assert.equal(r.status, 200);
+    let list = (await t.call(tok.krview, 'GET', `/api/services?corpId=${kr.id}`)).body.services;
+    const by = Object.fromEntries(list.map((x) => [x.name, x]));
+    assert.deepEqual([by.ERP.status, by.SHOP.status, by.WEB.status], ['bad', 'warn', 'warn']);
+    assert.match(by.SHOP.topInsight.text, /^상위 서비스 ERP 문제 — erp-db 장애/);
+    assert.match(by.WEB.topInsight.text, /^상위 서비스 ERP\(SHOP 를 거쳐\) 문제/);
+    assert.deepEqual(by.SHOP.dependsOn.map((x) => [x.name, x.status]), [['ERP', 'bad']]);
+    assert.deepEqual(by.SHOP.usedBy.map((x) => x.name), ['WEB']);
+    // 상세(한 서비스만)도 같은 판정
+    const d = (await t.call(tok.krview, 'GET', `/api/services/${web}`)).body.service;
+    assert.equal(d.status, 'warn');
+    assert.deepEqual(d.dependsOn.map((x) => [x.name, x.status]), [['SHOP', 'warn']]);
+    // 질문 '문제 있는 서비스' 에도 번진 주의가 들어감
+    assert.equal((await t.call(tok.krview, 'POST', '/api/ask', { q: '주의 서비스' })).body.total, 2);
+    // 장비 상세 — 직접 ERP, 간접 SHOP·WEB(via ERP)
+    const svcs = (await t.call(tok.krview, 'GET', `/api/corps/${kr.id}/devices/${dev}`)).body.services;
+    assert.deepEqual(svcs.map((x) => [x.name, x.via || null]), [['ERP', null], ['SHOP', 'ERP'], ['WEB', 'ERP']]);
+    const { impactText } = await import('../src/service/impact.js');
+    assert.equal(impactText(svcs), 'ERP, SHOP(간접), WEB(간접)');
+    // 의존 풀기 — PATCH dependsOn [] · 상위 서비스를 지우면 관계도 지워짐
+    assert.equal((await t.call(tok.krop, 'PATCH', `/api/services/${web}`, { dependsOn: [] })).status, 200);
+    assert.equal((await t.call(tok.krop, 'DELETE', `/api/services/${erp}`)).status, 200);
+    list = (await t.call(tok.krview, 'GET', `/api/services?corpId=${kr.id}`)).body.services;
+    assert.ok(list.every((x) => x.dependsOn.length === 0 && x.usedBy.length === 0));
+    assert.equal(t.db.prepare('SELECT COUNT(*) AS n FROM service_deps').get().n, 0);
+  } finally { await t.close(); }
+});

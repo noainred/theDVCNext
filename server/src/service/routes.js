@@ -2,6 +2,7 @@
 //   GET    /api/services?corpId=     목록(나쁜 순) + 서비스 미지정 VM 묶음 후보 + 쓸 수 있는 법인
 //   GET    /api/services/:id         상세(역할 · 실행 위치 · 저장소 · 살펴볼 것 · 직접 지정)
 //   GET    /api/services/:id/history?days=1|7|30  상태 기록(구간 · 상태별 시간 · 바뀐 때)
+//   GET    /api/services/names?corpId=  그 법인 서비스 이름만(쓰는 서비스 고르기용)
 //   POST   /api/services/preview     저장 전 미리보기 { corpId, id?, key?, vmPatterns } — 조회 권한만 있으면 된다(저장하지 않음)
 //   POST   /api/services · PATCH/DELETE /api/services/:id
 //   쓰기는 그 법인 관리자·운영자(canManageDevices — 장비 쓰기와 같은 범위, 중앙 역할만으로는 쓰기 없음). 볼 수 없는 법인 것은 404, 보기만 되면 403.
@@ -14,7 +15,7 @@ import { readCorpOr404 } from '../routes/corps.js';
 import { scopeCorps } from '../compute/routes.js';
 import {
   buildServices, summarize, byBadness, suggestGroups, previewPatterns, cleanPattern, parsePatterns,
-  TIERS, KEY_RE, MAX_PATTERNS, MAX_PINS, MAX_SERVICES_PER_CORP,
+  TIERS, KEY_RE, MAX_PATTERNS, MAX_PINS, MAX_DEPS, MAX_SERVICES_PER_CORP,
 } from './services.js';
 import { stripsFor, serviceHistory } from './history.js';
 
@@ -49,6 +50,43 @@ function pinNamesOf(v) {
   if (out.some((x) => x.length > 200)) throw bad('VM 이름이 너무 깁니다.');
   return out;
 }
+function depIdsOf(v) {
+  if (!Array.isArray(v)) throw bad('dependsOn 은 서비스 id 배열이어야 합니다.');
+  const out = [...new Set(v.map((x) => intId(x, 'dependsOn')))];
+  if (out.length > MAX_DEPS) throw bad(`쓰는 서비스는 ${MAX_DEPS}개까지입니다.`);
+  return out;
+}
+/** 쓰는 서비스 검사 — 같은 법인 서비스만, 자기 자신·고리 금지. selfId 가 null 이면 새 서비스(아직 아무도 쓰지 않으니 고리 없음). */
+export function checkDeps(db, corpId, selfId, ids) {
+  if (!ids.length) return ids;
+  if (selfId !== null && ids.includes(selfId)) throw bad('자기 자신을 쓰는 서비스로 고를 수 없습니다.');
+  const found = new Set(db.prepare('SELECT id FROM services WHERE corp_id = ? AND id IN (SELECT value FROM json_each(?))').all(corpId, JSON.stringify(ids)).map((r) => r.id));
+  if (ids.some((id) => !found.has(id))) throw bad('쓰는 서비스는 같은 법인의 서비스만 고를 수 있습니다.');
+  if (selfId === null) return ids;
+  // ids 중 하나에서 위로 따라가 자기에게 닿으면 고리
+  const up = new Map();
+  for (const e of db.prepare('SELECT service_id AS s, depends_on_id AS d FROM service_deps WHERE corp_id = ? AND service_id != ?').all(corpId, selfId)) {
+    if (!up.has(e.s)) up.set(e.s, []); up.get(e.s).push(e.d);
+  }
+  const seen = new Set();
+  const stack = ids.map((id) => [id, id]);
+  while (stack.length) {
+    const [id, from] = stack.pop();
+    if (id === selfId) {
+      const name = db.prepare('SELECT name FROM services WHERE id = ?').get(from)?.name || from;
+      throw bad(`고리가 생깁니다 — ${name} 이(가) 이미 이 서비스를 (직간접으로) 쓰고 있습니다.`);
+    }
+    if (seen.has(id)) continue;
+    seen.add(id);
+    for (const d of up.get(id) || []) stack.push([d, from]);
+  }
+  return ids;
+}
+function saveDeps(db, serviceId, corpId, ids) {
+  db.prepare('DELETE FROM service_deps WHERE service_id = ?').run(serviceId);
+  const ins = db.prepare('INSERT INTO service_deps (service_id, depends_on_id, corp_id) VALUES (?, ?, ?)');
+  for (const d of ids) ins.run(serviceId, d, corpId);
+}
 function tierOf(v) {
   const n = Number(v);
   if (![1, 2, 3].includes(n)) throw bad('tier 는 1(핵심)·2(중요)·3(일반) 중 하나여야 합니다.');
@@ -74,6 +112,7 @@ export function serviceInput(b, cur) {
     note: has('note') ? optStr(b.note, 500, 'note') : cur ? cur.note : '',
     patterns: has('vmPatterns') ? patternsOf(b.vmPatterns) : cur ? parsePatterns(cur.vm_patterns) : [],
     pinNames: has('pinNames') ? pinNamesOf(b.pinNames) : null, // null = 그대로 둠
+    dependsOn: has('dependsOn') ? depIdsOf(b.dependsOn) : null, // null = 그대로 둠
   };
 }
 
@@ -126,6 +165,11 @@ export function serviceRouter(db) {
     });
   }));
 
+  r.get('/services/names', wrap((req, res) => {
+    const corp = readCorpOr404(db, req.user, req.query.corpId);
+    res.json({ services: db.prepare('SELECT id, key, name, tier FROM services WHERE corp_id = ? ORDER BY tier, name').all(corp.id).map((r) => ({ ...r })) });
+  }));
+
   r.get('/services/:id(\\d+)', wrap((req, res) => {
     const row = serviceOr404(db, req.user, req.params.id);
     const corp = db.prepare('SELECT id, code, name FROM corporations WHERE id = ?').get(row.corp_id);
@@ -160,6 +204,7 @@ export function serviceRouter(db) {
     const n = db.prepare('SELECT COUNT(*) AS n FROM services WHERE corp_id = ?').get(corp.id).n;
     if (n >= MAX_SERVICES_PER_CORP) throw conflict(`서비스는 법인당 ${MAX_SERVICES_PER_CORP}개까지입니다.`);
     const pins = x.pinNames ? resolvePins(db, corp.id, x.pinNames) : [];
+    const deps = x.dependsOn ? checkDeps(db, corp.id, null, x.dependsOn) : [];
     let id;
     try {
       id = tx(db, () => {
@@ -167,10 +212,11 @@ export function serviceRouter(db) {
         const newId = Number(db.prepare(`INSERT INTO services (corp_id, key, name, tier, owner, note, vm_patterns, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
           .run(corp.id, x.key, x.name, x.tier, x.owner, x.note, JSON.stringify(x.patterns), req.user.id, t, t).lastInsertRowid);
         if (pins.length) savePins(db, newId, corp.id, pins);
+        if (deps.length) saveDeps(db, newId, corp.id, deps);
         return newId;
       });
     } catch (e) { mapUnique(e, `이 법인에 key '${x.key}' 인 서비스가 이미 있습니다.`); }
-    audit(db, req.user, 'service.create', { corpId: corp.id, target: x.name, detail: { key: x.key, patterns: x.patterns, pins: pins.length } });
+    audit(db, req.user, 'service.create', { corpId: corp.id, target: x.name, detail: { key: x.key, patterns: x.patterns, pins: pins.length, dependsOn: deps } });
     res.status(201).json({ id });
   }));
 
@@ -178,14 +224,16 @@ export function serviceRouter(db) {
     const row = serviceOr404(db, req.user, req.params.id, true);
     const x = serviceInput(req.body || {}, row);
     const pins = x.pinNames ? resolvePins(db, row.corp_id, x.pinNames) : null;
+    const deps = x.dependsOn ? checkDeps(db, row.corp_id, row.id, x.dependsOn) : null;
     try {
       tx(db, () => {
         db.prepare('UPDATE services SET key = ?, name = ?, tier = ?, owner = ?, note = ?, vm_patterns = ?, updated_at = ? WHERE id = ?')
           .run(x.key, x.name, x.tier, x.owner, x.note, JSON.stringify(x.patterns), now(), row.id);
         if (pins) savePins(db, row.id, row.corp_id, pins);
+        if (deps) saveDeps(db, row.id, row.corp_id, deps);
       });
     } catch (e) { mapUnique(e, `이 법인에 key '${x.key}' 인 서비스가 이미 있습니다.`); }
-    audit(db, req.user, 'service.update', { corpId: row.corp_id, target: x.name, detail: { key: x.key, patterns: x.patterns, ...(pins ? { pins: pins.length } : {}) } });
+    audit(db, req.user, 'service.update', { corpId: row.corp_id, target: x.name, detail: { key: x.key, patterns: x.patterns, ...(pins ? { pins: pins.length } : {}), ...(deps ? { dependsOn: deps } : {}) } });
     res.json({ ok: true });
   }));
 

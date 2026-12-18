@@ -484,3 +484,21 @@ a.badge { text-decoration: none; } a.badge:hover { filter: brightness(.95); }
 .svc-hist-list li { display: grid; grid-template-columns: 9.5em 9em minmax(0, 1fr); gap: 8px; align-items: baseline; }
 .svc-hist-why { color: #475467; overflow-wrap: anywhere; min-width: 0; }
 @media (max-width: 760px) { .svc-hist-list li { grid-template-columns: 1fr; gap: 0; padding-bottom: 4px; border-bottom: 1px solid #f2f4f7; } }
+.badge-indirect { background: #fff; border: 1px dashed #98a2b3; color: #475467; }
+/* 서비스 의존 — 고르기 칩·상세 위아래·지도 */
+.svc-deps-pick { margin: 6px 0 8px; display: grid; gap: 6px; }
+.chip-toggle { border: 1px solid #d0d5dd; background: #fff; border-radius: 999px; padding: 3px 10px; font: inherit; font-size: 12px; color: #344054; cursor: pointer; }
+.chip-toggle.on { border-color: #257de0; background: #eaf2fd; color: #175cd3; }
+.svc-rel { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-bottom: 10px; align-items: center; }
+.svc-rel > span { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.svc-relchip { display: inline-flex; align-items: center; gap: 5px; border: 1px solid #e3e8ef; border-radius: 999px; padding: 2px 9px; color: #344054; text-decoration: none; background: #fff; }
+.svc-relchip:hover { border-color: #98a2b3; }
+.svc-relchip .svc-dot { width: 8px; height: 8px; }
+.svc-map-card { padding: 12px; }
+.svc-map-scroll { overflow-x: auto; max-width: 100%; }
+.svc-map { display: block; }
+.svc-node { cursor: pointer; outline: none; }
+.svc-node-box { fill: #fff; stroke: #d0d5dd; }
+.svc-node:hover .svc-node-box, .svc-node:focus-visible .svc-node-box { stroke: #475467; stroke-width: 1.5; }
+.svc-node-name { font-size: 13px; font-weight: 600; fill: #101828; }
+.svc-node-sub { font-size: 11px; fill: #667085; }

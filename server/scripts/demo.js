@@ -81,8 +81,13 @@ for (const c of CORPS) {
     }
   }
   // 서비스(합성) — 법인 관리자가 만든다. 첫 서비스는 핵심 등급.
+  const svcIds = {};
   for (const [si, key] of DEMO_SERVICES[CORPS.indexOf(c)].entries()) {
-    await call(tok, 'POST', '/api/services', { corpId: corp.id, name: key.toUpperCase(), key, tier: si === 0 ? 1 : 2, owner: `${c.code} ${key.toUpperCase()} 운영팀`, vmPatterns: [`${lc}-*-${key}-*`] });
+    svcIds[key] = (await call(tok, 'POST', '/api/services', { corpId: corp.id, name: key.toUpperCase(), key, tier: si === 0 ? 1 : 2, owner: `${c.code} ${key.toUpperCase()} 운영팀`, vmPatterns: [`${lc}-*-${key}-*`] })).id;
+  }
+  // 의존(합성) — SHOP 은 ERP 를, CRM 은 SHOP 을, MES 는 ERP 를 쓴다(있는 것끼리만).
+  for (const [user, dep] of [['shop', 'erp'], ['crm', 'shop'], ['mes', 'erp']]) {
+    if (svcIds[user] && svcIds[dep]) await call(tok, 'PATCH', `/api/services/${svcIds[user]}`, { dependsOn: [svcIds[dep]] });
   }
   const agent = await call(admin, 'POST', `/api/corps/${corp.id}/agents`, { name: `${c.code}-edge` });
   agents.push({ token: agent.token, names, seed: CORPS.indexOf(c) });

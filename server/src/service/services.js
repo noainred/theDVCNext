@@ -19,6 +19,7 @@ export const TIERS = Object.freeze({ 1: '핵심', 2: '중요', 3: '일반' });
 export const MAX_SERVICES_PER_CORP = 300;
 export const MAX_PATTERNS = 10;
 export const MAX_PINS = 200;
+export const MAX_DEPS = 20;
 export const DS_WARN = 85; // 데이터스토어 사용률 경고 기준(%) — 데이터스토어 이벤트 기본값과 같다
 export const KEY_RE = /^[a-z0-9][a-z0-9_.-]{0,39}$/; // 장비 태그 service:<key> 의 값으로 쓰인다(tags.js 형식의 부분집합)
 const MAX_SQUARES = 80;
@@ -165,15 +166,66 @@ export function buildServices(db, corps, at = Date.now(), { onlyId = null } = {}
   const ds = new Map(db.prepare(`SELECT vcenter_id, ds_key, name, used_pct, accessible, capacity_gb FROM datastores WHERE corp_id ${inCorps}`).all(arg)
     .map((r) => [`${r.vcenter_id}|${r.ds_key}`, r]));
 
+  // 의존 관계 — 상위 서비스의 상태가 하위로 번지므로, 한 서비스만 볼 때도 의존이 걸려 있으면 그 법인 서비스를 모두 판정한다.
+  const deps = depsOf(db, arg);
+  const touched = onlyId !== null && deps.some((e) => e.s === onlyId || e.d === onlyId);
   const out = [];
   for (const s of m.services.values()) {
-    if (s.id < 0 || (onlyId !== null && s.id !== onlyId)) continue;
+    if (s.id < 0 || (onlyId !== null && !touched && s.id !== onlyId)) continue;
+    if (touched && s.corp_id !== m.services.get(onlyId)?.corp_id) continue;
     const vms = m.vms.filter((v) => v.sid === s.id);
     const devs = m.devices.filter((d) => d.sids.includes(s.id));
     out.push(expand(s, vms, devs, { at, corpCode, health, hostDev, clusterOf, maint, hw, ds }));
   }
+  propagate(out, deps);
   const unassigned = m.vms.filter((v) => v.sid === null);
-  return { services: out, unassigned, totalVms: m.vms.length };
+  return { services: onlyId !== null ? out.filter((x) => x.id === onlyId) : out, unassigned, totalVms: m.vms.length };
+}
+
+/** 의존 관계(같은 법인 안) — s 가 d 를 쓴다(d 가 상위). */
+export function depsOf(db, arg) {
+  return db.prepare(`SELECT service_id AS s, depends_on_id AS d FROM service_deps WHERE corp_id IN (SELECT value FROM json_each(?))`).all(arg);
+}
+
+/** 상위(쓰는 서비스를 따라 끝까지)에서 자기 판정이 문제인 것이 있으면 주의, 주의인 것이 있으면 참고를 더한다.
+ *  번진 상태가 다시 번지지 않게 '자기 판정'(번지기 전)만 본다 — 원인은 하나로 세고, 경로는 사유에 적는다. */
+export function propagate(list, deps) {
+  const byId = new Map(list.map((x) => [x.id, x]));
+  const up = new Map(); const down = new Map();
+  for (const e of deps) {
+    if (!up.has(e.s)) up.set(e.s, []); up.get(e.s).push(e.d);
+    if (!down.has(e.d)) down.set(e.d, []); down.get(e.d).push(e.s);
+  }
+  const brief = (id) => { const x = byId.get(id); return x ? { id: x.id, key: x.key, name: x.name, status: x.status } : null; };
+  const own = new Map(list.map((x) => [x.id, x.status]));
+  for (const x of list) {
+    const seen = new Set([x.id]);
+    const queue = (up.get(x.id) || []).map((d) => [d, []]);
+    const hits = [];
+    while (queue.length) {
+      const [id, path] = queue.shift();
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const u = byId.get(id);
+      if (!u) continue;
+      if (own.get(id) !== 'ok') hits.push({ u, path });
+      for (const d of up.get(id) || []) queue.push([d, [...path, u.name]]);
+    }
+    for (const { u, path } of hits) {
+      const why = u.insights.find((i) => i.level === own.get(u.id));
+      const via = path.length ? `(${path.join(' → ')} 를 거쳐)` : '';
+      x.insights.push({ level: own.get(u.id) === 'bad' ? 'warn' : 'info', text: `상위 서비스 ${u.name}${via} ${own.get(u.id) === 'bad' ? '문제' : '주의'}${why ? ` — ${why.text}` : ''}`, upstream: u.id });
+    }
+    if (hits.length) {
+      x.insights.sort((a, b) => LEVEL_RANK[a.level] - LEVEL_RANK[b.level]);
+      if (x.status === 'ok' && x.insights.some((i) => i.level === 'warn')) x.status = 'warn';
+    }
+  }
+  // 목록·상세의 위·아래 서비스 — 번진 뒤 상태로
+  for (const x of list) {
+    x.dependsOn = (up.get(x.id) || []).map(brief).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
+    x.usedBy = (down.get(x.id) || []).map(brief).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
+  }
 }
 
 function expand(s, vmRows, devRows, ctx) {

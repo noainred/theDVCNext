@@ -792,6 +792,15 @@ CREATE TABLE IF NOT EXISTS service_pins (
   PRIMARY KEY (vcenter_id, vm_key)
 );
 CREATE INDEX IF NOT EXISTS idx_service_pins_service ON service_pins(service_id);
+-- 서비스 의존 — service_id 가 depends_on_id 를 쓴다(같은 법인 안, 고리 없음 — 쓰기 때 검사). 상위 문제는 하위에 '주의' 로 번진다.
+CREATE TABLE IF NOT EXISTS service_deps (
+  service_id INTEGER NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+  depends_on_id INTEGER NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+  corp_id INTEGER NOT NULL,
+  PRIMARY KEY (service_id, depends_on_id)
+);
+CREATE INDEX IF NOT EXISTS idx_service_deps_up ON service_deps(depends_on_id);
+CREATE INDEX IF NOT EXISTS idx_service_deps_corp ON service_deps(corp_id);
 -- 서비스 상태 기록 — 같은 상태가 이어지면 end_at 만 늘린다(5분 판정). 구간 사이 빈 틈 = 기록 없음. 30일 보관.
 CREATE TABLE IF NOT EXISTS service_status_seg (
   id INTEGER PRIMARY KEY,
