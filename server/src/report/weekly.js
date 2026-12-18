@@ -5,12 +5,15 @@
 // 대응 지표 = 그 주에 열린 이벤트(무음·인증서 제외)의 확인까지·복구까지 걸린 시간(중앙값·평균). 확인 안 됨·안 닫힘은 표본에서 빼고 따로 센다.
 // 서비스 가용률 = 서비스 상태 기록(5분 판정)으로 정상·주의 = 가용, 문제 = 불가, 기록 없음 뺌(서비스 SLO 와 같은 규칙). 기록 보관 30일.
 // 위험 장비 = 지금 시점의 용량 예측(30일 안 임계 도달) · 평소와 다름 · 하드웨어 경고/심각. 지난 주를 볼 때도 '지금' 값이다(화면에 밝힌다).
+// 컴퓨팅 = 그 주의 VM 변경(VM 목록 차이 기록 — 보관 90일) + 지금 시점의 크기 맞추기(추정)·클러스터(N+1·과할당·쏠림). VM 목록도 클러스터 보고도 없는 법인은 null.
 import { evaluateDevice } from '../policy/engine.js';
 import { listPolicies, policiesForCorp } from '../policy/store.js';
 import { deviceOut } from '../routes/corps.js';
 import { analyzeIncident } from '../incident/incidents.js';
 import { KIND_LABEL } from '../edge/events.js';
 import { serviceAvailabilityIn } from '../service/slo.js';
+import { capacitySummary } from '../capacity/capacity.js';
+import { rightsizeView } from '../capacity/rightsize.js';
 
 const METRIC_KO = { cpu: 'CPU', memory: '메모리', disk: '디스크' };
 const DAY = 86400000;
@@ -149,6 +152,22 @@ function serviceStats(db, corpId, from, to, prevFrom) {
   return { count: all.length, belowTarget: all.filter((x) => x.below).length, withProblem: all.filter((x) => x.badMinutes > 0).length, rows: all.slice(0, MAX_SERVICES), more: Math.max(0, all.length - MAX_SERVICES) };
 }
 
+/** 컴퓨팅 — VM 변경 수는 그 주 안, 크기 맞추기·클러스터는 지금. cap = capacitySummary 의 그 법인 줄. */
+function computeStats(db, corp, from, to, at, cap) {
+  const vmKnown = !!db.prepare("SELECT 1 FROM vm_sync s JOIN devices d ON d.id = s.vcenter_id WHERE s.corp_id = ? AND d.status != 'retired' LIMIT 1").get(corp.id);
+  if (!vmKnown && !cap?.clusters.total) return null;
+  const by = Object.fromEntries(db.prepare('SELECT kind, COUNT(*) AS n FROM vm_changes WHERE corp_id = ? AND at >= ? AND at < ? GROUP BY kind').all(corp.id, from, to).map((r) => [r.kind, r.n]));
+  const vmChanges = vmKnown ? {
+    added: by.added || 0, removed: by.removed || 0, moved: by.host || 0, power: by.power || 0, resized: (by.cpu || 0) + (by.mem || 0), many: by.many || 0,
+    total: Object.values(by).reduce((a, n) => a + n, 0),
+  } : null;
+  const t = vmKnown ? rightsizeView(db, [corp], at, { top: 0 }).totals : null;
+  const rightsize = t ? { judged: t.judged, noData: t.noData, over: t.over, under: t.under, reclaimVcpu: t.reclaimVcpu, reclaimMemGb: t.reclaimMemGb } : null;
+  const cl = cap?.clusters;
+  const clusters = cl?.total ? { total: cl.total, over: cl.over, tight: cl.tight, overcommit: cl.overcommit, imbalanced: cl.imbalanced } : null;
+  return { vmChanges, rightsize, clusters };
+}
+
 function changes(db, corpId, from, to) {
   const rows = db.prepare("SELECT action, COUNT(*) n FROM audit_log WHERE corp_id = ? AND ts >= ? AND ts < ? AND action IN ('device.create', 'device.delete', 'device.update', 'device.bulk_update', 'device.import', 'device.fix_applied', 'downtime.create', 'event.note') GROUP BY action").all(corpId, from, to);
   return Object.fromEntries(rows.map((r) => [r.action, r.n]));
@@ -180,6 +199,13 @@ function highlights(c) {
   if (worst && worst.badMinutes >= 30 && !worst.below) out.push({ tone: 'warn', text: `서비스 '문제' 시간이 가장 길었던 것: ${worst.name} ${worst.badMinutes}분.` });
   if (c.risks.forecasts.length) out.push({ tone: 'warn', text: `30일 안에 임계에 닿을 것으로 보이는 지표 ${c.risks.forecasts.length}건(추정) — 가장 빠른 것: ${c.risks.forecasts[0].name} ${METRIC_KO[c.risks.forecasts[0].metric] || c.risks.forecasts[0].metric} 약 ${Math.round(c.risks.forecasts[0].daysToThreshold)}일.` });
   if (c.risks.hardware.length) out.push({ tone: 'warn', text: `하드웨어 경고·심각 장비 ${c.risks.hardware.length}대.` });
+  const cm = c.compute;
+  if (cm?.clusters?.over) out.push({ tone: 'bad', text: `호스트 1대가 빠지면 감당 못 하는 클러스터(N+1 초과) ${cm.clusters.over}곳.` });
+  if (cm?.clusters?.imbalanced) out.push({ tone: 'warn', text: `호스트 사이 부하가 쏠린 클러스터 ${cm.clusters.imbalanced}곳 — 컴퓨팅 › 가상화에서 옮길 안을 볼 수 있습니다.` });
+  if (cm?.rightsize?.under) out.push({ tone: 'warn', text: `자원이 모자란 VM ${cm.rightsize.under}대(추정) — 늘리기를 먼저 보세요.` });
+  if (cm?.rightsize?.over) out.push({ tone: '', text: `줄일 수 있는 VM ${cm.rightsize.over}대 — vCPU ${cm.rightsize.reclaimVcpu}·메모리 ${cm.rightsize.reclaimMemGb}GB 를 되찾을 수 있습니다(추정).` });
+  const vc = cm?.vmChanges;
+  if (vc && vc.added + vc.removed >= 10) out.push({ tone: '', text: `VM 이 많이 바뀐 주입니다 — 새로 보임 ${vc.added}대 · 목록에서 빠짐 ${vc.removed}대.` });
   if (c.policy.violatingDevices) out.push({ tone: '', text: `정책 위반 장비 ${c.policy.violatingDevices}대 — 법인 › 정책의 수정 제안을 확인하세요.` });
   if (!out.length) out.push({ tone: 'good', text: '특이 사항이 없습니다.' });
   return out;
@@ -190,6 +216,7 @@ export function buildWeekly(db, corps, start, at = Date.now()) {
   const end = start + WEEK;
   const to = Math.min(end, at);
   const all = listPolicies(db);
+  const capBy = new Map(capacitySummary(db, corps, at).corps.map((r) => [r.corpId, r]));
   const out = corps.map((c) => {
     const policies = policiesForCorp(db, c.id, all);
     const devices = db.prepare("SELECT * FROM devices WHERE corp_id = ? AND status != 'retired'").all(c.id).map(deviceOut);
@@ -205,6 +232,7 @@ export function buildWeekly(db, corps, start, at = Date.now()) {
       changes: changes(db, c.id, start, to),
       response: responseStats(db, c.id, start, to),
       services: serviceStats(db, c.id, start, to, start - WEEK),
+      compute: computeStats(db, c, start, to, at, capBy.get(c.id)),
       prev: null,
     };
     const pe = eventStats(db, c.id, start - WEEK, start);
@@ -230,6 +258,10 @@ export function buildWeekly(db, corps, start, at = Date.now()) {
       eventsOpened: sum((c) => c.events.opened), downMinutes: sum((c) => c.events.downMinutes), incidents: sum((c) => c.incidents.count),
       response,
       servicesBelowTarget: sum((c) => c.services.belowTarget), servicesWithProblem: sum((c) => c.services.withProblem),
+      vmAdded: sum((c) => c.compute?.vmChanges?.added || 0), vmRemoved: sum((c) => c.compute?.vmChanges?.removed || 0),
+      rightsizeOver: sum((c) => c.compute?.rightsize?.over || 0), rightsizeUnder: sum((c) => c.compute?.rightsize?.under || 0),
+      reclaimVcpu: sum((c) => c.compute?.rightsize?.reclaimVcpu || 0), reclaimMemGb: sum((c) => c.compute?.rightsize?.reclaimMemGb || 0),
+      clustersOver: sum((c) => c.compute?.clusters?.over || 0), clustersImbalanced: sum((c) => c.compute?.clusters?.imbalanced || 0),
       riskForecasts: sum((c) => c.risks.forecasts.length), hardware: sum((c) => c.risks.hardware.length), violatingDevices: sum((c) => c.policy.violatingDevices),
     },
     corporations: out,

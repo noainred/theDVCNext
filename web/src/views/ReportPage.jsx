@@ -23,11 +23,42 @@ function Delta({ cur, prev, unit = '', lowerIsBetter = false, digits = 0 }) {
   return <span className={`small ${better ? 'good-text' : 'bad-text'}`}> ({d > 0 ? '+' : ''}{d.toFixed(digits)}{unit} 지난주 대비)</span>;
 }
 
+/** 컴퓨팅 — VM 변경은 그 주, 크기 맞추기·클러스터는 지금(추정). 0 인 항목은 줄이지 않고 '없음' 으로 둔다(살펴봤다는 뜻). */
+function ComputeFacts({ c }) {
+  const { vmChanges: v, rightsize: rs, clusters: cl } = c.compute;
+  const corp = `corpId=${c.corpId}`;
+  // 값이 있는 조각만 ' · ' 로 잇는다(0 은 뺌)
+  const dots = (xs) => xs.filter(Boolean).flatMap((x, i) => (i ? [' · ', x] : [x]));
+  const vmParts = v ? dots([v.added > 0 && `새로 보임 ${v.added}`, v.removed > 0 && `빠짐 ${v.removed}`, v.moved > 0 && `호스트 이동 ${v.moved}`,
+    v.power > 0 && `전원 ${v.power}`, v.resized > 0 && `크기 ${v.resized}`, v.many > 0 && `한꺼번에 많이 ${v.many}`]) : [];
+  const clParts = cl ? dots([cl.over > 0 && <span key="o" className="bad-text">N+1 초과 {cl.over}</span>, cl.tight > 0 && `빠듯 ${cl.tight}`,
+    cl.overcommit > 0 && `과할당 ${cl.overcommit}`, cl.imbalanced > 0 && <span key="i" className="warn-fact">쏠림 {cl.imbalanced}</span>]) : [];
+  return (
+    <div>
+      <h4 className="subh">컴퓨팅</h4>
+      <ul className="facts">
+        {v && <li><a href={`#/compute/vms?${corp}&view=changes`}>VM 변경</a> {vmParts.length ? vmParts : <span className="muted">없음</span>}</li>}
+        {rs && <li>
+          <a href="#/capacity">크기 맞추기</a> <span className="muted small">(지금, 추정)</span>{' '}
+          {rs.judged ? dots([rs.under > 0 && <span key="u" className="warn-fact">늘릴 {rs.under}대</span>,
+            rs.over > 0 ? `줄일 ${rs.over}대(vCPU ${rs.reclaimVcpu}·메모리 ${rs.reclaimMemGb}GB)` : '줄일 VM 없음',
+            <span key="j" className="muted small">판정 {rs.judged}대{rs.noData ? `, 표본 부족 ${rs.noData}대` : ''}</span>])
+            : <span className="muted">사용률 표본이 아직 부족합니다{rs.noData ? `(${rs.noData}대)` : ''}</span>}
+        </li>}
+        {cl && <li>
+          <a href={`#/compute/virtual?${corp}`}>클러스터</a> <span className="muted small">(지금)</span>{' '}
+          {clParts.length ? clParts : <span className="muted">살펴볼 것 없음</span>}<span className="muted small"> · 전체 {cl.total}곳</span>
+        </li>}
+      </ul>
+    </div>
+  );
+}
+
 function CorpSection({ c }) {
   const risks = [...c.risks.forecasts.map((f) => ({ k: `f${f.deviceId}${f.metric}`, ...f, what: `${M[f.metric] || f.metric} ${f.current}% → 임계 ${f.threshold}% 약 ${Math.round(f.daysToThreshold)}일(추정)` })),
     ...c.risks.hardware.map((h) => ({ k: `h${h.deviceId}`, ...h, what: `하드웨어 ${h.health === 'critical' ? '심각' : '경고'}` }))];
   const changes = Object.entries(c.changes);
-  const quiet = !c.events.topDown.length && !c.events.byKind.length && !c.incidents.top.length && !c.services.count && !c.lowestAvailability.length && !risks.length && !changes.length;
+  const quiet = !c.events.topDown.length && !c.events.byKind.length && !c.incidents.top.length && !c.services.count && !c.lowestAvailability.length && !risks.length && !changes.length && !c.compute;
   return (
     <Card title={<><a href={`#/corps/${c.corpId}`}>{c.corpCode}</a> · {c.corpName} <span className="muted small">장비 {c.devices}대</span></>}>
       <ul className="facts">
@@ -95,6 +126,7 @@ function CorpSection({ c }) {
           ]} />
           {c.risks.anomalies > 0 && <div className="muted small" style={{ marginTop: 6 }}>지금 평소와 다른 지표가 있는 장비 {c.risks.anomalies}대</div>}
         </div>}
+        {c.compute && <ComputeFacts c={c} />}
         {changes.length > 0 && <div>
           <h4 className="subh">이번 주 변경</h4>
           <ul className="facts">{changes.map(([k, n]) => <li key={k}>{CHANGE[k] || k} {n}건</li>)}</ul>
@@ -126,7 +158,7 @@ export default function ReportPage({ week = '', corpId = '' }) {
       <div className="head">
         <div>
           <h2>주간 리포트 · {d.week.label}{d.week.inProgress && <span className="badge warn" style={{ marginLeft: 8 }}>진행 중인 주</span>}</h2>
-          <p className="sub muted">KST 월~일 기준 · 만든 시각 {fmtTime(d.generatedAt)}{d.week.inProgress ? ' · 이번 주는 지금까지만 셉니다' : ''} · 가용률은 정상/(정상+장애) 보고 비율(서비스는 상태 기록 — 정상·주의 = 가용), 위험 장비는 지금 기준입니다.</p>
+          <p className="sub muted">KST 월~일 기준 · 만든 시각 {fmtTime(d.generatedAt)}{d.week.inProgress ? ' · 이번 주는 지금까지만 셉니다' : ''} · 가용률은 정상/(정상+장애) 보고 비율(서비스는 상태 기록 — 정상·주의 = 가용), 위험 장비·크기 맞추기·클러스터는 지금 기준입니다.</p>
         </div>
         <div className="actions noprint">
           <button disabled={!d.prevWeek} onClick={() => go(d.week.start - 7 * DAY)}>← 이전 주</button>
@@ -145,6 +177,10 @@ export default function ReportPage({ week = '', corpId = '' }) {
         <Stat label="복구까지(중앙값)" value={dur(tt.response.mttrMedianMin)} />
         {tt.servicesWithProblem > 0 && <Stat label="문제 있던 서비스" value={tt.servicesWithProblem} tone="warn" />}
         {tt.servicesBelowTarget > 0 && <Stat label="서비스 목표 미달" value={tt.servicesBelowTarget} tone="bad" />}
+        {tt.clustersOver > 0 && <Stat label="N+1 초과 클러스터" value={tt.clustersOver} tone="bad" />}
+        {tt.clustersImbalanced > 0 && <Stat label="쏠린 클러스터" value={tt.clustersImbalanced} tone="warn" />}
+        {tt.rightsizeUnder > 0 && <Stat label="모자란 VM(추정)" value={tt.rightsizeUnder} tone="warn" />}
+        {tt.rightsizeOver > 0 && <Stat label="줄일 수 있는 VM(추정)" value={tt.rightsizeOver} />}
         <Stat label="임계 임박(30일)" value={tt.riskForecasts} tone={tt.riskForecasts ? 'warn' : ''} />
         <Stat label="하드웨어 경고" value={tt.hardware} tone={tt.hardware ? 'warn' : ''} />
         <Stat label="정책 위반 장비" value={tt.violatingDevices} tone={tt.violatingDevices ? 'warn' : ''} />

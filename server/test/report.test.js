@@ -82,3 +82,27 @@ test('대응 지표 — 확인까지·복구까지 중앙값, 확인 안 됨·�
   assert.equal(r.totals.response.mttaMedianMin, 7); // [2, 4, 30, 10] → 중앙값 (4 + 10) / 2
   assert.equal(r.totals.response.mttrMedianMin, 40); // [10, 20, 40, 50, 60]
 });
+
+test('컴퓨팅 — VM 목록 없는 법인은 null, 그 주의 VM 변경 수·많이 바뀐 주 문장·합계', async () => {
+  const start = weekStart(Date.now()) - 35 * 86400000; // 5주 전(앞 테스트와 겹치지 않게)
+  const corps = [{ id: s.kr.id, code: 'KR', name: '한국' }, { id: s.us.id, code: 'US', name: '미국' }];
+  let r = buildWeekly(t.db, corps, start, Date.now());
+  assert.equal(r.corporations[0].compute, null); // VM 목록도 클러스터 보고도 없음
+  const vc = (await t.call(s.tok.kradmin, 'POST', `/api/corps/${s.kr.id}/devices`, { datacenterId: s.krDc1.id, type: 'vcenter', name: 'kr-vc-w' })).body.id;
+  t.db.prepare('INSERT INTO vm_sync (vcenter_id, corp_id, reported_at, count) VALUES (?, ?, ?, 0)').run(vc, s.kr.id, Date.now());
+  const ins = t.db.prepare('INSERT INTO vm_changes (corp_id, vcenter_id, vm_key, name, kind, at) VALUES (?, ?, ?, ?, ?, ?)');
+  for (let i = 0; i < 8; i++) ins.run(s.kr.id, vc, `a${i}`, `new-${i}`, 'added', start + i * 60000);
+  for (let i = 0; i < 2; i++) ins.run(s.kr.id, vc, `r${i}`, `gone-${i}`, 'removed', start + 3600000);
+  ins.run(s.kr.id, vc, 'm', 'mv', 'host', start + 7200000);
+  ins.run(s.kr.id, vc, 'c', 'cpu', 'cpu', start + 7200000);
+  ins.run(s.kr.id, vc, 'c', 'cpu', 'mem', start + 7200000);
+  ins.run(s.kr.id, vc, 'x', 'out-of-week', 'added', start - 1); // 지난주 — 세지 않음
+  r = buildWeekly(t.db, corps, start, Date.now());
+  const c = r.corporations[0].compute;
+  assert.deepEqual(c.vmChanges, { added: 8, removed: 2, moved: 1, power: 0, resized: 2, many: 0, total: 13 });
+  assert.deepEqual([c.rightsize.judged, c.rightsize.over, c.rightsize.under], [0, 0, 0]); // 사용률 표본 없음
+  assert.equal(c.clusters, null);
+  assert.ok(r.corporations[0].highlights.some((h) => /VM 이 많이 바뀐 주입니다 — 새로 보임 8대 · 목록에서 빠짐 2대/.test(h.text)));
+  assert.equal(r.corporations[1].compute, null);
+  assert.deepEqual([r.totals.vmAdded, r.totals.vmRemoved, r.totals.rightsizeOver, r.totals.clustersImbalanced], [8, 2, 0, 0]);
+});

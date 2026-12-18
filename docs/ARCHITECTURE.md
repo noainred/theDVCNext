@@ -267,6 +267,7 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
   확인 안 된 이벤트는 MTTA 표본에, 아직 열린 이벤트는 MTTR 표본에 넣지 않습니다(모르는 시간을 0 이나 '지금까지' 로 치지 않음). 전 법인 값은 법인 평균이 아니라 표본을 모아 다시 계산.
   확인율 50% 미만(5건 이상)·MTTR 중앙값이 지난주 대비 1.5배·10분 이상 변하면 문장으로 알립니다.
 - 위험 장비는 '지금' 기준입니다(지난 주를 볼 때도). 인쇄하면 머리글·버튼을 빼고 PDF 로 저장할 수 있습니다. 빈 표는 숨깁니다.
+- 컴퓨팅(#137, `computeStats`): 법인마다 그 주의 VM 변경 수(`vm_changes` — 새로 보임·빠짐·호스트 이동·전원·크기·한꺼번에 많이, 보관 90일 > 12주)와 지금 기준 크기 맞추기(`rightsizeView` 합계 — 줄일·늘릴 VM, 되찾을 vCPU·메모리, 추정)·클러스터(`capacitySummary` — N+1 초과·빠듯·과할당·쏠림). VM 목록도 클러스터 보고도 없는 법인은 `compute: null`(칸 숨김). 문장: N+1 초과(bad)·쏠림·모자란 VM(warn)·줄일 수 있는 VM·VM 새로 보임+빠짐 10대 이상. 합계 `vmAdded`·`vmRemoved`·`rightsizeOver/Under`·`reclaimVcpu/MemGb`·`clustersOver`·`clustersImbalanced`.
 
 ## vCenter 성능 카운터
 
