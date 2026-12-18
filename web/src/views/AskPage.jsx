@@ -21,10 +21,11 @@ import { RightsizeTable } from '../components/Rightsize.jsx';
 import { ChangeList } from '../components/VmChanges.jsx';
 import { HeadroomTable } from '../components/Headroom.jsx';
 import { osLifeText } from '../components/VmList.jsx';
+import { batchBadge, dueText, SvcChips } from '../components/RefreshPlan.jsx';
 
 const EXAMPLES = [
   'CPU 80% 넘는 ESXi 몇 대?', '보고 끊긴 장비', '어제 장애 이벤트', '열린 사건', '메모리 상위 10',
-  '디스크 가득 찰 장비', '평소와 다른 장비', '정책 위반 서버', 'env:prod 장애 장비', '인증서 만료 임박', '보증·EOL 임박 장비', '최근 30일 구성 변경', '버전 기준 미달 ESXi', 'SLO 어때', '스토리지 용량', 'err-disabled 포트', '서비스 점검 실패', '스냅숏 오래된 VM', 'Tools 꺼진 VM', 'N+1 부족 클러스터', '쏠린 클러스터', '여유가 바닥날 클러스터', '가득 찰 데이터스토어', '오래된 유지보수 모드 호스트', '확인 안 된 vCenter 경보', '문제 있는 서비스', '여유 호스트', '서비스 SLO', '어제 옮긴 VM', '과하게 잡힌 VM', '4 vCPU 16GB VM 10대 놓을 곳', 'SSH 켜진 호스트', '지원 끝난 OS VM', 'vCenter 백업',
+  '디스크 가득 찰 장비', '평소와 다른 장비', '정책 위반 서버', 'env:prod 장애 장비', '인증서 만료 임박', '보증·EOL 임박 장비', '최근 30일 구성 변경', '버전 기준 미달 ESXi', 'SLO 어때', '스토리지 용량', 'err-disabled 포트', '서비스 점검 실패', '스냅숏 오래된 VM', 'Tools 꺼진 VM', 'N+1 부족 클러스터', '쏠린 클러스터', '여유가 바닥날 클러스터', '가득 찰 데이터스토어', '오래된 유지보수 모드 호스트', '확인 안 된 vCenter 경보', '문제 있는 서비스', '여유 호스트', '서비스 SLO', '어제 옮긴 VM', '과하게 잡힌 VM', '4 vCPU 16GB VM 10대 놓을 곳', 'SSH 켜진 호스트', '지원 끝난 OS VM', 'vCenter 백업', '교체할 서버',
 ];
 const pct = (v) => (v === null || v === undefined ? '—' : `${Math.round(v * 10) / 10}%`);
 const num = (v, u) => (v === null || v === undefined ? '—' : `${Math.round(v)}${u}`);
@@ -68,6 +69,25 @@ function ApplianceRows({ rows }) {
       { key: 'issues', title: '내용', sort: (r) => r.issues.length, render: (r) => (r.error ? <span className="muted">못 읽음 — {r.error}</span> : r.issues.length ? r.issues.map((i) => i.text).join(' · ') : <span className="muted">이상 없음</span>) },
       { key: 'backup', title: '파일 백업', sort: (r) => r.backup?.lastSuccessDays ?? null, render: (r) => backupText(r.backup) },
       { key: 'where', title: '위치', sort: (r) => `${r.corpCode}${r.dc}`, render: (r) => `${r.corpCode} · ${r.dc}` },
+    ]} />
+  );
+}
+// 서버 교체 계획(질문 '교체할 서버') — 기한 이른 순. 서버를 누르면 물리 서버 화면, 클러스터 배지는 같은 분기에 끝나는 호스트를 한 번에 몇 대 뺄 수 있나
+function RefreshRows({ rows }) {
+  return (
+    <Table rows={rows} rowKey={(r) => r.id} limit={50} empty="조건에 맞는 서버가 없습니다." columns={[
+      { key: 'name', title: '서버', render: (r) => (
+        <><a href={`#/compute/server?id=${encodeURIComponent(r.id)}`}>{r.name}</a>{r.hwIssue && <> <span className="badge warn">하드웨어</span></>}
+          <div className="muted small">{r.type === 'esxi_host' ? 'ESXi' : '서버'}{r.vendor || r.model ? ` · ${[r.vendor, r.model].filter(Boolean).join(' ')}` : ''}</div></>
+      ) },
+      { key: 'due', title: '기한', sort: (r) => r.due.days, render: (r) => dueText(r.due) },
+      { key: 'bucket', title: '분기', sort: (r) => (r.bucket === 'past' ? '0' : r.bucket), render: (r) => r.bucketLabel },
+      { key: 'services', title: '걸린 서비스', sort: (r) => r.services.length, render: (r) => <SvcChips list={r.services} /> },
+      { key: 'vmsOn', title: '켜진 VM', sort: (r) => r.vmsOn, render: (r) => (r.vmsOn === null ? <span className="muted">—</span> : r.vmsOn) },
+      { key: 'cluster', title: '클러스터에서 빼기', sort: (r) => (r.cluster ? ['none', 'unknown', 'some', 'out', 'all'].indexOf(r.cluster.status) : null), render: (r) => (r.cluster
+        ? <><a href={`#/compute/virtual?vc=${encodeURIComponent(r.cluster.vcenterId)}`}>{r.cluster.cluster}</a> {batchBadge(r.cluster)}</>
+        : <span className="muted">{r.type === 'esxi_host' ? '클러스터 모름' : '—'}</span>) },
+      { key: 'where', title: '위치', sort: (r) => `${r.corpCode}${r.datacenterCode}`, render: (r) => `${r.corpCode} · ${r.datacenterCode}` },
     ]} />
   );
 }
@@ -241,7 +261,7 @@ export default function AskPage({ q }) {
   return (
     <>
       <div className="head"><div><h2>질문</h2>
-      <p className="sub muted">포탈 안에서 규칙으로 해석합니다(외부로 보내지 않음). 법인·데이터센터 코드, 장비 종류, 상태(장애·보고 끊김·임계 초과·하드웨어 이상), 지표 조건(CPU 80% 이상), 태그(env:prod), 기간(오늘·어제·지난 3시간), 개수·상위 N, 주제(인증서·보증·EOL·구성 변경·버전 기준 미달·SLO·스토리지 용량·스위치 포트·서비스 점검·가상 머신·데이터스토어·클러스터 N+1·과할당·쏠림·여유가 바닥날 때·유지보수 모드 호스트·vCenter 경보·서비스·서비스 SLO·여유 호스트·VM 변경·VM 크기 맞추기·VM 놓을 곳·ESXi 보안 구성(SSH·Shell·NTP)·지원 끝난 게스트 OS·vCenter 어플라이언스·파일 백업)를 알아듣습니다.</p></div></div>
+      <p className="sub muted">포탈 안에서 규칙으로 해석합니다(외부로 보내지 않음). 법인·데이터센터 코드, 장비 종류, 상태(장애·보고 끊김·임계 초과·하드웨어 이상), 지표 조건(CPU 80% 이상), 태그(env:prod), 기간(오늘·어제·지난 3시간), 개수·상위 N, 주제(인증서·보증·EOL·구성 변경·버전 기준 미달·SLO·스토리지 용량·스위치 포트·서비스 점검·가상 머신·데이터스토어·클러스터 N+1·과할당·쏠림·여유가 바닥날 때·유지보수 모드 호스트·vCenter 경보·서비스·서비스 SLO·여유 호스트·VM 변경·VM 크기 맞추기·VM 놓을 곳·ESXi 보안 구성(SSH·Shell·NTP)·지원 끝난 게스트 OS·vCenter 어플라이언스·파일 백업·서버 교체 계획)를 알아듣습니다.</p></div></div>
       <div className="asklarge"><AskBox initial={q} /></div>
       <div className="chips ask-examples">{EXAMPLES.map((x) => <a key={x} className="chip" href={`#/ask?q=${encodeURIComponent(x)}`}>{x}</a>)}</div>
       <ErrorBox error={error} />
@@ -286,6 +306,15 @@ export default function AskPage({ q }) {
                   {d.rows.length > 0 && <HostSecRows rows={d.rows} />}
                   <p className="muted small">보안 구성을 읽은 ESXi 호스트 {d.secKnown}대 기준입니다(엣지 0.13.0 이상, 30분마다). SSH·ESXi Shell 을 켠 지 24시간 안이면 작업 중으로 보고 참고로 둡니다.
                     잠금 모드는 점검하지 않고 값만 봅니다(물리 서버 화면). 클러스터 안 NTP 서버 설정이 갈린 것은 <a href="#/compute/virtual">가상화</a> 화면 ‘볼 것’ 에 있습니다.</p>
+                </>
+              )}
+              {d.topic === 'refresh' && (
+                <>
+                  {d.rows.length > 0 && <RefreshRows rows={d.rows} />}
+                  <p className="muted small">기한은 보증 끝과 EOL 중 이른 날이고, {d.rfPast ? '이미 지난 것만' : `${d.rfUntil}(${d.rfMonths}개월 뒤가 든 분기 끝)까지`} 셉니다.
+                    {d.rfUnknown > 0 && <> 보증·EOL 을 모르는 물리 서버 {d.rfUnknown}대는 넣지 않았습니다.</>}
+                    {d.rfBlocked > 0 && <> <b>한 대도 못 빼는 클러스터 {d.rfBlocked}곳</b> — 교체 전에 호스트를 늘리거나 VM 을 옮겨야 합니다.</>}
+                    {' '}‘한 번에 N대씩’ 은 같은 분기에 끝나는 호스트를 큰 것부터 빼도 남는 호스트가 {d.rfTightPct}% 아래인 대수입니다(지금 사용량 기준 추정). <a href="#/compute/servers">물리 서버 › 교체 계획</a></p>
                 </>
               )}
               {d.topic === 'appliance' && (

@@ -90,6 +90,16 @@ const MM_LONG = /오래(?:된|\s*있는|\s*걸린)?|잊힌|잊혀진|방치(?:�
 // vCenter 어플라이언스·파일 백업(appliance/appliance.js) — 'vCenter 백업'·'어플라이언스'·'VCSA'. 'vCenter 상태' 는 장비 주제 그대로 둔다.
 const AP_TOPIC = /어플라이언스|(?<![a-z])(?:appliance|vcsa|vami)(?![a-z])|(?:vcenter|브이센터|v센터)\s*(?:의\s*)?(?:파일\s*)?(?:백업|디스크|저장소)|파일\s*백업/;
 const AP_ISSUE = /실패|문제|이상|주의|오래된|안\s*된|없는|빨간|주황|(?<![a-z])(?:failed|bad)(?![a-z])/;
+// 서버 교체 계획(compute/refresh.js) — '교체할 서버'·'서버 교체 계획'·'노후 서버'. 보증·EOL 낱말이 함께 있어도 이 주제가 먼저(보증·EOL 장비 목록보다 깊은 답).
+//   '교체한·교체된'(지난 일)은 잡지 않는다. 범위 = 'N개월'·'N년'·'반년' → 6·12·24개월 중 그 기간을 덮는 가장 짧은 것(기본 12).
+const RF_TOPIC = /교체\s*(?:할|해야\s*(?:할|하는)|대상|계획|예정|시기|필요)|(?:서버|하드웨어|호스트|esxi)\s*(?:를\s*|을\s*)?교체(?!\s*(?:한|된|했))|노후\s*(?:화된\s*)?(?:서버|장비|하드웨어|호스트)|리프레시|(?<![a-z])(?:hw\s*|hardware\s*)?refresh(?![a-z])/;
+const RF_MONTHS = /(\d{1,2})\s*(?:개월|달)\s*(?:안|내|이내|동안)?|(\d)\s*년\s*(?:안|내|이내|동안)?|반\s*년\s*(?:안|내|이내|동안)?/;
+const RF_PAST = /이미\s*(?:지난|끝난|만료된)|(?:보증|워런티|eol|지원)\s*(?:이\s*|가\s*)?(?:지난|끝난|만료된)|(?<![a-z])overdue(?![a-z])/;
+const RF_TYPE = [
+  [/esxi|호스트|(?<![a-z])hosts?(?![a-z])/, 'esxi_host', 'ESXi 호스트'],
+  [/베어\s*메탈|일반\s*서버|(?<![a-z])bare\s*-?\s*metal(?![a-z])/, 'server', '서버(ESXi 아님)'],
+];
+export const RF_MONTH_STEPS = [6, 12, 24];
 const AL_TOPIC = /(?:vcenter|브이센터|v센터)\s*(?:의\s*)?(?:경보|알람|(?<![a-z])alarms?(?![a-z]))/;
 const AL_RED = /빨간|빨강|위험|심각|(?<![a-z])(?:red|critical)(?![a-z])/;
 const AL_YELLOW = /노란|노랑|(?<![a-z])(?:yellow|warning)(?![a-z])/;
@@ -150,7 +160,7 @@ function kstMidnight(t) { return Math.floor((t + KST) / DAY) * DAY - KST; }
  */
 export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now()) {
   let q = ` ${String(qRaw || '').slice(0, MAX_LEN).toLowerCase().replace(/[?？!.,，、]/g, ' ').replace(/\s+/g, ' ').trim()} `;
-  const out = { topic: null, secKey: null, apKind: null, apIssues: false, vmFlag: null, vmPower: null, infraMode: null, haOff: false, maintLong: false, alarmStatus: null, alarmUnacked: false, svcStatus: null, sloService: false, vmChangeKind: null, count: false, corpIds: [], dcIds: [], types: [], states: [], conds: [], top: null, tags: [], since: null, until: null, open: false, interpretation: [], unknown: [] };
+  const out = { topic: null, rfMonths: null, rfPast: false, rfType: null, secKey: null, apKind: null, apIssues: false, vmFlag: null, vmPower: null, infraMode: null, haOff: false, maintLong: false, alarmStatus: null, alarmUnacked: false, svcStatus: null, sloService: false, vmChangeKind: null, count: false, corpIds: [], dcIds: [], types: [], states: [], conds: [], top: null, tags: [], since: null, until: null, open: false, interpretation: [], unknown: [] };
   const say = (k, v) => out.interpretation.push({ k, v });
   const cut = (re) => { q = q.replace(re, ' '); };
 
@@ -189,6 +199,19 @@ export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now(
     if (out.apIssues) say('보기', '문제·주의만');
     cut(new RegExp(AP_TOPIC.source, 'g')); cut(new RegExp(AP_ISSUE.source, 'g'));
     cut(/(?:vcenter|브이센터|v센터)|백업|상태|(?<![가-힣])(?:것|한|된|있는|난|어때|어떤가요?)(?![가-힣])/g);
+  }
+
+  if (!out.topic && RF_TOPIC.test(q)) {
+    out.topic = 'refresh'; say('대상', '교체 대상 물리 서버(보증·EOL 중 이른 날)');
+    const mm = q.match(RF_MONTHS);
+    const asked = mm ? (mm[1] ? Number(mm[1]) : mm[2] ? Number(mm[2]) * 12 : 6) : null;
+    out.rfMonths = asked && asked > 0 ? RF_MONTH_STEPS.find((x) => x >= asked) ?? 24 : 12;
+    say('범위', `${out.rfMonths}개월 안(그날이 든 분기 끝까지)${!asked || asked === out.rfMonths ? '' : asked > out.rfMonths ? ` — 최대 ${out.rfMonths}개월까지만 셈` : ` — ${asked}개월을 덮는 단위로 셈`}${mm ? '' : ' · 말하지 않아 기본'}`);
+    if (mm) cut(new RegExp(RF_MONTHS.source, 'g'));
+    if (RF_PAST.test(q)) { out.rfPast = true; say('보기', '이미 지난 것만'); cut(new RegExp(RF_PAST.source, 'g')); }
+    for (const [re, type, label] of RF_TYPE) if (!out.rfType && re.test(q)) { out.rfType = type; say('종류', label); }
+    cut(new RegExp(RF_TOPIC.source, 'g')); for (const [re] of RF_TYPE) cut(new RegExp(re.source, 'g'));
+    cut(/물리|서버(?!\s*실)|(?<![a-z])servers?(?![a-z])|장비|하드웨어(?!\s*(?:이상|경고|장애|문제))|노후|교체|보증|워런티|단종|(?<![a-z])eol(?![a-z])|만료|끝나는|다가오는|임박|(?<![가-힣])(?:할|하는|될|되는|것|거|들|대상|계획|예정|시기)(?![가-힣])/g);
   }
 
   // 과할당 낱말은 지표 낱말보다 먼저 뗀다 — 'vCPU 비율' 의 cpu 를 지표로 읽지 않게.

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { startServer, seed } from './_helpers.js';
 import { addMonths, quarterEnd, bucketOf, dueOf, batchOf } from '../src/compute/refresh.js';
 import { kstDay } from '../src/util/dailyTrend.js';
+import { parseQuestion } from '../src/ask/parse.js';
 
 const GB = 1024;
 const host = (name, memGb, usedGb, extra = {}) => ({ name, connection: 'connected', maintenance: false, cpuTotal: 100000, cpuUsed: 10000, memTotalMb: memGb * GB, memUsedMb: usedGb * GB, ...extra });
@@ -99,7 +100,7 @@ test('교체 계획 API — 분기 묶음 · 클러스터 · 서비스 · 범위
     assert.deepEqual(qb.models, [{ vendor: 'Dell', model: 'R750', n: 2 }]);
     // 서비스 표 — 직접 걸린 것만, 서버 수·가장 이른 날
     assert.deepEqual(r.services.map((x) => [x.name, x.servers, x.first, x.firstDays]), [['ERP', 2, later(-10), -10]]);
-    // 24개월이면 far 도 들어감 · 잘못된 months 400
+    // 24개월이어도 far(약 3년 뒤)는 빠짐 · 잘못된 months 400
     assert.equal((await get('?months=24')).body.totals.servers, 4);
     assert.equal((await get('?months=36')).status, 400);
     assert.equal((await get('?months=abc')).status, 400);
@@ -112,5 +113,39 @@ test('교체 계획 API — 분기 묶음 · 클러스터 · 서비스 · 범위
     assert.equal((await get(`?corpId=${us.id}`, tok.cview)).body.totals.servers, 0);
     assert.equal((await t.call(null, 'GET', '/api/compute/refresh')).status, 401);
     assert.ok(dbId);
+
+    // 질문 '교체할 서버' — 같은 계산을 서버 한 줄씩(기한 이른 순: 지난 것 → 가까운 분기)
+    const ask = (qq, tk = tok.krview) => t.call(tk, 'POST', '/api/ask', { q: qq }).then((x) => x.body);
+    let an = await ask('교체할 서버');
+    assert.equal(an.topic, 'refresh');
+    assert.deepEqual(an.rows.map((x) => x.name), ['erp-db', 'esx-c', 'esx-a', 'esx-b']);
+    assert.deepEqual([an.total, an.rfMonths, an.rfUntil, an.rfUnknown, an.rfServices, an.rfBlocked, an.rfPast], [4, 12, r.until, 1, 1, 0, false]);
+    const ra = an.rows.find((x) => x.name === 'esx-a');
+    assert.deepEqual([ra.cluster.cluster, ra.cluster.status, ra.cluster.batch, ra.cluster.rounds, ra.vmsOn, ra.services.map((x) => x.name), ra.bucket], ['prod', 'some', 1, 2, 1, ['ERP'], bucketOf(q, today)]);
+    assert.deepEqual([an.rows[0].cluster, an.rows[0].bucket, an.rows[0].due.days], [null, 'past', -10]);
+    // 이미 지난 것만 · ESXi 만(개수) · 24개월 · 이름 조각 · 하드웨어 이상(없음)
+    assert.deepEqual((await ask('보증 끝난 교체 대상 서버')).rows.map((x) => x.name), ['erp-db']);
+    an = await ask('교체할 ESXi 호스트 몇 대?');
+    assert.deepEqual([an.count, an.total], [true, 3]);
+    assert.match(an.text, /교체 대상 물리 서버는 3대입니다/);
+    assert.deepEqual([(await ask('2년 안에 교체할 서버')).rfMonths, (await ask('2년 안에 교체할 서버')).total], [24, 4]);
+    assert.deepEqual((await ask('교체 계획 esx-c')).rows.map((x) => x.name), ['esx-c']);
+    assert.equal((await ask('하드웨어 이상 있는 교체 대상 서버')).total, 0);
+    // 범위 — 다른 법인 사람에게는 없음
+    assert.equal((await ask('교체할 서버', tok.usadmin)).total, 0);
   } finally { await t.close(); }
+});
+
+test('질문 해석 — 교체 계획 주제', () => {
+  const p = (qq) => parseQuestion(qq, { corps: [], dcs: [] });
+  assert.deepEqual(['교체할 서버', '서버 교체 계획', '노후 서버', 'hardware refresh', '교체해야 할 호스트', '보증 끝나는 교체 대상'].map((x) => p(x).topic), Array(6).fill('refresh'));
+  // 지난 일('교체한')·보증 목록은 다른 주제
+  assert.notEqual(p('디스크 교체한 서버').topic, 'refresh');
+  assert.equal(p('보증·EOL 임박 장비').topic, 'lifecycle');
+  // 범위 — 6·12·24 중 덮는 가장 짧은 것, 기본 12, 24 넘으면 24
+  assert.deepEqual(['교체할 서버', '6개월 안 교체할 서버', '3개월 안 교체할 서버', '1년 안 교체할 서버', '18개월 교체 계획', '반년 안에 교체할 서버', '36개월 교체 계획'].map((x) => p(x).rfMonths), [12, 6, 6, 12, 24, 6, 24]);
+  assert.deepEqual([p('이미 지난 교체 대상').rfPast, p('교체할 서버').rfPast], [true, false]);
+  assert.deepEqual([p('교체할 esxi').rfType, p('교체할 베어메탈 서버').rfType, p('교체할 서버').rfType], ['esxi_host', 'server', null]);
+  // '서버' 가 장비 종류로 남지 않는다(ESXi 도 물리 서버)
+  assert.deepEqual(p('교체할 서버').types, []);
 });

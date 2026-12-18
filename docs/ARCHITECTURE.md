@@ -854,6 +854,10 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
 - 어플라이언스·백업 수와 질문(#164): `appliance.js` `applianceList`(퇴역 제외, 나쁜 것 먼저, kind backup|health, 문제·주의만)·`applianceCounts` — 컴퓨팅 요약 `vcApplianceIssues`·`vcBackupIssues`
   (vCenter 카드 '어플라이언스 N'·'백업 N'), 아침 요약 컴퓨팅 줄, 주간 리포트 lifecycle·하이라이트·합계. 질문 주제 `appliance`('vCenter 백업'·'백업 실패한 vCenter'·'어플라이언스'·'VCSA 디스크' —
   ESXi 보안 구성 다음, 'vCenter 상태' 는 장비 주제 그대로).
+- 질문 '교체할 서버'(#165): 주제 `refresh`(`ask/parse.js` RF_TOPIC — '교체할·교체 대상·교체 계획'·'서버/호스트 교체'·'노후 서버'·'refresh', '교체한·교체된' 은 제외;
+  보증·EOL 낱말이 함께 있어도 이 주제가 먼저). 범위 'N개월·N년·반년' → 6·12·24개월 중 덮는 가장 짧은 것(기본 12, 넘으면 24), '이미 지난·보증 끝난' = 지난 것만,
+  'ESXi·호스트'·'베어메탈' = 종류. 계산은 `refreshPlan` 하나(물리 서버 › 교체 계획과 같음)를 서버 한 줄씩 펼쳐 기한 이른 순 — 걸린 서비스·켜진 VM·같은 분기 클러스터에서 한 번에 뺄 수 있는 대수,
+  답 `rfUntil`·`rfUnknown`(기한 모름)·`rfBlocked`(한 대도 못 빼는 클러스터). '서버' 낱말은 장비 종류로 남기지 않는다(ESXi 도 물리 서버).
 
 ## 서비스 (`server/src/service/`, 컴퓨팅 › 서비스 `#/compute/services`)
 
