@@ -729,3 +729,20 @@ a.badge { text-decoration: none; } a.badge:hover { filter: brightness(.95); }
 .nic-sw-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px; }
 .path-issues { margin: 0; padding-left: 18px; display: grid; gap: 2px; }
 .path-id { display: inline-block; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+/* ESXi 호스트 점검표(물리 서버 › ESXi 점검표) — 칸 = 점 + 짧은 글자. 색만으로 뜻을 전하지 않게 글자를 함께 둔다 */
+.srv-view { margin-bottom: 10px; }
+.hx-cols { margin-bottom: 10px; }
+.hx-host { min-width: 160px; }
+.hx-cell { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; white-space: nowrap; padding: 1px 8px 1px 6px; border-radius: 999px; border: 1px solid #e4e7ec; background: #fff; color: #344054; }
+.hx-cell::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #98a2b3; flex: none; }
+.hx-cell.t-ok { border-color: transparent; color: #667085; }
+.hx-cell.t-ok::before { background: #17b26a; }
+.hx-cell.t-info::before { background: #2e90fa; }
+.hx-cell.t-warn { border-color: #fec84b; background: #fffaeb; color: #93370d; }
+.hx-cell.t-warn::before { background: #f79009; }
+.hx-cell.t-bad { border-color: #fda29b; background: #fef3f2; color: #b42318; font-weight: 600; }
+.hx-cell.t-bad::before { background: #d92d20; }
+.hx-cell.t-stale { color: #667085; border-style: dashed; }
+/* 좁은 화면에서는 표가 옆으로 밀리므로 호스트 칸 아래에 문제·주의 칸만 모아 보여 준다 */
+.hx-sum { display: none; }
+@media (max-width: 700px) { .hx-sum { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; } .hx-sum .hx-cell { white-space: normal; } }

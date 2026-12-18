@@ -3,7 +3,7 @@ import express from 'express';
 import { requireAuth, readableCorpIds, canReadCorp } from '../auth/access.js';
 import { readCorpOr404 } from '../routes/corps.js';
 import { wrap, intId, notFound, bad } from '../validate.js';
-import { vcenterList, vcenterView, serversView, computeSummary, fleetChecks } from './compute.js';
+import { vcenterList, vcenterView, serversView, computeSummary, fleetChecks, hostMatrix } from './compute.js';
 import { annotateVcenterServices } from '../service/services.js';
 import { whatIf, MAX_WHATIF_HOSTS } from './whatif.js';
 import { vmDetail } from './vm.js';
@@ -31,6 +31,10 @@ export function computeRouter(db) {
   }));
   r.get('/compute/vcenters', wrap((req, res) => {
     res.json({ vcenters: vcenterList(db, scopeCorps(db, req.user, req.query.corpId)) });
+  }));
+  // ESXi 호스트 점검표 — 호스트마다 신호 칸(compute.js hostMatrix). 화면이 열 때 한 번.
+  r.get('/compute/hosts', wrap((req, res) => {
+    res.json(hostMatrix(db, scopeCorps(db, req.user, req.query.corpId)));
   }));
   // vCenter 전체에서 볼 것(문제·주의) — 조회 때 계산. 가상화 화면이 열 때 한 번.
   r.get('/compute/checks', wrap((req, res) => {
