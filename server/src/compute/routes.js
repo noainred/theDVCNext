@@ -6,6 +6,7 @@ import { wrap, intId, notFound, bad } from '../validate.js';
 import { vcenterList, vcenterView, serversView, computeSummary, fleetChecks, hostMatrix } from './compute.js';
 import { hardwareMatrix } from './hwMatrix.js';
 import { clusterMatrix } from './clusterMatrix.js';
+import { infraChanges, CHANGE_DAYS, CHANGE_CATS, GROUP_GAP_MS, REPEAT_BOOTS } from './configChanges.js';
 import { annotateVcenterServices } from '../service/services.js';
 import { whatIf, MAX_WHATIF_HOSTS } from './whatif.js';
 import { vmDetail } from './vm.js';
@@ -41,6 +42,14 @@ export function computeRouter(db) {
   // 클러스터 점검표 — 클러스터마다 N+1·HA·쏠림·과할당·빌드·네트워크·호스트 칸(clusterMatrix.js). 화면이 열 때 한 번.
   r.get('/compute/clusters', wrap((req, res) => {
     res.json(clusterMatrix(db, scopeCorps(db, req.user, req.query.corpId)));
+  }));
+  // 인프라 구성 변경 — vCenter·ESXi·물리 서버의 구성 변경(config_changes) 묶음. ?days=1|7|30|90 · ?cat= 종류(configChanges.js)
+  r.get('/compute/changes', wrap((req, res) => {
+    const days = req.query.days === undefined || req.query.days === '' ? 7 : Number(req.query.days);
+    if (!CHANGE_DAYS.includes(days)) throw bad(`days 는 ${CHANGE_DAYS.join('·')} 중 하나여야 합니다.`);
+    const cat = typeof req.query.cat === 'string' && req.query.cat ? req.query.cat : null;
+    if (cat !== null && !Object.hasOwn(CHANGE_CATS, cat)) throw bad('알 수 없는 변경 종류입니다.');
+    res.json({ ...infraChanges(db, scopeCorps(db, req.user, req.query.corpId), { days, cat }), cats: CHANGE_CATS, groupGapMin: GROUP_GAP_MS / 60000, repeatBoots: REPEAT_BOOTS });
   }));
   // 하드웨어 점검표 — 물리 서버마다 Redfish 부분·흡기·BMC 기록·보증·EOL 칸(hwMatrix.js). 화면이 열 때 한 번.
   r.get('/compute/hardware', wrap((req, res) => {

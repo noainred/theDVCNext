@@ -673,7 +673,27 @@ a.badge { text-decoration: none; } a.badge:hover { filter: brightness(.95); }
 .chg-search { display: inline-flex; gap: 6px; margin-left: auto; min-width: 0; } .chg-search input { width: 14em; min-width: 0; }
 .chg-kinds { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .cmp-vmview { margin: 0 0 10px; }
-@media (max-width: 760px) { .chg-list li, .chg-list.no-vm li { grid-template-columns: 1fr; gap: 0; padding-bottom: 4px; border-bottom: 1px solid #f2f4f7; } .chg-search { margin-left: 0; } }
+/* 구성 변경(컴퓨팅 › 물리 서버) — 하루 막대(KST) + 날짜 묶음 줄: 시각 · 무엇 · 장비 */
+.ic-days { display: flex; align-items: flex-end; gap: 3px; height: 62px; margin: 0 0 10px; padding: 0 0 2px; border-bottom: 1px solid #eaecf0; overflow-x: auto; }
+.ic-day { flex: 1 1 0; min-width: 6px; max-width: 120px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 3px; height: 100%; border: 0; background: none; padding: 0; cursor: pointer; font: inherit; }
+.ic-day.zero { cursor: default; }
+.ic-bar { width: 100%; border-radius: 3px 3px 0 0; background: #84adff; }
+.ic-day.zero .ic-bar { background: #eaecf0; }
+.ic-day:hover:not(.zero) .ic-bar { background: #528bff; }
+.ic-day.on .ic-bar { background: #1d4ed8; }
+.ic-lab { font-size: 10px; color: #667085; height: 12px; line-height: 12px; white-space: nowrap; }
+.ic-dayblock + .ic-dayblock { margin-top: 10px; }
+.ic-dayh { font-size: 12px; font-weight: 600; color: #344054; padding: 2px 0; border-bottom: 1px solid #f2f4f7; }
+.chg-list.ic-list li { grid-template-columns: 7.5em minmax(0, 1fr) minmax(8em, 24em); }
+.ic-who { justify-content: flex-start; }
+.ic-who .badge { flex: none; }
+.ic-names { min-width: 0; }
+.ic-names a { white-space: nowrap; }
+.ic-repeat { color: #b42318; font-weight: 600; }
+.chg-tag.ic-c-version { background: #eff4ff; color: #175cd3; } .chg-tag.ic-c-firmware { background: #f4f3ff; color: #5925dc; }
+.chg-tag.ic-c-security { background: #fffaeb; color: #b54708; } .chg-tag.ic-c-boot { background: #ecfdf3; color: #067647; }
+.chg-tag.ic-c-link { background: #fef3f2; color: #b42318; }
+@media (max-width: 760px) { .chg-list li, .chg-list.no-vm li, .chg-list.ic-list li { grid-template-columns: 1fr; gap: 0; padding-bottom: 4px; border-bottom: 1px solid #f2f4f7; } .chg-search { margin-left: 0; } }
 .busy-vms { margin-top: 10px; border-top: 1px solid #eaecf0; padding-top: 8px; }
 .busy-vms ol { margin: 4px 0 0; padding-left: 20px; }
 .busy-vms li { margin: 2px 0; overflow-wrap: anywhere; }

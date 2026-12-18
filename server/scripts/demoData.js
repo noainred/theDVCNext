@@ -375,3 +375,41 @@ export function demoVms(names, seed, at) {
   }
   return out;
 }
+
+// 데모 구성 변경 기록(합성, config_changes) — 컴퓨팅 › 물리 서버 › 구성 변경을 바로 볼 수 있게. 지금 구성(device_config)과 맞는 이야기만 만든다:
+//   us-iad1 ESXi 8.0.2 → 8.0.3 롤링 업그레이드(호스트마다 부팅 시각에 — esx-03/04 는 아직 8.0.2), 호스트마다 부팅 시각 변경,
+//   us-sjc1-esx-05 6시간마다 재부팅(지난 3일), kr/us vCenter 빌드 올림(12일 전), kr-icn1 NTP 서버 일괄 변경(3일 전),
+//   kr-pus1-esx-02 NTP 를 IP 하나로(5일 전), pl-waw1-esx-04 NTP 지움(2일 전), pl-krk1-esx-02 원격 syslog 지움(1일 전),
+//   kr-icn1-esx-02 재부팅 필요(2일 전), us 호스트 BMC 펌웨어 올림(4일 전 — 호스트 재부팅 없음), kr 서버 BIOS 올림(6일 전), pl-waw1-esx-05 계정 잠금 끔(4일 전).
+export function demoConfigChanges(db, end) {
+  const DAY = 86400000; const H = 3600000; const M = 60000;
+  const kstMidnight = Math.floor((end + 9 * H) / DAY) * DAY - 9 * H;
+  const dev = new Map(db.prepare("SELECT d.id, d.name, d.corp_id, c.data FROM devices d LEFT JOIN device_config c ON c.device_id = d.id WHERE d.type IN ('vcenter', 'esxi_host', 'server')").all()
+    .map((r) => { let cfg = {}; try { cfg = JSON.parse(r.data || '{}'); } catch { cfg = {}; } return [r.name, { id: r.id, corp: r.corp_id, cfg }]; }));
+  const ins = db.prepare('INSERT INTO config_changes (corp_id, device_id, ts, field, old_value, new_value) VALUES (?, ?, ?, ?, ?, ?)');
+  const add = (name, ts, field, old, nu) => { const d = dev.get(name); if (d && ts < end) ins.run(d.corp, d.id, ts, field, old, nu); };
+  const boot = (iso) => (iso ? Date.parse(iso.replace(/Z$/, ':00Z')) : null);
+  const iso = (ms) => new Date(ms).toISOString().slice(0, 16) + 'Z';
+  for (const [name, d] of dev) {
+    const b = boot(d.cfg.bootTime);
+    if (!b || /us-sjc1-esx-05/.test(name)) continue;
+    add(name, b + 8 * M, 'bootTime', iso(b - 91 * DAY), iso(b));
+    if (/^us-iad1-esx-0[1256]$/.test(name)) { add(name, b + 8 * M, 'esxiVersion', '8.0.2', '8.0.3'); add(name, b + 8 * M, 'esxiBuild', '22380479', '24022510'); }
+  }
+  const sjc = boot(dev.get('us-sjc1-esx-05')?.cfg.bootTime);
+  if (sjc) for (let k = 0; k < 12; k += 1) add('us-sjc1-esx-05', sjc - k * 6 * H + 6 * M, 'bootTime', iso(sjc - (k + 1) * 6 * H), iso(sjc - k * 6 * H));
+  for (const vc of ['kr-icn1-vc-01', 'kr-pus1-vc-01', 'us-iad1-vc-01', 'us-sjc1-vc-01'].map((n, k) => [n, k])) add(vc[0], kstMidnight - 12 * DAY + 2 * H + vc[1] * 50 * M, 'vcBuild', '23319993', dev.get(vc[0])?.cfg.vcBuild ?? '24091160');
+  for (let i = 1; i <= 6; i += 1) {
+    const n = `kr-icn1-esx-0${i}`;
+    add(n, kstMidnight - 3 * DAY + 14 * H + 20 * M + i * M, 'ntpServers', 'ntp.kr-old.corp.local', dev.get(n)?.cfg.ntpServers ?? 'ntp1.kr.corp.local, ntp2.kr.corp.local');
+  }
+  add('kr-pus1-esx-02', kstMidnight - 5 * DAY + 11 * H + 42 * M, 'ntpServers', 'ntp1.kr.corp.local, ntp2.kr.corp.local', '10.20.0.123');
+  add('pl-waw1-esx-04', kstMidnight - 2 * DAY + 17 * H + 5 * M, 'ntpServers', 'ntp1.pl.corp.local, ntp2.pl.corp.local', '없음');
+  add('pl-krk1-esx-02', kstMidnight - DAY + 16 * H + 5 * M, 'syslogHost', 'udp://syslog.pl.corp.local:514', '없음');
+  add('pl-waw1-esx-05', kstMidnight - 4 * DAY + 15 * H + 30 * M, 'lockFailures', '5', '0');
+  add('kr-icn1-esx-02', kstMidnight - 2 * DAY + 10 * H + 12 * M, 'rebootRequired', '없음', '필요');
+  let k = 0;
+  for (const n of ['us-iad1', 'us-sjc1'].flatMap((p) => [1, 2, 3, 4, 5, 6].map((i) => `${p}-esx-0${i}`))) { add(n, kstMidnight - 4 * DAY + 10 * H + k * 3 * M, 'bmcFirmware', '7.00.60.00', dev.get(n)?.cfg.bmcFirmware ?? '7.10.30.00'); k += 1; }
+  k = 0;
+  for (const n of ['kr-icn1-srv-01', 'kr-icn1-srv-02', 'kr-pus1-srv-01', 'kr-pus1-srv-02']) { add(n, kstMidnight - 6 * DAY + 22 * H + k * 25 * M, 'bios', '1.11.0', dev.get(n)?.cfg.bios ?? '1.12.3'); k += 1; }
+}
