@@ -20,6 +20,7 @@ import { hardwareFacts, INLET_RECOMMENDED_MAX, INLET_ALLOWED_MAX } from '../comp
 import { securityCounts } from '../compute/hostSecurity.js';
 import { bootCounts } from '../compute/hostBoot.js';
 import { nicCounts } from '../hostnet/nics.js';
+import { driftCounts } from '../hostnet/portgroups.js';
 import { osEolCounts } from '../vms/vms.js';
 import { OS_SOON_DAYS } from '../vms/guestOs.js';
 import { applianceCounts } from '../appliance/appliance.js';
@@ -180,11 +181,13 @@ function computeStats(db, corp, from, to, at, cap) {
   const boot = bootCounts(db, [corp.id], at);
   const ap = applianceCounts(db, [corp.id], at);
   const nic = nicCounts(db, [corp.id], at);
-  const lifecycle = sec.known || boot.known || os || ap.known || nic.known ? {
+  const drift = driftCounts(db, [corp.id], at);
+  const lifecycle = sec.known || boot.known || os || ap.known || nic.known || drift.known ? {
     secureKnown: sec.known, secureWarn: sec.warn, bootKnown: boot.known, rebootNeeded: boot.rebootRequired,
     osEol: os ? os.ended : null, osEolSoon: os ? os.soon : null, osSoonDays: OS_SOON_DAYS,
     applianceKnown: ap.known, applianceIssues: ap.health, backupIssues: ap.backup,
     nicKnown: nic.known, nicDown: nic.bad, nicIssues: nic.bad + nic.warn,
+    driftKnown: drift.known, netDrift: drift.warn,
   } : null;
   return { vmChanges, rightsize, clusters, lifecycle };
 }
@@ -247,6 +250,7 @@ function highlights(c) {
   if (lc?.secureWarn) out.push({ tone: 'warn', text: `보안 구성 주의 ESXi 호스트 ${lc.secureWarn}대(SSH·ESXi Shell 오래 켜짐·NTP 없음/멈춤).` });
   if (lc?.applianceIssues) out.push({ tone: 'warn', text: `vCenter 어플라이언스 상태(저장소·메모리·DB 등)가 주황·빨강인 vCenter ${lc.applianceIssues}곳 — 컴퓨팅 › 가상화에서 항목을 보세요.` });
   if (lc?.backupIssues) out.push({ tone: 'warn', text: `vCenter 파일 백업이 실패했거나 7일 넘게 성공하지 못한 vCenter ${lc.backupIssues}곳 — vCenter 를 다시 설치할 때 복원할 백업이 없을 수 있습니다.` });
+  if (lc?.netDrift) out.push({ tone: 'warn', text: `같은 클러스터 호스트끼리 포트그룹·VLAN·분산 스위치 연결이 다른 클러스터 ${lc.netDrift}곳 — VM 을 그 호스트로 옮기거나 HA 로 다시 켤 때 실패하거나 다른 VLAN 에 붙을 수 있습니다.` });
   if (lc?.nicIssues) out.push({ tone: lc.nicDown ? 'bad' : 'warn', text: `물리 NIC 업링크가 끊겼거나 속도가 다른 ESXi 호스트 ${lc.nicIssues}대${lc.nicDown ? `(모두 끊김 ${lc.nicDown}대)` : ''} — 남은 링크가 끊기면 그 스위치를 쓰는 VM 이 고립됩니다.` });
   if (lc?.rebootNeeded) out.push({ tone: '', text: `재부팅이 필요한 ESXi 호스트 ${lc.rebootNeeded}대 — 설치한 패치·구성이 재부팅 뒤에 적용됩니다.` });
   const vc = cm?.vmChanges;
@@ -309,7 +313,7 @@ export function buildWeekly(db, corps, start, at = Date.now()) {
       reclaimVcpu: sum((c) => c.compute?.rightsize?.reclaimVcpu || 0), reclaimMemGb: sum((c) => c.compute?.rightsize?.reclaimMemGb || 0),
       clustersOver: sum((c) => c.compute?.clusters?.over || 0), clustersImbalanced: sum((c) => c.compute?.clusters?.imbalanced || 0),
       vmOsEol: sum((c) => c.compute?.lifecycle?.osEol || 0), hostsSecureWarn: sum((c) => c.compute?.lifecycle?.secureWarn || 0), hostsRebootNeeded: sum((c) => c.compute?.lifecycle?.rebootNeeded || 0),
-      vcApplianceIssues: sum((c) => c.compute?.lifecycle?.applianceIssues || 0), vcBackupIssues: sum((c) => c.compute?.lifecycle?.backupIssues || 0), hostsNicIssues: sum((c) => c.compute?.lifecycle?.nicIssues || 0),
+      vcApplianceIssues: sum((c) => c.compute?.lifecycle?.applianceIssues || 0), vcBackupIssues: sum((c) => c.compute?.lifecycle?.backupIssues || 0), hostsNicIssues: sum((c) => c.compute?.lifecycle?.nicIssues || 0), clustersNetDrift: sum((c) => c.compute?.lifecycle?.netDrift || 0),
       hwEventsOpened: sum((c) => c.hardware?.events.opened || 0), inletOverAllowed: sum((c) => c.hardware?.inlet.overAllowed || 0),
       refreshPast: sum((c) => c.hardware?.refresh.past || 0), refreshSoon: sum((c) => c.hardware?.refresh.soon || 0),
       riskForecasts: sum((c) => c.risks.forecasts.length), hardware: sum((c) => c.risks.hardware.length), violatingDevices: sum((c) => c.policy.violatingDevices),

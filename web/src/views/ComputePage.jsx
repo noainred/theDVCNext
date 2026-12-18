@@ -79,7 +79,8 @@ export default function ComputePage({ tab, corps, query }) {
           <div className="stat"><div className="l">vCenter</div><div className="v">{n0(sum.vcenters)}
             {sum.vcApplianceIssues > 0 && <small className="warn-text-inline" title="어플라이언스 상태(저장소·메모리·DB 등)가 주황·빨강인 vCenter"> 어플라이언스 {sum.vcApplianceIssues}</small>}
             {sum.vcBackupIssues > 0 && <small className="warn-text-inline" title="파일 백업이 실패했거나 7일 넘게 성공하지 못한 vCenter"> 백업 {sum.vcBackupIssues}</small>}</div></div>
-          <div className={`stat ${sum.clusterIssues || sum.clusterImbalanced ? 'warn' : ''}`}><div className="l">클러스터</div><div className="v">{n0(sum.clusters)}{sum.clusterIssues > 0 && <small> N+1 문제 {sum.clusterIssues}</small>}{sum.clusterImbalanced > 0 && <small> 쏠림 {sum.clusterImbalanced}</small>}</div></div>
+          <div className={`stat ${sum.clusterIssues || sum.clusterImbalanced || sum.netDrift ? 'warn' : ''}`}><div className="l">클러스터</div><div className="v">{n0(sum.clusters)}{sum.clusterIssues > 0 && <small> N+1 문제 {sum.clusterIssues}</small>}{sum.clusterImbalanced > 0 && <small> 쏠림 {sum.clusterImbalanced}</small>}
+            {sum.netDrift > 0 && <small title="같은 클러스터 호스트끼리 포트그룹·VLAN·분산 스위치 연결이 달라 VM 을 옮기거나 HA 로 다시 켤 때 실패할 수 있는 클러스터 — 가상화 탭 '볼 것'"> 네트워크 구성 {sum.netDrift}</small>}</div></div>
           <div className="stat"><div className="l">ESXi 호스트</div><div className="v">{n0(sum.hosts)}{sum.maintHosts > 0 && <small className="warn-text-inline"> 유지보수 {sum.maintHosts}</small>}
             {sum.secureWarn > 0 && <small className="warn-text-inline" title="SSH·ESXi Shell 이 오래 켜져 있거나 NTP 가 없는·멈춘 호스트 — 가상화 탭 '볼 것'"> 보안 구성 {sum.secureWarn}</small>}
             {sum.nicIssues > 0 && <small className="warn-text-inline" title="물리 NIC 업링크가 끊겼거나(모두·이중화·일부) 속도가 다른 호스트 — 가상화 탭 '볼 것'"> 업링크 {sum.nicIssues}</small>}
