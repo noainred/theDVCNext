@@ -21,6 +21,7 @@ import { wrap, bad, notFound, forbidden, intId, reqStr, optStr } from '../valida
 import { builtinGuides, GUIDE_KINDS } from './templates.js';
 import { KIND_LABEL } from '../edge/events.js';
 import { busyVms, BUSY_KINDS } from '../vms/busy.js';
+import { hwLogsOf } from '../compute/server.js';
 
 const DAY = 86400000;
 const MAX_STEPS = 30;
@@ -102,6 +103,16 @@ function runbookInput(b, cur) {
   return { kind, deviceType, tagFilter, title, steps };
 }
 
+/** 하드웨어 이벤트의 장비 BMC 하드웨어 기록(엣지 0.12.0+, 마지막 수집) — 기록을 모르면 null. */
+function hwLogsFor(db, deviceId) {
+  const row = db.prepare('SELECT data, observed_at FROM device_hardware WHERE device_id = ?').get(deviceId);
+  if (!row?.data) return null;
+  try {
+    const data = JSON.parse(row.data);
+    return Array.isArray(data?.logs) ? { observedAt: row.observed_at, logs: hwLogsOf(data.logs) } : null;
+  } catch { return null; }
+}
+
 export function guideRouter(db) {
   const r = express.Router();
   r.use(requireAuth);
@@ -123,6 +134,8 @@ export function guideRouter(db) {
       facts: facts(db, e, t),
       // ESXi 호스트의 CPU·준비율·메모리 이벤트 — 그 호스트에서 가장 많이 쓰는 VM(마지막 표본, vms/busy.js). 해당 없으면 null.
       busyVms: e.device_type === 'esxi_host' && BUSY_KINDS[e.kind] ? busyVms(db, e.device_id, e.kind, 5) : null,
+      // 하드웨어 이벤트 — 그 장비 BMC 이벤트 로그의 경고·위험(마지막 수집, 새것부터). 모르면 null.
+      hwLogs: e.kind === 'hardware' ? hwLogsFor(db, e.device_id) : null,
       notes: db.prepare('SELECT * FROM event_notes WHERE event_id = ? AND corp_id = ? ORDER BY created_at').all(e.id, c.id).map(noteOut),
       similar: similarNotes(db, req.user, e),
       canNote: canManageDevices(req.user, c.id),

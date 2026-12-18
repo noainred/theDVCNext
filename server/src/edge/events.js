@@ -133,10 +133,19 @@ export function diffConditions(report, thresholds, openKinds) {
 
 /** 조건이 '확실히 아님' 인 종류 — 대기(pending)를 지울 근거. 값이 없거나 상태가 unknown 이면 넣지 않는다. */
 const KIND_KO = { temp: '온도', fan: '팬', psu: '전원공급장치', drive: '디스크', controller: '컨트롤러', cpu: '프로세서', memory: '메모리' };
-export function hardwareDetail(hw) {
+const HW_LOG_FRESH_MS = 86400000;
+/**
+ * 하드웨어 이벤트 내용 — 이상 부속, 그리고 BMC 하드웨어 기록(엣지 0.12.0+)에 지난 24시간 기록이 있으면 원인 한 줄
+ * (전체 상태가 심각이면 위험 기록 먼저, 같은 등급이면 새것). 기록을 모르거나 오래됐으면 붙이지 않는다.
+ */
+export function hardwareDetail(hw, at = Date.now()) {
   const bad = (hw.components || []).filter((c) => c.health === 'warning' || c.health === 'critical');
   const head = hw.health === 'critical' ? '심각' : '경고';
-  return `${head}: ${bad.length ? bad.slice(0, 6).map((c) => `${KIND_KO[c.kind] || c.kind} ${c.name}`).join(', ') + (bad.length > 6 ? ` 외 ${bad.length - 6}` : '') : '시스템 상태'}`;
+  const base = `${head}: ${bad.length ? bad.slice(0, 6).map((c) => `${KIND_KO[c.kind] || c.kind} ${c.name}`).join(', ') + (bad.length > 6 ? ` 외 ${bad.length - 6}` : '') : '시스템 상태'}`;
+  const logs = (Array.isArray(hw.logs) ? hw.logs : []).filter((l) => l && typeof l.at === 'number' && l.at >= at - HW_LOG_FRESH_MS && typeof l.message === 'string' && l.message);
+  const rank = (l) => (hw.health === 'critical' && l.severity === 'critical' ? 0 : 1);
+  const pick = logs.sort((a, b) => rank(a) - rank(b) || b.at - a.at)[0];
+  return pick ? `${base} · BMC 기록: ${pick.message.slice(0, 120)}` : base;
 }
 
 export function falseKinds(report, thresholds) {

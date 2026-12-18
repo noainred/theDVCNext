@@ -9,6 +9,7 @@ import { startServer, seed } from './_helpers.js';
 import { collectRedfish, healthOf } from '../../edge/redfish.js';
 import { runOnce } from '../../edge/agent.js';
 import { sanitizeHardware } from '../src/edge/agentApi.js';
+import { hardwareDetail } from '../src/edge/events.js';
 import { inletOf } from '../src/compute/compute.js';
 
 const ok = { State: 'Enabled', Health: 'OK' };
@@ -120,6 +121,20 @@ test('하드웨어 기록 — 알려진 로그의 경고·위험만 새것부터
   assert.deepEqual([h.logs[1].at, h.logs[1].message.length, h.logs[1].msgId], [null, 200, null]);
   assert.equal(sanitizeHardware({}).logs, null); // 옛 엣지 = 모름
   assert.deepEqual(sanitizeHardware({ logs: [] }).logs, []);
+});
+
+test('하드웨어 이벤트 내용 — 지난 24시간 BMC 기록 한 줄(심각이면 위험 먼저), 오래됐거나 모르면 붙이지 않음', () => {
+  const at = Date.parse('2026-12-18T00:00:00Z');
+  const comps = [{ kind: 'psu', name: 'PS2', health: 'critical' }];
+  const logs = [
+    { at: at - 3600000, severity: 'warning', message: 'Fan 3 low' },
+    { at: at - 7200000, severity: 'critical', message: 'PS2 input lost' },
+    { at: at - 3 * 86400000, severity: 'critical', message: 'old' },
+  ];
+  assert.equal(hardwareDetail({ health: 'critical', components: comps, logs }, at), '심각: 전원공급장치 PS2 · BMC 기록: PS2 input lost');
+  assert.equal(hardwareDetail({ health: 'warning', components: [], logs }, at), '경고: 시스템 상태 · BMC 기록: Fan 3 low');
+  assert.equal(hardwareDetail({ health: 'critical', components: comps, logs: [logs[2]] }, at), '심각: 전원공급장치 PS2');
+  assert.equal(hardwareDetail({ health: 'critical', components: comps, logs: null }, at), '심각: 전원공급장치 PS2');
 });
 
 test('상태 해석 — Absent·Disabled 는 판정에서 뺀다', () => {
