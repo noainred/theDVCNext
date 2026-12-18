@@ -44,6 +44,7 @@ import { fleetRouter } from './edge/fleet.js';
 import { connTestRouter } from './conntest/conntest.js';
 import { apiKeysRouter, apiKeyMiddleware } from './apikeys/apikeys.js';
 import { savedViewsRouter } from './views/savedViews.js';
+import { dashboardsRouter } from './dashboard/dashboards.js';
 import { logsRouter } from './logs/logs.js';
 
 export function createApp(db, { webDist = null, secureCookie = false, secretKey = null, backupDir = null } = {}) {
@@ -121,6 +122,7 @@ export function createApp(db, { webDist = null, secureCookie = false, secretKey 
   app.use('/api', fleetRouter(db));
   app.use('/api', apiKeysRouter(db));
   app.use('/api', savedViewsRouter(db));
+  app.use('/api', dashboardsRouter(db));
   app.use('/api', logsRouter(db));
   app.use('/api', sloRouter(db));
   app.use('/api', overviewRouter(db));

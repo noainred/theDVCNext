@@ -66,7 +66,7 @@ const round1 = (x) => (x === null || x === undefined ? null : Math.round(x * 10)
 const avg = (sum, n) => (n > 0 ? round1(sum / n) : null);
 
 /** 빈 버킷을 null 로 채운 시계열 틀. */
-function frame(spec) {
+export function frame(spec) {
   const out = [];
   for (let b = spec.from; b <= spec.to; b += spec.res) out.push(b);
   return out;

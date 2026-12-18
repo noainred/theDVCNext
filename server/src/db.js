@@ -525,6 +525,17 @@ CREATE TABLE IF NOT EXISTS saved_views (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_saved_views_user ON saved_views(user_id, position);
+-- 사용자 정의 대시보드 — 사용자 개인. 위젯은 JSON(장비 id·법인 id 만). 볼 때마다 범위를 다시 판정한다.
+CREATE TABLE IF NOT EXISTS dashboards (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  widgets TEXT NOT NULL DEFAULT '[]',
+  range TEXT NOT NULL DEFAULT '24h',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_dashboards_user ON dashboards(user_id, id);
 -- syslog 요약(엣지가 패턴·수만 보냄).
 CREATE TABLE IF NOT EXISTS log_hourly (
   device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
