@@ -10,6 +10,7 @@ import { listAgents } from '../edge/agents.js';
 import { listPolicies, policiesForCorp } from '../policy/store.js';
 import { corpOut, deviceOut } from './corps.js';
 import { DEVICE_TYPES } from '../policy/engine.js';
+import { currentOnCall } from '../oncall/rotation.js';
 
 export function buildOverview(db, user) {
   const ids = readableCorpIds(user);
@@ -57,6 +58,7 @@ export function buildOverview(db, user) {
       health,
       openEvents,
       agents: { total: agents.length, online: agents.filter((a) => a.online).length, lastSeenAt: Math.max(0, ...agents.map((a) => a.lastSeenAt || 0)) || null },
+      oncall: onCallOut(db, c.id, t),
     };
   });
   const sum = (k) => rows.reduce((a, r) => a + r[k], 0);
@@ -89,4 +91,13 @@ export function overviewRouter(db) {
   });
   r.get('/meta', requireAuth, (_req, res) => res.json({ deviceTypes: DEVICE_TYPES }));
   return r;
+}
+
+/** 지금 당번(법인별 표에 싣는다) — 없으면 null. 이름·표시 이름·출처·끝 시각만(연락처는 싣지 않는다). */
+function onCallOut(db, corpId, at) {
+  let c = null;
+  try { c = currentOnCall(db, corpId, at); } catch { c = null; }
+  if (!c) return null;
+  const u = c.user || db.prepare('SELECT username, display_name AS displayName FROM users WHERE id = ?').get(c.userId) || null;
+  return { username: u?.username ?? null, displayName: u?.displayName || null, source: c.source, until: c.until, valid: c.valid };
 }

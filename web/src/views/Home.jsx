@@ -78,6 +78,14 @@ export default function Home({ me }) {
             { key: 'violatingDevices', title: '정책 위반', render: (c) => n(c.violatingDevices, 'warn') },
             { key: 'pendingAcks', title: '미확인 정책', render: (c) => n(c.pendingAcks, 'warn') },
             {
+              key: 'oncall', title: '지금 당번', sort: (c) => c.oncall?.username || null,
+              render: (c) => (c.oncall ? (
+                <span title={`${c.oncall.source === 'override' ? '대신 서기' : '순번'} · ${fmtTime(c.oncall.until)} 까지`}>
+                  {c.oncall.displayName || c.oncall.username}{!c.oncall.valid && <span className="badge warn" style={{ marginLeft: 4 }}>후보 아님</span>}
+                </span>
+              ) : <span className="muted">—</span>),
+            },
+            {
               key: 'agents', title: '엣지', sort: (c) => c.agents.lastSeenAt || 0,
               render: (c) => (c.agents.total ? <span title={`마지막 접속 ${fmtTime(c.agents.lastSeenAt)}`}>{c.agents.online}/{c.agents.total} · {ago(c.agents.lastSeenAt)}</span> : <span className="muted">없음</span>),
             },

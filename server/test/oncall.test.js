@@ -46,6 +46,10 @@ test('당번 API·자동 지정', async () => {
     assert.equal(r.body.current.username, 'krop'); assert.equal(r.body.current.source, 'rotation');
     assert.equal(r.body.upcoming[1].username, 'kradmin');
     assert.ok(r.body.upcoming.length >= 4);
+    // 현황 법인 표에 지금 당번
+    const ov = (await t.call(s.tok.cview, 'GET', '/api/overview')).body.corporations;
+    assert.equal(ov.find((c) => c.id === s.kr.id).oncall.username, 'krop');
+    assert.equal(ov.find((c) => c.id === s.us.id).oncall, null);
 
     // 새 사건 → 당번 자동 지정
     const dev = (await t.call(s.tok.kradmin, 'POST', `/api/corps/${s.kr.id}/devices`, { datacenterId: s.krDc1.id, type: 'server', name: 'kr-oc' })).body.id;
