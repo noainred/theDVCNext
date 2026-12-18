@@ -563,6 +563,21 @@ CREATE TABLE IF NOT EXISTS settings (
   updated_at INTEGER NOT NULL,
   updated_by INTEGER
 );
+CREATE TABLE IF NOT EXISTS version_baselines (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  field TEXT NOT NULL,
+  minimum TEXT NOT NULL,
+  device_type TEXT NOT NULL DEFAULT '',
+  vendor TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL DEFAULT '',
+  tag_filter TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  updated_by INTEGER
+);
 `;
 
 export function openDb(file = ':memory:') {

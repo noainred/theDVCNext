@@ -43,6 +43,42 @@ export function DeviceConfig({ config, changes, corpId }) {
   );
 }
 
+/** 법인 — 중앙이 정한 버전 기준선 대비 미달 장비(기준선이 없으면 아무것도 그리지 않는다). */
+function BaselineCompliance({ corp }) {
+  const [rows, setRows] = useState(null);
+  const [error, setError] = useState(null);
+  useEffect(() => { get(`/api/corps/${corp.id}/baselines`).then(setRows, setError); }, [corp.id]);
+  if (error) return <ErrorBox error={error} />;
+  if (!rows || rows.length === 0) return null;
+  const bad = rows.reduce((a, b) => a + b.belowCount, 0);
+  return (
+    <Card title={`버전 기준 미달 ${bad}대`}>
+      <p className="muted" style={{ marginTop: 0 }}>중앙이 정한 기준(이 값 이상)과 엣지가 읽어 온 값을 비교합니다. 값이 없거나 계열이 달라 비교할 수 없는 장비는 미달로 세지 않고 ‘확인 필요’ 로 따로 보입니다.</p>
+      <Table
+        rows={rows}
+        columns={[
+          { key: 'name', title: '기준선', render: (b) => <>{b.name}{b.note && <div className="muted small">{b.note}</div>}</> },
+          { key: 'fieldLabel', title: '항목' },
+          { key: 'minimum', title: '기준(이상)' },
+          { key: 'belowCount', title: '미달', render: (b) => (b.belowCount ? <span className="badge warn">{b.belowCount}</span> : <span className="badge good">0</span>) },
+          { key: 'inScope', title: '범위 안' },
+          {
+            key: 'below', title: '미달 장비(값) · 확인 필요', nosort: true,
+            render: (b) => (
+              <div className="chips">
+                {b.below.slice(0, 12).map((x) => <a key={x.deviceId} className="badge warn" href={`#/corps/${corp.id}/devices/${x.deviceId}`}>{x.name} {x.value}</a>)}
+                {b.belowCount > 12 && <span className="muted small">외 {b.belowCount - 12}대</span>}
+                {b.unknownCount > 0 && <span className="badge" title={b.unknown.slice(0, 30).map((x) => `${x.name}: ${x.reason}${x.value ? `(${x.value})` : ''}`).join('\n')}>확인 필요 {b.unknownCount}</span>}
+                {!b.belowCount && !b.unknownCount && <span className="muted small">—</span>}
+              </div>
+            ),
+          },
+        ]}
+      />
+    </Card>
+  );
+}
+
 /** 법인 — 최근 구성 변경과 버전 분포(같은 모델·종류 안 값이 여럿이면 표준에서 벗어난 후보). */
 export function CorpConfig({ corp }) {
   const [changes, setChanges] = useState(null);
@@ -58,6 +94,7 @@ export function CorpConfig({ corp }) {
   const groups = allGroups ? spread : drift;
   return (
     <>
+      <BaselineCompliance corp={corp} />
       <Card title={`버전 분포 — 값이 갈린 묶음 ${drift.length}개`} actions={spread.length > drift.length && <button onClick={() => setAllGroups(!allGroups)}>{allGroups ? '갈린 것만' : `전체 ${spread.length}개`}</button>}>
         {spread.length === 0 ? <p className="muted">아직 구성 정보가 없습니다. 엣지의 vCenter·Redfish 수집이 버전·펌웨어를 읽어 옵니다.</p> : (
           <Table
