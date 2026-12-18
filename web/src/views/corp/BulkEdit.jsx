@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { post, label } from '../../api.js';
+import React, { useEffect, useState } from 'react';
+import { get, post, label } from '../../api.js';
 import { ErrorBox } from '../../components/ui.jsx';
 
 const STATUS = ['active', 'maintenance', 'retired'];
@@ -11,7 +11,9 @@ const split = (s) => s.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
  * 비운 칸은 바꾸지 않는다. 강제 정책을 어기게 되는 장비가 하나라도 있으면 서버가 하나도 바꾸지 않는다.
  */
 export default function BulkEdit({ corp, ids, dcs, onDone, onClear }) {
-  const [f, setF] = useState({ status: '', owner: '', ownerOn: false, datacenterId: '', addTags: '', removeTags: '' });
+  const [f, setF] = useState({ status: '', owner: '', ownerOn: false, datacenterId: '', addTags: '', removeTags: '', upstream: '' });
+  const [names, setNames] = useState([]);
+  useEffect(() => { get(`/api/corps/${corp.id}/device-names`).then(setNames, () => setNames([])); }, [corp.id]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value });
@@ -19,18 +21,20 @@ export default function BulkEdit({ corp, ids, dcs, onDone, onClear }) {
   if (f.status) body.status = f.status;
   if (f.ownerOn) body.owner = f.owner;
   if (f.datacenterId) body.datacenterId = Number(f.datacenterId);
+  if (f.upstream) body.upstreamId = f.upstream === 'none' ? null : Number(f.upstream);
   if (f.addTags.trim()) body.addTags = split(f.addTags);
   if (f.removeTags.trim()) body.removeTags = split(f.removeTags);
   const changes = Object.keys(body).length > 1;
   const apply = async () => {
     const what = [f.status && `운영 상태 → ${label(f.status)}`, f.ownerOn && `담당자 → ${f.owner || '(비움)'}`, f.datacenterId && `데이터센터 → ${dcs.find((d) => String(d.id) === f.datacenterId)?.code}`,
+      f.upstream && `상위 장비 → ${f.upstream === 'none' ? '없음' : names.find((n) => String(n.id) === f.upstream)?.name}`,
       body.addTags && `태그 더하기 ${body.addTags.join(' ')}`, body.removeTags && `태그 빼기 ${body.removeTags.join(' ')}`].filter(Boolean).join('\n');
     if (!window.confirm(`장비 ${ids.length}대를 바꿀까요?\n${what}`)) return;
     setBusy(true); setError(null);
     try {
       const r = await post(`/api/corps/${corp.id}/devices/bulk`, body);
       onDone(`${r.updated}대 바꿈${r.unchanged ? ` · ${r.unchanged}대는 이미 같아 그대로` : ''}${r.policyWarnings ? ` · 감사 정책 경고 ${r.policyWarnings}대` : ''}`);
-      setF({ status: '', owner: '', ownerOn: false, datacenterId: '', addTags: '', removeTags: '' });
+      setF({ status: '', owner: '', ownerOn: false, datacenterId: '', addTags: '', removeTags: '', upstream: '' });
     } catch (e) { setError(e); } finally { setBusy(false); }
   };
   return (
@@ -52,6 +56,13 @@ export default function BulkEdit({ corp, ids, dcs, onDone, onClear }) {
           <select value={f.datacenterId} onChange={set('datacenterId')}>
             <option value="">그대로</option>
             {dcs.map((d) => <option key={d.id} value={d.id}>{d.code}</option>)}
+          </select>
+        </label>
+        <label>상위 장비
+          <select value={f.upstream} onChange={set('upstream')}>
+            <option value="">그대로</option>
+            <option value="none">없음(지우기)</option>
+            {names.map((n) => <option key={n.id} value={n.id}>{n.name} · {n.dcCode}</option>)}
           </select>
         </label>
         <label><span><input type="checkbox" checked={f.ownerOn} onChange={set('ownerOn')} /> 담당자 바꾸기</span>

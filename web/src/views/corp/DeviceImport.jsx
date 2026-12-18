@@ -57,7 +57,7 @@ export default function DeviceImport({ corp, onDone, onClose }) {
   return (
     <Card title="장비 CSV · Excel 가져오기" actions={<><button onClick={template}>양식 받기</button><button onClick={onClose}>닫기</button></>}>
       <p className="muted">
-        열: datacenter(데이터센터 코드) · type · name · mgmtAddress · vendor · model · serial · owner · status · tags(공백 구분) · notes. 이름이 같은 장비는 고치고, 없으면 새로 만듭니다.
+        열: datacenter(데이터센터 코드) · type · name · mgmtAddress · vendor · model · serial · owner · status · tags(공백 구분) · notes · warrantyUntil · eolDate(YYYY-MM-DD) · upstream(상위 장비 이름 — 같은 파일의 새 장비도 됨). 이름이 같은 장비는 고치고, 없으면 새로 만듭니다.
         머리글에 없는 열은 기존 값을 그대로 둡니다. 한 줄이라도 오류가 있으면 아무것도 저장하지 않습니다(최대 1만 행).
         Excel(.xlsx)은 첫 시트를 읽고, 수식 칸은 저장된 결과값을 씁니다.
       </p>

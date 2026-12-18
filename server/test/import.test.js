@@ -76,7 +76,7 @@ test('내보내기 CSV 는 가져오기와 왕복된다', async () => {
   assert.equal(res.status, 200);
   const text = await res.text();
   const rows = parseCsv(text);
-  assert.deepEqual(rows[0], ['datacenter', 'type', 'name', 'mgmtAddress', 'vendor', 'model', 'serial', 'owner', 'status', 'tags', 'notes', 'warrantyUntil', 'eolDate']);
+  assert.deepEqual(rows[0], ['datacenter', 'type', 'name', 'mgmtAddress', 'vendor', 'model', 'serial', 'owner', 'status', 'tags', 'notes', 'warrantyUntil', 'eolDate', 'upstream']);
   assert.ok(rows.length > 1);
   const back = await t.call(tok.krop, 'POST', url(), { csv: text, dryRun: true });
   assert.equal(back.status, 200, JSON.stringify(back.body));

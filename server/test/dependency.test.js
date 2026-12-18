@@ -78,3 +78,46 @@ test('장비 의존 관계와 하위 알림 억제', async () => {
     assert.equal(t.db.prepare('SELECT upstream_id FROM devices WHERE id = ?').get(h1.id).upstream_id, null);
   } finally { await t.close(); }
 });
+
+test('상위 장비 — CSV 가져오기·내보내기와 일괄 수정', async () => {
+  const t = await startServer(); const s = await seed(t);
+  try {
+    const imp = (csv, dryRun = false) => t.call(s.tok.kradmin, 'POST', `/api/corps/${s.kr.id}/devices/import`, { csv, dryRun });
+    // 같은 파일의 새 장비를 상위로(순서 무관)
+    let r = await imp('datacenter,type,name,상위 장비\nICN1,esxi_host,h1,tor\nICN1,network,tor,core\nICN1,network,core,\nICN1,esxi_host,h2,tor\n');
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const up = (name) => t.db.prepare('SELECT u.name FROM devices d LEFT JOIN devices u ON u.id = d.upstream_id WHERE d.name = ?').get(name).name ?? null;
+    assert.equal(up('h1'), 'tor'); assert.equal(up('tor'), 'core'); assert.equal(up('core'), null);
+
+    // 오류: 없는 이름 · 자기 자신 · 기존 관계와 고리(core → h1 → tor → core)
+    r = await imp('datacenter,name,upstream\nICN1,h2,nope\nICN1,h1,h1\nICN1,core,h1\n');
+    assert.equal(r.status, 422);
+    assert.deepEqual(r.body.errors.map((e) => e.name), ['h2', 'h1', 'core']);
+    assert.match(r.body.errors[2].message, /고리/);
+    assert.equal(up('core'), null); // 하나도 안 씀
+
+    // upstream 열이 없으면 관계 유지, 빈 칸이면 지움
+    assert.equal((await imp('datacenter,name,owner\nICN1,h1,kim\n')).status, 200);
+    assert.equal(up('h1'), 'tor');
+    assert.equal((await imp('datacenter,name,upstream\nICN1,h1,\n')).status, 200);
+    assert.equal(up('h1'), null);
+
+    // 내보내기
+    const csv = await (await fetch(`${t.base}/api/corps/${s.kr.id}/devices/export.csv`, { headers: { authorization: `Bearer ${s.tok.krview}` } })).text();
+    assert.match(csv, /,h2,.*,tor\r?\n/);
+
+    // 일괄 수정
+    const id = (name) => t.db.prepare('SELECT id FROM devices WHERE name = ?').get(name).id;
+    const bulk = (body, tok = s.tok.kradmin) => t.call(tok, 'POST', `/api/corps/${s.kr.id}/devices/bulk`, body);
+    r = await bulk({ ids: [id('h1'), id('h2')], upstreamId: id('core') });
+    assert.equal(r.status, 200); assert.equal(r.body.updated, 2);
+    assert.equal(up('h1'), 'core'); assert.equal(up('h2'), 'core');
+    assert.equal((await bulk({ ids: [id('core'), id('h1')], upstreamId: id('tor') })).status, 400); // tor → core 라 고리
+    assert.equal((await bulk({ ids: [id('h1')], upstreamId: id('h1') })).status, 400);
+    const usDev = (await t.call(s.tok.usadmin, 'POST', `/api/corps/${s.us.id}/devices`, { datacenterId: s.usDc1.id, type: 'server', name: 'us-y' })).body;
+    assert.equal((await bulk({ ids: [id('h1')], upstreamId: usDev.id })).status, 400);
+    assert.equal((await bulk({ ids: [id('h1')], upstreamId: id('core') }, s.tok.krview)).status, 403);
+    r = await bulk({ ids: [id('h1'), id('h2')], upstreamId: null });
+    assert.equal(r.body.updated, 2); assert.equal(up('h1'), null);
+  } finally { await t.close(); }
+});
