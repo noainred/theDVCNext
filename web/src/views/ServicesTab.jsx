@@ -431,7 +431,7 @@ function ServiceDetail({ id, onBack }) {
                     const dim = lit && !lit.has(`${v.vcenterId}|${v.key}`);
                     return (
                       <div key={`${v.vcenterId}|${v.key}`} className={`svc-mem ${dim ? 'dim' : ''} ${lit && !dim ? 'lit' : ''}`} title={`${v.name} · ${v.vcenter}${v.flags.length ? ` · ${v.flags.join(', ')}` : ''}`}>
-                        <span className="svc-mem-n"><i className={`m-vm t-${v.tone}`} aria-hidden="true" /><span>{v.name}</span>{v.pinned && <span className="badge">지정</span>}</span>
+                        <span className="svc-mem-n"><i className={`m-vm t-${v.tone}`} aria-hidden="true" /><a href={`#/compute/vm?vc=${v.vcenterId}&key=${encodeURIComponent(v.key)}`}>{v.name}</a>{v.pinned && <span className="badge">지정</span>}</span>
                         <span className="muted">{memberSub(v)}</span>
                       </div>
                     );

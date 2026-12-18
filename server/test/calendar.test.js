@@ -21,8 +21,10 @@ test('운영 일정 API', async () => {
     // 매일 02:00 KST 60분 반복 점검
     assert.equal((await t.call(s.tok.krop, 'POST', `/api/corps/${s.kr.id}/downtime-schedules`, { weekdays: [1, 2, 3, 4, 5, 6, 7], startTime: '02:00', durationMinutes: 60, timezone: 'Asia/Seoul', reason: '백업' })).status, 201);
     const ids = Object.fromEntries(t.db.prepare('SELECT id, username FROM users').all().map((u) => [u.username, u.id]));
-    const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
-    await t.call(s.tok.kradmin, 'PUT', `/api/corps/${s.kr.id}/oncall/rotation`, { members: [ids.krop, ids.kradmin], shiftDays: 7, handoffTime: '09:00', timezone: 'Asia/Seoul', anchorDate: today });
+    // 기준일을 KST 어제로 — 오늘로 두면 09:00 KST 전에 돌릴 때 오늘 09:00 교대(→ krop)가 창에 먼저 들어와 결과가 시각에 따라 갈린다.
+    // 어제 09:00 krop 시작 → 오늘+6일 09:00 kradmin → 오늘+13일 09:00 krop: 지금이 몇 시든 14일 안 교대는 이 두 번이다.
+    const yesterday = new Date(Date.now() + 9 * 3600000 - DAY).toISOString().slice(0, 10);
+    await t.call(s.tok.kradmin, 'PUT', `/api/corps/${s.kr.id}/oncall/rotation`, { members: [ids.krop, ids.kradmin], shiftDays: 7, handoffTime: '09:00', timezone: 'Asia/Seoul', anchorDate: yesterday });
     const at = Date.now();
     t.db.prepare("INSERT INTO device_tls (device_id, corp_id, not_after, data, observed_at) VALUES (?, ?, ?, '{}', ?)").run(dev, s.kr.id, at + 5 * DAY, at);
     t.db.prepare('INSERT INTO device_forecasts (device_id, metric, corp_id, current, slope_per_day, r2, days, threshold, days_to_threshold, days_to_full, updated_at) VALUES (?, ?, ?, 70, 1, 0.9, 30, 80, 10, 30, ?)').run(dev, 'disk', s.kr.id, at);

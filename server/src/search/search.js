@@ -29,7 +29,7 @@ export function quickSearch(db, user, raw) {
     ORDER BY rank, v.name LIMIT ?`).all(prefix, like, like, like, like, ...s.args, LIMIT.devices)
     .map(({ rank, ...d }) => ({ ...d, matched: rank < 2 ? 'name' : 'other' }));
   s = scope('m.corp_id');
-  out.vms = db.prepare(`SELECT m.vm_key AS key, m.name, m.ip, m.power, m.host_name AS host, m.corp_id AS corpId, c.code AS corpCode, v.name AS vcenterName,
+  out.vms = db.prepare(`SELECT m.vm_key AS key, m.name, m.ip, m.power, m.host_name AS host, m.corp_id AS corpId, c.code AS corpCode, m.vcenter_id AS vcenterId, v.name AS vcenterName,
       CASE WHEN m.name LIKE ? ESCAPE '\\' THEN 0 WHEN m.name LIKE ? ESCAPE '\\' THEN 1 ELSE 2 END AS rank
     FROM vms m JOIN devices v ON v.id = m.vcenter_id JOIN corporations c ON c.id = m.corp_id
     WHERE (m.name LIKE ? ESCAPE '\\' OR m.ip LIKE ? ESCAPE '\\') AND v.status != 'retired'${s.sql}
