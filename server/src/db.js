@@ -1,0 +1,139 @@
+// 데이터 저장소 — node:sqlite(동기 API). 모든 다건 쓰기는 tx() 로 묶는다(이벤트 루프 블로킹 최소화).
+//
+// 계층: 법인(corporations) 1 ─ N 데이터센터(datacenters) 1 ─ N 장비(devices)
+//   · vCenter 도 장비의 한 종류(type='vcenter')다 — 한 법인에 데이터센터·vCenter 가 여러 개일 수 있다.
+//   · 사용자(users)는 중앙에서만 만든다. 법인 소속은 memberships(사용자 × 법인 × 법인 역할)로 표현한다.
+//   · 정책(policies)은 중앙이 내리고, 법인은 확인(policy_acks)만 한다.
+import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS corporations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  code TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  country TEXT NOT NULL DEFAULT '',
+  region TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'active',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS datacenters (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  corp_id INTEGER NOT NULL REFERENCES corporations(id) ON DELETE RESTRICT,
+  code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  location TEXT NOT NULL DEFAULT '',
+  created_by INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  UNIQUE (corp_id, code)
+);
+CREATE TABLE IF NOT EXISTS devices (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  corp_id INTEGER NOT NULL REFERENCES corporations(id) ON DELETE RESTRICT,
+  datacenter_id INTEGER NOT NULL REFERENCES datacenters(id) ON DELETE RESTRICT,
+  type TEXT NOT NULL,
+  name TEXT NOT NULL,
+  mgmt_address TEXT NOT NULL DEFAULT '',
+  vendor TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL DEFAULT '',
+  serial TEXT NOT NULL DEFAULT '',
+  owner TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'active',
+  notes TEXT NOT NULL DEFAULT '',
+  created_by INTEGER,
+  updated_by INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  UNIQUE (corp_id, name)
+);
+CREATE INDEX IF NOT EXISTS idx_devices_dc ON devices(datacenter_id);
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  username TEXT NOT NULL UNIQUE,
+  display_name TEXT NOT NULL DEFAULT '',
+  password_hash TEXT NOT NULL,
+  global_role TEXT NOT NULL DEFAULT 'none',
+  disabled INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS memberships (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  corp_id INTEGER NOT NULL REFERENCES corporations(id) ON DELETE CASCADE,
+  role TEXT NOT NULL,
+  PRIMARY KEY (user_id, corp_id)
+);
+CREATE INDEX IF NOT EXISTS idx_memberships_corp ON memberships(corp_id);
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+CREATE TABLE IF NOT EXISTS policies (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  type TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  enforcement TEXT NOT NULL DEFAULT 'audit',
+  rules TEXT NOT NULL DEFAULT '{}',
+  target_all INTEGER NOT NULL DEFAULT 1,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  version INTEGER NOT NULL DEFAULT 1,
+  created_by INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS policy_targets (
+  policy_id INTEGER NOT NULL REFERENCES policies(id) ON DELETE CASCADE,
+  corp_id INTEGER NOT NULL REFERENCES corporations(id) ON DELETE CASCADE,
+  PRIMARY KEY (policy_id, corp_id)
+);
+CREATE TABLE IF NOT EXISTS policy_acks (
+  policy_id INTEGER NOT NULL REFERENCES policies(id) ON DELETE CASCADE,
+  corp_id INTEGER NOT NULL REFERENCES corporations(id) ON DELETE CASCADE,
+  version INTEGER NOT NULL,
+  acked_by INTEGER,
+  acked_at INTEGER NOT NULL,
+  PRIMARY KEY (policy_id, corp_id)
+);
+CREATE TABLE IF NOT EXISTS audit_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts INTEGER NOT NULL,
+  user_id INTEGER,
+  username TEXT NOT NULL DEFAULT '',
+  corp_id INTEGER,
+  action TEXT NOT NULL,
+  target TEXT NOT NULL DEFAULT '',
+  detail TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_log(ts);
+`;
+
+export function openDb(file = ':memory:') {
+  if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
+  const db = new DatabaseSync(file);
+  db.exec('PRAGMA foreign_keys = ON;');
+  if (file !== ':memory:') db.exec('PRAGMA journal_mode = WAL;');
+  db.exec(SCHEMA);
+  return db;
+}
+
+/** fn 을 하나의 트랜잭션으로 실행한다. 던지면 ROLLBACK. */
+export function tx(db, fn) {
+  db.exec('BEGIN');
+  try {
+    const r = fn();
+    db.exec('COMMIT');
+    return r;
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+}
+
+export const now = () => Date.now();
