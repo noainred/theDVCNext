@@ -7,6 +7,9 @@ import Table from './Table.jsx';
 // vCenter 장비의 디스크 사용률은 합계라, 작은 데이터스토어 한 곳이 가득 차도 가려진다 — 그래서 한 곳씩 본다.
 const tb = (gb) => (gb === null || gb === undefined ? '—' : gb >= 1024 ? `${Math.round((gb / 1024) * 10) / 10}TB` : `${Math.round(gb)}GB`);
 
+// 가득 참 예상 날수 — 직선 추정이라 소수점은 의미가 없다. 1년 넘게 남은 것은 날수를 적지 않는다.
+const daysText = (n) => (n < 1 ? '하루 안' : n > 365 ? '1년 넘게' : `약 ${Math.round(n)}일`);
+
 function UsedBar({ pct, warn }) {
   if (pct === null || pct === undefined) return <span className="muted">—</span>;
   const cls = pct >= warn ? 'bad' : pct >= warn - 10 ? 'warn' : 'good';
@@ -33,6 +36,10 @@ export function DatastoreTable({ rows, warn = 85, showVcenter = false }) {
       { key: 'freeGb', title: '남은 양', render: (d) => tb(d.freeGb) },
       { key: 'capacityGb', title: '용량', render: (d) => tb(d.capacityGb) },
       { key: 'provisionedPct', title: '프로비저닝', render: (d) => (d.provisionedPct === null ? <span className="muted">—</span> : <span className={d.provisionedPct > 100 ? 'warn-text' : ''} title="(사용 + 씬 미할당) / 용량 — 100% 를 넘으면 과할당">{d.provisionedPct}%</span>) },
+      {
+        key: 'forecast', title: '가득 참 예상', sort: (d) => d.forecast?.daysToFull ?? null,
+        render: (d) => (d.forecast ? <span className={d.forecast.daysToFull <= 14 ? 'warn-text' : ''} title={`하루 +${d.forecast.slopePerDay}%p · R² ${d.forecast.r2} — 최근 30일 직선 추정`}>{daysText(d.forecast.daysToFull)}</span> : <span className="muted">—</span>),
+      },
       { key: 'state', title: '상태', sort: (d) => (d.accessible === false ? 0 : 1), render: stateOf },
     ]} />
   );
@@ -46,7 +53,8 @@ export function VcenterDatastores({ rows, warn }) {
   return (
     <Card title={`데이터스토어 ${rows.length}개`} actions={<span className="muted small">{warn ? `경고 ${warn}%` : '경고 끔'}{over ? ` · 넘음 ${over}` : ''}{bad ? ` · 접근 불가 ${bad}` : ''} · {fmtTime(rows[0].updatedAt)}</span>}>
       <DatastoreTable rows={rows} warn={warn || 101} />
-      <p className="muted small" style={{ marginBottom: 0 }}>장비의 디스크 사용률은 접근 가능한 데이터스토어 합계입니다. 한 곳만 가득 찬 것은 여기와 '데이터스토어 용량' 이벤트로 봅니다.</p>
+      <p className="muted small" style={{ marginBottom: 0 }}>장비의 디스크 사용률은 접근 가능한 데이터스토어 합계입니다. 한 곳만 가득 찬 것은 여기와 '데이터스토어 용량' 이벤트로 봅니다.
+        가득 참 예상은 최근 30일 하루 최고 사용률을 직선으로 이은 추정(7일 이상·꾸준히 늘 때만)이며, 감시 정책의 '가득 참 예고' 날수 안이면 예고 이벤트가 열립니다.</p>
     </Card>
   );
 }

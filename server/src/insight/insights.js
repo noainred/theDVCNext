@@ -13,6 +13,7 @@ import { policiesForCorp, listPolicies } from '../policy/store.js';
 import { colToTags } from '../tags.js';
 import { tx } from '../db.js';
 import { applyForecastEvents } from './forecastEvents.js';
+import { computeDatastoreForecasts, storeDatastoreForecasts, asDeviceForecasts } from '../datastore/datastores.js';
 
 export const BASELINE_DAYS = 14;
 export const MIN_SAMPLES = 5;
@@ -155,7 +156,10 @@ export async function refreshInsights(db, at = Date.now()) {
       const res = computeCorp(db, c.id, at, all);
       storeCorp(db, c.id, res, at);
       // 용량 가득 참 예고 이벤트(forecast) — 예측 저장과 따로 묶는다(이벤트 반영이 실패해도 예측 화면은 갱신되게).
-      try { tx(db, () => applyForecastEvents(db, c.id, res.forecasts, at, all)); } catch (e) { console.error('[insight] 예고 이벤트 반영 실패:', e.message); }
+      // 데이터스토어 가득 참 예측 — vCenter 장비의 예고 이벤트에 함께 싣는다.
+      let dsf = [];
+      try { dsf = computeDatastoreForecasts(db, c.id, at); tx(db, () => storeDatastoreForecasts(db, c.id, dsf, at)); } catch (e) { console.error('[insight] 데이터스토어 예측 실패:', e.message); dsf = []; }
+      try { tx(db, () => applyForecastEvents(db, c.id, [...res.forecasts, ...asDeviceForecasts(db, dsf)], at, all)); } catch (e) { console.error('[insight] 예고 이벤트 반영 실패:', e.message); }
       await new Promise((r) => setImmediate(r));
     }
     return { corps: corps.length };

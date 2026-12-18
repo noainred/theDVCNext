@@ -77,6 +77,15 @@ for (let at = end - 23.5 * 3600000; at <= end; at += STEP) {
 for (const a of agents) {
   for (const [vcenter, vms] of Object.entries(demoVms(a.names, a.seed, end))) await call(a.token, 'POST', '/api/agent/v1/vms', { vcenter, collectedAt: end, vms }, true);
 }
+// 데이터스토어 하루 최고 사용률 지난 30일(합성) — 가득 참 예측을 바로 볼 수 있게. 작은 로컬 데이터스토어는 하루 약 0.4%p, 나머지는 0.1%p 늘어난 것으로 만든다.
+{
+  const ins = db.prepare('INSERT OR REPLACE INTO datastore_daily (vcenter_id, ds_key, day, used_pct) VALUES (?, ?, ?, ?)');
+  const ymd = (ms) => new Date(ms + 9 * 3600000).toISOString().slice(0, 10);
+  for (const d of db.prepare('SELECT vcenter_id, ds_key, name, used_pct FROM datastores WHERE used_pct IS NOT NULL').all()) {
+    const rate = d.name.includes('local') ? 0.4 : 0.1;
+    for (let i = 30; i >= 1; i -= 1) ins.run(d.vcenter_id, d.ds_key, ymd(end - i * 86400000), Math.max(1, Math.round((d.used_pct - i * rate + ((i * 7) % 3) * 0.1) * 10) / 10));
+  }
+}
 // 실시간 보고(npm run demo:live)가 쓸 엣지 토큰 — DB 옆, 소유자만 읽기
 fs.writeFileSync(`${dbFile}.demo-agents.json`, JSON.stringify(agents), { mode: 0o600 });
 await refreshInsights(db);
