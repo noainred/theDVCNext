@@ -40,6 +40,7 @@ export function vmsRouter(db) {
     if (typeof q.q === 'string' && q.q.trim()) filter.q = q.q.trim().slice(0, 64);
     if (q.power !== undefined && q.power !== '') { if (!POWER.includes(q.power)) throw bad(`power 는 ${POWER.join(', ')} 중 하나입니다.`); filter.power = q.power; }
     if (q.flag !== undefined && q.flag !== '') { if (!Object.hasOwn(FLAGS, q.flag)) throw bad(`flag 는 ${Object.keys(FLAGS).join(', ')} 중 하나입니다.`); filter.flag = q.flag; }
+    if (typeof q.net === 'string' && q.net.trim()) filter.net = q.net.trim().slice(0, 80);
     const limit = Math.min(Math.max(Number(q.limit) || 200, 1), 1000);
     if (scope.corpIds !== null && !scope.corpIds.length) {
       return res.json({ rows: [], total: 0, summary: { total: 0 }, sync: [], flags: FLAGS, snapshotDays: SNAPSHOT_DAYS, offDays: OFF_DAYS, osLifeAsOf: GUEST_OS_ASOF, osSoonDays: OS_SOON_DAYS });

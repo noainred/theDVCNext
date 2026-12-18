@@ -241,6 +241,8 @@ export function vmLoad(name, t) {
 export const DEMO_SERVICES = [['erp', 'shop'], ['shop', 'crm'], ['mes', 'erp']];
 const ROLES = [['web', 'Ubuntu Linux (64-bit)', 2, 4096], ['app', 'Red Hat Enterprise Linux 9 (64-bit)', 4, 8192], ['db', 'Microsoft Windows Server 2022 (64-bit)', 8, 32768], ['batch', 'Rocky Linux (64-bit)', 4, 16384]];
 // 운영 도구 VM(서비스 미지정)은 오래된 OS 가 섞여 있다 — '지원 끝난 OS'·'OS 지원 곧 끝남'(vms/guestOs.js)을 바로 볼 수 있게.
+// VM 네트워크(엣지 0.17.0 모양 — 붙은 포트그룹 이름). 역할마다 분산 포트그룹, db 는 백업망을 하나 더, 운영 도구는 기본 표준 포트그룹 'VM Network'.
+const NET_OF = { web: ['dvpg-web-v110'], app: ['dvpg-app-v120'], db: ['dvpg-backup-v900', 'dvpg-db-v130'], batch: ['dvpg-app-v120'], ops: ['VM Network'] };
 const OPS_OS = ['CentOS 7 (64-bit)', 'Microsoft Windows Server 2016 (64-bit)', 'Debian GNU/Linux 12 (64-bit)', 'Microsoft Windows Server 2012 (64-bit)'];
 export function demoVms(names, seed, at) {
   const out = {};
@@ -263,8 +265,10 @@ export function demoVms(names, seed, at) {
       const host = !hosts.length ? null : seed === 0 && vi === 0 && svc === svcB && role === 'web' ? hosts[1] : hosts[i % hosts.length];
       // 쓰는 데이터스토어(엣지 0.9.0 모양) — 첫 법인 첫 vCenter 의 db 는 거의 찬 로컬 데이터스토어도 쓴다
       const datastores = [`datastore-${seed}${vi}${i % 3}`, ...(seed === 0 && vi === 0 && role === 'db' ? [`datastore-${seed}${vi}3`] : [])];
+      // 셋째 법인 첫 vCenter 의 운영 도구 하나(log-02)는 켜져 있는데 네트워크가 없다 — VM 화면 '네트워크 없음' 참고 줄
+      const networks = seed === 2 && vi === 0 && i === 25 ? [] : NET_OF[svc === 'ops' ? 'ops' : role];
       vms.push({
-        key: `${vc}-${String(i).padStart(3, '0')}`, name: `${prefix}-${svc}-${svc === 'ops' ? (i % 2 ? 'log' : 'mon') : role}-${String(n).padStart(2, '0')}`, datastores,
+        key: `${vc}-${String(i).padStart(3, '0')}`, name: `${prefix}-${svc}-${svc === 'ops' ? (i % 2 ? 'log' : 'mon') : role}-${String(n).padStart(2, '0')}`, datastores, networks,
         power: off ? 'off' : 'on', host, cpu, memMb: mem, guestOs: os,
         ip: off ? null : `10.${seed + 1}.${100 + vi * 10 + (i % 4)}.${20 + i}`,
         tools: off ? 'guestToolsNotRunning' : i % 9 === 4 ? 'guestToolsNotRunning' : 'guestToolsRunning',
@@ -280,7 +284,7 @@ export function demoVms(names, seed, at) {
       for (let i = 0; i < 36 && mgmt.length; i += 1) {
         vms.push({
           key: `${vc}-dev-${String(i).padStart(3, '0')}`, name: `${prefix}-dev-${String(i + 1).padStart(2, '0')}`,
-          power: 'on', host: mgmt[i % mgmt.length], cpu: 8, memMb: 8192, guestOs: 'Ubuntu Linux (64-bit)',
+          power: 'on', host: mgmt[i % mgmt.length], cpu: 8, memMb: 8192, guestOs: 'Ubuntu Linux (64-bit)', networks: ['dvpg-dev-v200'],
           ip: `10.${seed + 1}.${180 + vi}.${10 + i}`, tools: 'guestToolsRunning', toolsVersion: 'guestToolsCurrent',
           committedGb: 60, status: 'green', snapshots: 0,
         });
@@ -293,7 +297,7 @@ export function demoVms(names, seed, at) {
       for (let i = 0; i < 3 && hot; i += 1) {
         vms.push({
           key: `${vc}-rpt-${String(i).padStart(3, '0')}`, name: `${prefix}-${svcB}-report-${String(i + 1).padStart(2, '0')}`, datastores: [`datastore-${seed}${vi}${i % 3}`],
-          power: 'on', host: hot, cpu: 8, memMb: 16384, guestOs: 'Microsoft Windows Server 2022 (64-bit)',
+          power: 'on', host: hot, cpu: 8, memMb: 16384, guestOs: 'Microsoft Windows Server 2022 (64-bit)', networks: ['dvpg-app-v120'],
           ip: `10.${seed + 1}.${190 + vi}.${10 + i}`, tools: 'guestToolsRunning', toolsVersion: 'guestToolsCurrent',
           committedGb: 120, status: 'green', snapshots: 0,
         });

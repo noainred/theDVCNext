@@ -14,6 +14,7 @@ const MAX_RESPONSE = 64 * 1024 * 1024;
 const PAGE = 500;
 const MAX_SNAPSHOTS = 200; // VM 하나에서 읽을 스냅숏 수 상한
 const MAX_VM_DATASTORES = 16; // VM 하나가 쓰는 데이터스토어 상한
+export const MAX_VM_NETWORKS = 10; // VM 하나의 네트워크(vNIC 이 붙은 포트그룹) 상한
 export const MAX_VMS = 20000; // vCenter 하나에서 중앙으로 보낼 VM 수 상한
 
 const ENVELOPE = (body) => '<?xml version="1.0" encoding="UTF-8"?>'
@@ -45,7 +46,7 @@ export function parseObjects(xml) {
     let p;
     while ((p = propRe.exec(body))) props[p[1]] = unesc(p[2]);
     // 스냅숏 트리(복합 값) — 만든 시각만 모은다. 트리 깊이와 상관없이 createTime 을 선형으로 훑는다.
-    const si = body.indexOf('<name>snapshot</name>');
+    const si = body.indexOf('<propSet><name>snapshot</name>');
     if (si >= 0) {
       const end = body.indexOf('</propSet>', si);
       const seg = body.slice(si, end < 0 ? body.length : end);
@@ -56,7 +57,8 @@ export function parseObjects(xml) {
       props['snapshot.createTimes'] = times;
     }
     // VM 이 쓰는 데이터스토어(ArrayOfManagedObjectReference) — 참조 값(datastore-NN)만 모은다. 중앙은 데이터스토어 보고의 key 와 맞춘다.
-    const di = body.indexOf('<name>datastore</name>');
+    // 속성 이름은 <propSet> 바로 뒤의 것만 본다 — 스냅숏 이름이 'datastore'·'network' 여도 스냅숏 트리 안의 <name> 을 속성으로 잘못 잡지 않게(0.17.0).
+    const di = body.indexOf('<propSet><name>datastore</name>');
     if (di >= 0) {
       const end = body.indexOf('</propSet>', di);
       const seg = body.slice(di, end < 0 ? body.length : end);
@@ -65,6 +67,17 @@ export function parseObjects(xml) {
       let dm;
       while ((dm = dRe.exec(seg)) && refs.length < MAX_VM_DATASTORES) refs.push(dm[1]);
       props['datastore.refs'] = refs;
+    }
+    // VM 이 붙은 네트워크(포트그룹 — 0.17.0, ArrayOfManagedObjectReference) — 참조 값만. 이름은 같은 응답의 Network 개체로 바꾼다(summarize).
+    const ni = body.indexOf('<propSet><name>network</name>');
+    if (ni >= 0) {
+      const end = body.indexOf('</propSet>', ni);
+      const seg = body.slice(ni, end < 0 ? body.length : end);
+      const refs = [];
+      const nRe = />([^<>]{1,80})<\/ManagedObjectReference>/g;
+      let nm;
+      while ((nm = nRe.exec(seg)) && refs.length < MAX_VM_NETWORKS) refs.push(nm[1]);
+      props['network.refs'] = refs;
     }
     out.push({ type: obj[1], ref: obj[2], props });
   }
@@ -405,11 +418,13 @@ export function parseHostNet(xml) {
 // 활성 메모리는 vCenter 가 표본으로 추정한 값이라 게스트 OS 가 실제로 쓰는 양보다 낮게 나올 수 있다(중앙 화면에 그렇게 적는다).
 const VM_PATHS = ['name', 'runtime.powerState', 'runtime.host', 'summary.config.template', 'summary.config.numCpu', 'summary.config.memorySizeMB',
   'summary.config.guestFullName', 'summary.config.instanceUuid', 'summary.guest.ipAddress', 'summary.guest.toolsRunningStatus', 'summary.guest.toolsVersionStatus2',
-  'summary.storage.committed', 'summary.overallStatus', 'snapshot', 'datastore', 'summary.quickStats.overallCpuUsage', 'summary.quickStats.guestMemoryUsage'];
+  'summary.storage.committed', 'summary.overallStatus', 'snapshot', 'datastore', 'summary.quickStats.overallCpuUsage', 'summary.quickStats.guestMemoryUsage', 'network'];
 const specsFor = ({ vms = true } = {}) => [
   { type: 'HostSystem', paths: HOST_PATHS },
   { type: 'VirtualMachine', paths: vms ? VM_PATHS : ['runtime.powerState', 'summary.config.template'] },
   { type: 'Datastore', paths: ['name', 'summary.type', 'summary.capacity', 'summary.freeSpace', 'summary.uncommitted', 'summary.accessible', 'summary.maintenanceMode'] },
+  // 네트워크(표준 포트그룹 Network · 분산 포트그룹 DistributedVirtualPortgroup · NSX OpaqueNetwork — 모두 Network 의 하위 형) 이름 — VM 네트워크 참조를 이름으로(0.17.0)
+  ...(vms ? [{ type: 'Network', paths: ['name'] }] : []),
 ];
 export const MAX_DATASTORES = 2000;
 const GIB = 1073741824;
@@ -500,7 +515,7 @@ export function alarmsOf(states, alarmNames, refNames) {
 }
 
 /** VM 개체 → 보고용 한 줄(순수 함수). hostName 은 runtime.host 를 호스트 이름으로 바꾼 값, coreMhz 는 그 호스트의 코어 하나 MHz(모르면 null). */
-export function vmOf(o, hostName, coreMhz = null) {
+export function vmOf(o, hostName, coreMhz = null, netName = null) {
   const p = o.props;
   const on = p['runtime.powerState'] === 'poweredOn';
   const nCpu = num(p['summary.config.numCpu']);
@@ -521,6 +536,8 @@ export function vmOf(o, hostName, coreMhz = null) {
     status: s128(p['summary.overallStatus']),
     snapshots: times.length, oldestSnapshotAt: times.length ? Math.min(...times) : null,
     ...(Array.isArray(p['datastore.refs']) ? { datastores: p['datastore.refs'] } : {}),
+    // 네트워크 이름(같은 이름 포트그룹이 여럿이면 한 번만) — 이름을 모르는 참조는 참조 값 그대로
+    ...(Array.isArray(p['network.refs']) ? { networks: [...new Set(p['network.refs'].map((r) => s128(netName?.get(r)) || r))].sort() } : {}),
     ...(cpuPct !== null ? { cpuPct } : {}), ...(memPct !== null ? { memPct } : {}),
   };
 }
@@ -586,7 +603,9 @@ export function summarize(objects) {
   const hostName = new Map(hosts.map((h) => [h.ref, h.name]));
   const coreMhz = new Map(objects.filter((o) => o.type === 'HostSystem').map((o) => [o.ref, num(o.props['summary.hardware.cpuMhz'])]));
   const vmNames = new Map(vmObjs.map((o) => [o.ref, s128(o.props.name) || o.ref]));
-  const vmList = vmObjs.length ? vmObjs.map((o) => vmOf(o, hostName.get(o.props['runtime.host']), coreMhz.get(o.props['runtime.host']) ?? null)).sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)).slice(0, MAX_VMS) : null;
+  const NET_TYPES = new Set(['Network', 'DistributedVirtualPortgroup', 'OpaqueNetwork']);
+  const netName = new Map(objects.filter((o) => NET_TYPES.has(o.type) && o.props.name !== undefined).map((o) => [o.ref, o.props.name]));
+  const vmList = vmObjs.length ? vmObjs.map((o) => vmOf(o, hostName.get(o.props['runtime.host']), coreMhz.get(o.props['runtime.host']) ?? null, netName)).sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)).slice(0, MAX_VMS) : null;
   return {
     hosts, vmList, vmNames, datastoreList: dsObjs.length ? dsObjs.map(datastoreOf) : null,
     hostCount: hosts.length, disconnected, vms, vmsOn, datastores: dsCount,

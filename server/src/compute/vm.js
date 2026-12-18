@@ -9,6 +9,7 @@ import { vmChanges } from '../vms/changes.js';
 import { vmUsageDays } from '../vms/usage.js';
 import { sizeVerdict, RS_DAYS, THRESHOLDS } from '../capacity/rightsize.js';
 import { guestOsLife } from '../vms/guestOs.js';
+import { networkPeers } from '../vms/networks.js';
 
 const DAY = 86400000;
 const r1 = (v) => Math.round(v * 10) / 10;
@@ -61,6 +62,11 @@ export function vmDetail(db, vc, key, at = Date.now()) {
     else if (d.usedPct !== null && d.usedPct >= DS_WARN) add('warn', `데이터스토어 ${d.name} ${d.usedPct}% 사용.`);
   }
 
+  // 네트워크(포트그룹, 엣지 0.17.0+) — 같은 vCenter 에서 같은 네트워크를 쓰는 VM 수(가상화 화면 네트워크 칸으로 이어진다)
+  const peers = networkPeers(db, vc.id, vm.nets);
+  const networks = vm.nets === null ? null : vm.nets.map((n) => ({ name: n, vms: peers.get(n)?.vms ?? null, vmsOn: peers.get(n)?.vmsOn ?? null }));
+  if (vm.nets !== null && !vm.nets.length && r.power === 'on') add('info', '켜져 있는데 붙은 네트워크가 없습니다(vNIC 이 없거나 연결되지 않음) — 일부러 떼어 둔 VM 이 아니면 확인하세요.');
+
   // 서비스 · 같은 역할 VM(끝 번호만 다른 VM — 같은 법인 모든 vCenter)
   const m = membership(db, [vc.corp_id]);
   const me = m.vms.find((v) => v.vcenter_id === vc.id && v.vm_key === key);
@@ -86,7 +92,7 @@ export function vmDetail(db, vc, key, at = Date.now()) {
 
   return {
     vm, vcenter: { id: vc.id, name: vc.name, corpId: vc.corp_id, corpCode: vc.corp_code, datacenterCode: vc.dc_code },
-    host: hostOut, cluster: clusterOut, datastores, dsKnown: dsKeys !== null,
+    host: hostOut, cluster: clusterOut, datastores, dsKnown: dsKeys !== null, networks,
     service: svc ? { id: svc.id, name: svc.name, key: svc.key, tier: svc.tier, tierText: TIERS[svc.tier] || '', pinned: !!me?.pinned } : null,
     role: { stem, label: roleLabel(stem) }, siblings, moreSiblings: Math.max(0, sibRows.length - MAX_SIBLINGS), checks,
     changes: vmChanges(db, vc.id, key, at, { limit: 30 }),

@@ -867,6 +867,11 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
 - 업링크 수와 질문(#167): `nics.js` `nicList`(받은 지 60분 안, 나쁜 것 먼저, key down|speed|single)·`nicCounts`(bad·warn) — 컴퓨팅 요약 `nicIssues`(ESXi 카드 '업링크 N', 참고 '하나뿐' 은 세지 않음),
   아침 요약 컴퓨팅 줄, 주간 리포트 lifecycle `nicKnown`·`nicDown`·`nicIssues`·하이라이트·합계 `hostsNicIssues`. 질문 주제 `nics`('업링크 끊긴 호스트'·'NIC 속도 다른 ESXi'·'이중화 끊긴'·'업링크 하나뿐' —
   교체 계획 앞, '다운·끊긴·호스트·네트워크' 를 장비 상태·종류로 남기지 않음).
+- VM 네트워크(포트그룹, #168, 엣지 0.17.0 — VM `network` 참조를 같은 수집의 `Network`(표준·분산 포트그룹·NSX 네트워크 모두 그 하위 형) 이름으로 바꿔 `networks`):
+  중앙 `vms.nets`(정렬·중복 없는 이름 JSON 배열, 10개, 제어 문자 없는 80자 — 보내지 않았으면 null = 모름, 빈 배열 = 없음). VM 목록 `?net=`(정확히 같은 이름)·찾기 칸 조각 일치,
+  변경 기록 kind `network`(둘 다 알 때만). `vms/networks.js` `networkSummary` — 가상화 응답 `networks`(VM 많은 순, 모름 뺌, 켜졌는데 없음 `noneOn`) · `networkPeers` — VM 화면 '같은 네트워크 VM 수'.
+  화면: 가상화 '네트워크' 칩(누르면 VM 칸 비춤 + 옆 패널 걸린 서비스·호스트·VM — 포트그룹·VLAN 장애 영향), VM 화면 저장소 아래 '네트워크', VM 목록 'IP · 네트워크' 열.
+  VLAN ID·게스트 IP 여러 개는 아직 읽지 않습니다. 실제 vCenter 로는 시험하지 않았습니다(가짜 응답으로만).
 
 ## 서비스 (`server/src/service/`, 컴퓨팅 › 서비스 `#/compute/services`)
 
