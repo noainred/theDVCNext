@@ -101,6 +101,17 @@ test('GET /api/compute/changes — 기간·종류·하루 막대, 범위 밖·�
     // 잘못된 값
     assert.equal((await t.call(tok.krview, 'GET', '/api/compute/changes?days=5')).status, 400);
     assert.equal((await t.call(tok.krview, 'GET', '/api/compute/changes?cat=constructor')).status, 400);
+    // 주간 리포트 — 지난주 안에 같은 호스트 재부팅 3번 → 되풀이 재부팅 하이라이트·합계, 수는 그 주 것만
+    const { buildWeekly, weekStart } = await import('../src/report/weekly.js');
+    const start = weekStart(now) - 7 * 86400000;
+    for (let k = 0; k < REPEAT_BOOTS; k += 1) cc.run(kr.id, b, start + 2 * 86400000 + k * 6 * H, 'bootTime', `x${k}`, `x${k + 1}`);
+    const krCorp = t.db.prepare('SELECT * FROM corporations WHERE id = ?').get(kr.id);
+    const w = buildWeekly(t.db, [krCorp], start, now);
+    const wc = w.corporations[0].configChanges;
+    assert.deepEqual([wc.total, wc.byCat, wc.repeats], [REPEAT_BOOTS, { boot: REPEAT_BOOTS }, [{ name: 'esx-b', deviceId: b, n: REPEAT_BOOTS }]]);
+    assert.ok(w.corporations[0].highlights.some((h) => h.tone === 'warn' && h.text.startsWith(`같은 호스트가 되풀이해 재부팅했습니다: esx-b(${REPEAT_BOOTS}번)`)));
+    assert.deepEqual([w.totals.configChanges, w.totals.hostsRebootLoop], [REPEAT_BOOTS, 1]);
+    t.db.prepare("DELETE FROM config_changes WHERE field = 'bootTime'").run();
     // 범위 — 다른 법인은 자기 것만, corpId 로 남의 법인은 404
     assert.deepEqual((await t.call(tok.usadmin, 'GET', '/api/compute/changes')).body.groups.map((g) => g.devices[0].name), ['us-esx']);
     assert.equal((await t.call(tok.usadmin, 'GET', `/api/compute/changes?corpId=${kr.id}`)).status, 404);

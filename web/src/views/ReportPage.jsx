@@ -104,7 +104,8 @@ function CorpSection({ c }) {
   const risks = [...c.risks.forecasts.map((f) => ({ k: `f${f.deviceId}${f.metric}`, ...f, what: `${M[f.metric] || f.metric} ${f.current}% → 임계 ${f.threshold}% 약 ${Math.round(f.daysToThreshold)}일(추정)` })),
     ...c.risks.hardware.map((h) => ({ k: `h${h.deviceId}`, ...h, what: `하드웨어 ${h.health === 'critical' ? '심각' : '경고'}` }))];
   const changes = Object.entries(c.changes);
-  const quiet = !c.events.topDown.length && !c.events.byKind.length && !c.incidents.top.length && !c.services.count && !c.lowestAvailability.length && !risks.length && !changes.length && !c.compute;
+  const cfg = c.configChanges; // 인프라 구성 변경(엣지가 관측 — vCenter·ESXi·서버), 그 주
+  const quiet = !c.events.topDown.length && !c.events.byKind.length && !c.incidents.top.length && !c.services.count && !c.lowestAvailability.length && !risks.length && !changes.length && !c.compute && !cfg?.total;
   return (
     <Card title={<><a href={`#/corps/${c.corpId}`}>{c.corpCode}</a> · {c.corpName} <span className="muted small">장비 {c.devices}대</span></>}>
       <ul className="facts">
@@ -174,9 +175,16 @@ function CorpSection({ c }) {
         </div>}
         {c.compute && <ComputeFacts c={c} />}
         {c.hardware && <HardwareFacts c={c} />}
-        {changes.length > 0 && <div>
+        {(changes.length > 0 || cfg?.total > 0) && <div>
           <h4 className="subh">이번 주 변경</h4>
-          <ul className="facts">{changes.map(([k, n]) => <li key={k}>{CHANGE[k] || k} {n}건</li>)}</ul>
+          <ul className="facts">
+            {changes.map(([k, n]) => <li key={k}>{CHANGE[k] || k} {n}건</li>)}
+            {cfg?.total > 0 && <li>
+              <a href={`#/compute/servers?corpId=${c.corpId}&view=changes`}>인프라 구성 변경</a> {cfg.total}건 <span className="muted small">({cfg.cats.map((x) => `${x.label} ${x.n}`).join(' · ')})</span>
+              {cfg.upgrades.length > 0 && <div className="muted small">{cfg.upgrades.map((u, i) => <div key={i}>{u.label} {u.old ?? '—'} → {u.new ?? '—'} · {u.hosts}대</div>)}</div>}
+              {cfg.repeats.length > 0 && <div className="warn-fact small">되풀이 재부팅: {cfg.repeats.map((x) => `${x.name}(${x.n}번)`).join(', ')}</div>}
+            </li>}
+          </ul>
         </div>}
       </div>}
     </Card>
