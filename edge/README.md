@@ -117,6 +117,8 @@ CENTRAL_URL=https://dvc.example.com AGENT_TOKEN=dvce_xxx node edge/agent.js
 - **VM 메모리 회수·디스크 통합·관리 연결**(엣지 0.19.0): 같은 VM 목록 호출에 `summary.quickStats.balloonedMemory`·`swappedMemory`(MB, 켜진 VM 만 `balloonMb`·`swapMb`),
   `runtime.consolidationNeeded`(`consolidate`), `runtime.connectionState`(`conn` — connected·disconnected·orphaned·inaccessible·invalid)를 더 읽습니다.
   벌룬·스왑 값은 VM 목록 해시에서 빼 조금씩 바뀔 때마다 다시 보내지 않습니다(1시간마다 다시 보낼 때 실림). 실제 vCenter 로는 시험하지 않았습니다(가짜 응답으로만).
+- **VM 자원 제한**(엣지 0.24.0): 같은 VM 목록 호출에 `resourceConfig.memoryAllocation.limit`(MB → `memLimitMb`)·`resourceConfig.cpuAllocation.limit`(MHz → `cpuLimitMhz`)을
+  더 읽습니다(-1 = 제한 없음, 못 읽으면 싣지 않음). 제한은 VM 목록 해시에 들어가 바꾸면 다음 회차에 다시 보냅니다. 실제 vCenter 로는 시험하지 않았습니다(가짜 응답으로만).
 
 - **유지보수 모드**(엣지 0.7.0): ESXi 호스트 장비 보고에 `vcMaintenance`(vCenter `runtime.inMaintenanceMode`, 참/거짓)를 싣습니다. 못 읽은 호스트는 싣지 않습니다.
   중앙은 유지보수 모드인 동안 그 호스트의 알림을 보내지 않고(설정으로 끔), 오래 유지보수 모드인 호스트를 용량 화면에 보입니다. 따로 켤 설정은 없습니다.

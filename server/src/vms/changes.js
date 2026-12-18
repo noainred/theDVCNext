@@ -2,7 +2,7 @@
 //
 //   종류: added(새로 보임 — 만들었거나 다른 vCenter 에서 옮겨 옴) · removed(목록에서 빠짐 — 지웠거나 옮겼거나 인벤토리에서 뺌) · power(전원) ·
 //         host(놓인 호스트 — vMotion·DRS·HA 재시작) · cpu · mem · name(이름) · storage(쓰는 데이터스토어 — Storage vMotion·디스크 추가)
-//         · network(붙은 포트그룹 — 엣지 0.17.0+, 이름 JSON 배열).
+//         · network(붙은 포트그룹 — 엣지 0.17.0+, 이름 JSON 배열) · limit(자원 제한 — 엣지 0.24.0+, '메모리MB/CPUMHz' 글, -1 = 없음).
 //   시각: at = 바뀐 것을 안 때(그 목록을 받은 때), since = 앞 목록을 받은 때 — 실제로 바뀐 때는 그 사이 어딘가(엣지는 바뀔 때·1시간마다 보낸다).
 //   못 읽은 값(null)은 바뀐 것으로 보지 않는다. vCenter 의 첫 목록은 기준이라 '새로 보임' 을 남기지 않는다.
 //   목록이 상한(MAX_VMS)에 닿아 잘렸으면 '빠짐' 을 남기지 않는다(잘린 것이 지워진 것으로 보이지 않게). 한 번에 MAX_PER_SYNC 줄까지, 넘으면 한 줄로 요약(kind many).
@@ -11,9 +11,10 @@ const DAY = 86400000;
 export const KEEP_DAYS = 90;
 export const MAX_PER_SYNC = 500;
 export const KINDS = Object.freeze({
-  added: '새로 보임', removed: '목록에서 빠짐', power: '전원', host: '호스트 이동', cpu: 'vCPU', mem: '메모리', name: '이름', storage: '데이터스토어', network: '네트워크', many: '한꺼번에 많이 바뀜',
+  added: '새로 보임', removed: '목록에서 빠짐', power: '전원', host: '호스트 이동', cpu: 'vCPU', mem: '메모리', name: '이름', storage: '데이터스토어', network: '네트워크', limit: '자원 제한', many: '한꺼번에 많이 바뀜',
 });
 
+const limitKey = (mem, cpu) => (mem === null || mem === undefined || cpu === null || cpu === undefined ? null : `${mem}/${cpu}`);
 const dsSet = (s) => (s === null || s === undefined ? null : s.split(' ').filter(Boolean).sort().join(' '));
 
 /**
@@ -38,6 +39,9 @@ export function diffVms(prev, items, { first = false, truncated = false } = {}) 
     if (a !== null && b !== null && a !== b) push('storage', a, b);
     // 네트워크 — 둘 다 알 때만(nets 는 정렬된 JSON 배열 글이라 글 비교로 충분)
     if (p.nets !== null && p.nets !== undefined && v.nets !== null && v.nets !== undefined && p.nets !== v.nets) push('network', p.nets, v.nets);
+    // 자원 제한 — 둘 다 알 때만(옛 엣지 → 0.24.0 처음 받은 값은 바뀐 것이 아니다)
+    const la = limitKey(p.mem_limit_mb, p.cpu_limit_mhz); const lb = limitKey(v.memLimitMb, v.cpuLimitMhz);
+    if (la !== null && lb !== null && la !== lb) push('limit', la, lb);
   }
   if (!truncated) for (const [key, p] of prev) if (!seen.has(key)) out.push({ key, name: p.name, kind: 'removed', before: p.host_name, after: null });
   return out;

@@ -755,7 +755,9 @@ const VM_PATHS = ['name', 'runtime.powerState', 'runtime.host', 'summary.config.
   'summary.config.guestFullName', 'summary.config.instanceUuid', 'summary.guest.ipAddress', 'summary.guest.toolsRunningStatus', 'summary.guest.toolsVersionStatus2',
   'summary.storage.committed', 'summary.overallStatus', 'snapshot', 'datastore', 'summary.quickStats.overallCpuUsage', 'summary.quickStats.guestMemoryUsage', 'network',
   // 0.19.0+: 메모리 회수(벌룬·호스트 스왑 MB, 켜진 VM) · 디스크 통합 필요 · 관리 연결 상태(connected·disconnected·orphaned·inaccessible·invalid)
-  'summary.quickStats.balloonedMemory', 'summary.quickStats.swappedMemory', 'runtime.consolidationNeeded', 'runtime.connectionState'];
+  'summary.quickStats.balloonedMemory', 'summary.quickStats.swappedMemory', 'runtime.consolidationNeeded', 'runtime.connectionState',
+  // 0.24.0+: 자원 제한(limit) — 메모리 MB·CPU MHz, -1 = 제한 없음. 설정 메모리보다 낮은 메모리 제한은 그 위를 벌룬·스왑으로 회수한다(VMware 성능 모범 사례: 제한은 피함).
+  'resourceConfig.memoryAllocation.limit', 'resourceConfig.cpuAllocation.limit'];
 const specsFor = ({ vms = true } = {}) => [
   { type: 'HostSystem', paths: HOST_PATHS },
   { type: 'VirtualMachine', paths: vms ? VM_PATHS : ['runtime.powerState', 'summary.config.template'] },
@@ -865,6 +867,8 @@ export function vmOf(o, hostName, coreMhz = null, netName = null) {
   const swapMb = on ? num(p['summary.quickStats.swappedMemory']) : null;
   const consolidate = bool(p['runtime.consolidationNeeded']);
   const conn = s128(p['runtime.connectionState']);
+  const memLimitMb = num(p['resourceConfig.memoryAllocation.limit']);
+  const cpuLimitMhz = num(p['resourceConfig.cpuAllocation.limit']);
   const times = (p['snapshot.createTimes'] || []).map((x) => Date.parse(x)).filter(Number.isFinite);
   const committed = num(p['summary.storage.committed']);
   return {
@@ -882,6 +886,7 @@ export function vmOf(o, hostName, coreMhz = null, netName = null) {
     ...(cpuPct !== null ? { cpuPct } : {}), ...(memPct !== null ? { memPct } : {}),
     ...(balloonMb !== null ? { balloonMb } : {}), ...(swapMb !== null ? { swapMb } : {}),
     ...(consolidate !== null ? { consolidate } : {}), ...(conn ? { conn } : {}),
+    ...(memLimitMb !== null ? { memLimitMb } : {}), ...(cpuLimitMhz !== null ? { cpuLimitMhz } : {}),
   };
 }
 

@@ -987,6 +987,8 @@ function migrate(db) {
   if (!has('vms', 'nets')) db.exec('ALTER TABLE vms ADD COLUMN nets TEXT');
   // 메모리 회수(벌룬·스왑 MB, 켜진 VM)·디스크 통합 필요·관리 연결 상태 — 엣지 0.19.0+(vms/vms.js 점검 항목 memReclaim·consolidate·conn)
   if (!has('vms', 'balloon_mb')) db.exec('ALTER TABLE vms ADD COLUMN balloon_mb INTEGER; ALTER TABLE vms ADD COLUMN swap_mb INTEGER; ALTER TABLE vms ADD COLUMN consolidate INTEGER; ALTER TABLE vms ADD COLUMN conn TEXT;');
+  // 자원 제한(limit) — 메모리 MB·CPU MHz, -1 = 없음 — 엣지 0.24.0+(vms/vms.js 점검 항목 limit)
+  if (!has('vms', 'mem_limit_mb')) db.exec('ALTER TABLE vms ADD COLUMN mem_limit_mb INTEGER; ALTER TABLE vms ADD COLUMN cpu_limit_mhz INTEGER;');
   // 서비스 알림 — off · bad(문제일 때) · warn(주의부터). alert_open_at = 알림을 연 시각(닫으면 null — 재시작해도 다시 열지 않게).
   if (!has('services', 'alert_level')) db.exec("ALTER TABLE services ADD COLUMN alert_level TEXT NOT NULL DEFAULT 'off'");
   if (!has('services', 'alert_open_at')) db.exec('ALTER TABLE services ADD COLUMN alert_open_at INTEGER');

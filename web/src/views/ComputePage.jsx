@@ -19,7 +19,7 @@ import RefreshPlan from '../components/RefreshPlan.jsx';
 // 판정은 서버(compute.js)가 각 모듈 결과로 낸 것을 그대로 보인다.
 
 const mbText = (mb) => (mb >= 1024 ? `${Math.round(mb / 102.4) / 10}GB` : `${mb}MB`);
-const FLAG_LABEL = { snapshot: '오래된 스냅숏', tools: 'Tools 꺼짐·없음', toolsOld: 'Tools 업그레이드 필요', offLong: '오래 꺼짐', alarm: 'vCenter 경보', memReclaim: '메모리 회수 중', consolidate: '디스크 통합 필요', conn: '관리 연결 이상', osEol: '지원 끝난 OS', osEolSoon: 'OS 지원 곧 끝남' };
+const FLAG_LABEL = { snapshot: '오래된 스냅숏', tools: 'Tools 꺼짐·없음', toolsOld: 'Tools 업그레이드 필요', offLong: '오래 꺼짐', alarm: 'vCenter 경보', memReclaim: '메모리 회수 중', consolidate: '디스크 통합 필요', conn: '관리 연결 이상', limit: '자원 제한', osEol: '지원 끝난 OS', osEolSoon: 'OS 지원 곧 끝남' };
 const PART_LABEL = [['psu', '전원'], ['temp', '온도'], ['fan', '팬'], ['disk', '디스크'], ['memory', 'DIMM']];
 const DAY = 86400000;
 // 'VM 색: 서비스' — 칸은 어느 색끼리도 이웃하므로(모든 쌍 비교) 색맹 구분이 보장되는 앞 세 자리만 쓴다(데이터 시각화 기준 팔레트 1~3).
@@ -484,6 +484,13 @@ function DatastoreStrip({ list, pct, focus, onFocus }) {
 }
 
 const NET_SHOW = 12;
+/** VM 자원 제한(엣지 0.24.0+, 서버 vms.js limitOf) — -1 = 없음. 메모리 제한이 설정 메모리 이상이면 실제로 걸리지 않으므로 회색. */
+function LimitText({ vm }) {
+  const mem = vm.memLimitMb === null ? '메모리 모름' : vm.memLimitMb < 0 ? '메모리 없음' : `메모리 ${gb(vm.memLimitMb)}`;
+  const cpu = vm.cpuLimitMhz === null ? 'CPU 모름' : vm.cpuLimitMhz < 0 ? 'CPU 없음' : `CPU ${n0(vm.cpuLimitMhz)} MHz`;
+  return vm.limit ? <span className="warn-text-inline" title="제한(limit)은 호스트에 여유가 있어도 그 위를 쓰지 못하게 합니다 — 메모리는 벌룬·스왑, CPU 는 준비 대기">{mem} · {cpu}</span>
+    : <span className="muted">{mem} · {cpu}</span>;
+}
 /** 네트워크 하나의 VLAN 번호 하나(태그 VLAN 1~4094) — 트렁크·PVLAN·태그 없음·호스트마다 다름은 null(VLAN 으로 VM 찾기 링크를 내지 않음) */
 const vlanOf = (x) => {
   if (x?.dvpg) return x.dvpg.vlan?.type === 'vlan' && x.dvpg.vlan.id > 0 ? x.dvpg.vlan.id : null;
@@ -1025,6 +1032,7 @@ function VmPage({ vcId, vmKey }) {
           <h3 style={{ marginTop: 0 }}>구성</h3>
           <dl className="cmp-dl">
             <dt>vCPU·메모리</dt><dd>{vm.cpu ?? '—'} vCPU · {gb(vm.memMb)}{(vm.balloonMb > 0 || vm.swapMb > 0) && <div className="small warn-text-inline" title="호스트가 회수 중인 메모리(엣지 0.19.0+, VM 목록을 받을 때의 값)">회수 중 — {[vm.balloonMb > 0 && `벌룬 ${mbText(vm.balloonMb)}`, vm.swapMb > 0 && `호스트 스왑 ${mbText(vm.swapMb)}`].filter(Boolean).join(' · ')}</div>}</dd>
+            {(vm.memLimitMb !== null || vm.cpuLimitMhz !== null) && <><dt>자원 제한</dt><dd><LimitText vm={vm} /></dd></>}
             <dt>게스트 OS</dt><dd>{vm.guestOs || '—'}{vm.guestOs && <div className={`small ${vm.osLife?.state === 'ended' ? 'warn-text-inline' : 'muted'}`}>{osLifeText(vm.osLife) || '판을 적지 않은 이름 — 지원 종료일을 판정하지 않음'}</div>}</dd>
             <dt>IP</dt><dd>{vm.ip || '—'}</dd>
             <dt>VMware Tools</dt><dd>{TOOLS_RUN[vm.tools] || vm.tools || '—'}{vm.toolsVersion ? ` · ${TOOLS_VER[vm.toolsVersion] || vm.toolsVersion}` : ''}</dd>

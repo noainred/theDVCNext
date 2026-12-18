@@ -16,6 +16,7 @@ import { hostNicsOf, NIC_STALE_MIN } from '../hostnet/nics.js';
 
 const DAY = 86400000;
 const r1 = (v) => Math.round(v * 10) / 10;
+const gbText = (mb) => (mb >= 1024 ? `${Math.round(mb / 102.4) / 10} GB` : `${mb} MB`);
 const pct = (used, total) => (typeof used === 'number' && typeof total === 'number' && total > 0 ? r1((used / total) * 100) : null);
 const FLAG_TEXT = { snapshot: '오래된 스냅숏이 남아 있습니다', tools: 'VMware Tools 가 꺼져 있거나 없습니다', toolsOld: 'VMware Tools 업그레이드가 필요합니다', offLong: '오래 꺼져 있습니다(포탈이 본 때부터)' };
 const MAX_SIBLINGS = 50;
@@ -25,7 +26,7 @@ export function vmDetail(db, vc, key, at = Date.now()) {
   const r = db.prepare('SELECT * FROM vms WHERE vcenter_id = ? AND vm_key = ?').get(vc.id, key);
   if (!r) return null;
   const osLife = guestOsLife(r.guest_os, at);
-  const vm = { ...vmCell(r, at), toolsVersion: r.tools_version, committedGb: r.committed_gb, firstSeenAt: r.first_seen_at, updatedAt: r.updated_at, osLife,
+  const vm = { ...vmCell(r, at), memLimitMb: r.mem_limit_mb ?? null, cpuLimitMhz: r.cpu_limit_mhz ?? null, toolsVersion: r.tools_version, committedGb: r.committed_gb, firstSeenAt: r.first_seen_at, updatedAt: r.updated_at, osLife,
     // 디스크 통합 필요(참·거짓) · 관리 연결 상태 — 엣지 0.19.0+, 모르면 null
     consolidate: r.consolidate === 1 ? true : r.consolidate === 0 ? false : null, conn: r.conn ?? null };
   const checks = [];
@@ -104,10 +105,20 @@ export function vmDetail(db, vc, key, at = Date.now()) {
   if (vm.flags.includes('memReclaim')) {
     const parts = [vm.balloonMb ? `벌룬 ${vm.balloonMb} MB` : '', vm.swapMb ? `호스트 스왑 ${vm.swapMb} MB` : ''].filter(Boolean).join(' · ');
     const hp = hostOut?.memPct;
-    const why = hp !== null && hp !== undefined && hp < RECLAIM_HOST_PCT
+    const capped = vm.limit?.memMb !== null && vm.limit?.memMb !== undefined;
+    const why = capped ? `메모리 제한(limit) ${gbText(vm.limit.memMb)} 이 설정 메모리 ${gbText(r.mem_mb)} 보다 낮습니다 — 호스트에 여유가 있어도 그 위는 회수됩니다. VM 설정 › 리소스에서 제한을 풀거나 올리세요`
+      : hp !== null && hp !== undefined && hp < RECLAIM_HOST_PCT && r.mem_limit_mb === -1 ? `호스트 메모리 사용은 ${hp}% 이고 메모리 제한도 없습니다 — 지나간 압박에서 남은 스왑일 가능성이 큽니다`
+      : hp !== null && hp !== undefined && hp < RECLAIM_HOST_PCT
       ? `호스트 메모리 사용은 ${hp}% 라 호스트 부족보다는 이 VM 의 메모리 제한(limit)이나 지나간 압박에서 남은 스왑일 수 있습니다 — VM 설정의 메모리 제한을 확인하세요`
       : `호스트 메모리가 모자란 신호입니다${hp !== null && hp !== undefined ? `(호스트 사용 ${hp}%)` : ''} — 다른 호스트로 옮기거나 호스트 메모리를 늘리세요`;
     add('warn', `호스트가 이 VM 의 메모리를 회수하고 있습니다(${parts}) — ${why}. 스왑된 메모리는 그 페이지를 다시 쓰거나 vMotion 할 때까지 남습니다.`);
+  }
+  // 자원 제한(엣지 0.24.0+) — 판정은 vms.js limitOf. CPU 는 호스트 코어 MHz 를 알면 vCPU 최대치에 견준다.
+  if (vm.limit?.memMb !== null && vm.limit?.memMb !== undefined && !vm.flags.includes('memReclaim')) add('warn', `메모리 제한(limit) ${gbText(vm.limit.memMb)} — 설정 메모리 ${gbText(r.mem_mb)} 중 넘는 만큼은 호스트에 여유가 있어도 벌룬·스왑으로 회수됩니다. 일부러 건 것이 아니면 VM 설정 › 리소스에서 푸세요.`);
+  if (vm.limit?.cpuMhz !== null && vm.limit?.cpuMhz !== undefined) {
+    const coreMhz = host && host.cores > 0 && host.cpuTotal > 0 ? host.cpuTotal / host.cores : null;
+    const max = coreMhz && r.cpu ? Math.round(coreMhz * r.cpu) : null;
+    add('warn', `CPU 제한(limit) ${vm.limit.cpuMhz.toLocaleString('en-US')} MHz${max ? ` — vCPU ${r.cpu}개 최대(약 ${max.toLocaleString('en-US')} MHz)의 ${Math.round((vm.limit.cpuMhz / max) * 100)}%` : ''}. 넘으면 CPU 준비(ready) 대기가 늘어납니다 — 일부러 건 것이 아니면 푸세요.`);
   }
   if (vm.flags.includes('consolidate')) add('warn', '디스크 통합이 필요합니다 — 스냅숏을 지웠는데 델타 디스크가 합쳐지지 않았습니다. vSphere Client 에서 스냅숏 › 통합(Consolidate)을 실행하세요(포탈은 실행하지 않음).');
   // 게스트 OS 수명(guestOs.js — 판을 적은 이름만). 유상 연장 지원은 포탈이 알 수 없어 문구로 남긴다.
