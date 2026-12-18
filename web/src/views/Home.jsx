@@ -3,14 +3,17 @@ import { get, fmtTime } from '../api.js';
 import Table from '../components/Table.jsx';
 import { ErrorBox, Card, Stat } from '../components/ui.jsx';
 import { HealthBar, ago } from '../components/health.jsx';
+import EventsTable from '../components/EventsTable.jsx';
 
 const n = (v, tone) => (v ? <span className={`badge ${tone}`}>{v}</span> : <span className="muted">0</span>);
 
 /** 현황 — 중앙은 전 법인, 법인 사용자는 소속 법인. 숫자 하나하나가 법인 화면으로 이어진다. */
 export default function Home({ me }) {
   const [data, setData] = useState(null);
+  const [events, setEvents] = useState([]);
   const [error, setError] = useState(null);
-  const load = () => get('/api/overview').then((d) => { setData(d); setError(null); }, setError);
+  const load = () => Promise.all([get('/api/overview'), get('/api/events?open=1&limit=200')])
+    .then(([d, ev]) => { setData(d); setEvents(ev); setError(null); }, setError);
   useEffect(() => { load(); }, []);
   const central = me.globalRole !== 'none';
   if (error) return <ErrorBox error={error} />;
@@ -30,12 +33,18 @@ export default function Home({ me }) {
         <Stat label="데이터센터" value={t.datacenters} />
         <Stat label="vCenter" value={t.vcenters} />
         <Stat label="장비" value={t.devices} />
+        <Stat label="열린 이벤트" value={t.openEvents} tone={t.openEvents ? 'bad' : ''} />
         <Stat label="장애" value={t.down} tone={t.down ? 'bad' : ''} />
         <Stat label="보고 끊김" value={t.stale} tone={t.stale ? 'warn' : ''} />
         <Stat label="임계치 초과" value={t.breaching} tone={t.breaching ? 'warn' : ''} />
         <Stat label="정책 위반 장비" value={t.violatingDevices} tone={t.violatingDevices ? 'warn' : ''} />
         <Stat label="엣지 온라인" value={`${t.agentsOnline}/${t.agents}`} tone={t.agentsOnline < t.agents ? 'warn' : ''} />
       </div>
+      {events.length > 0 && (
+        <Card title={`열린 이벤트 ${events.length}건`}>
+          <EventsTable rows={events} showCorp limit={20} canAck={(e) => me.memberships.some((m) => m.corpId === e.corpId && m.role !== 'corp_viewer')} onChange={load} />
+        </Card>
+      )}
       <Card title="법인별 상태">
         <Table
           rows={data.corporations}

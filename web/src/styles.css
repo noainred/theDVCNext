@@ -21,7 +21,7 @@ input, select, textarea { font: inherit; border: 1px solid #c4ccd6; border-radiu
 .card header { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
 .card h3 { margin: 0; font-size: 15px; }
 .actions { display: flex; gap: 6px; flex-wrap: wrap; }
-.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 12px; margin-bottom: 16px; }
 .stat { background: #fff; border: 1px solid #e3e8ef; border-radius: 10px; padding: 12px 14px; }
 .stat .v { font-size: 24px; font-weight: 700; }
 .stat .l { color: #6b7280; font-size: 12px; }

@@ -7,6 +7,7 @@ import { openDb } from './db.js';
 import { createApp } from './app.js';
 import { ensureInitialAdmin } from './bootstrap.js';
 import { pruneSessions } from './auth/session.js';
+import { sweepStale, pruneEvents } from './edge/events.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dbFile = process.env.DB_FILE || path.resolve(here, '../data/dvc.db');
@@ -18,6 +19,14 @@ const app = createApp(db, {
   secureCookie: process.env.SECURE_COOKIE === '1',
 });
 setInterval(() => pruneSessions(db), 10 * 60 * 1000).unref();
+// 보고 끊김 점검 1분마다, 오래된 이벤트 정리는 60번에 한 번(기동 첫 틱에는 하지 않는다).
+let tick = 0;
+setInterval(() => {
+  try {
+    sweepStale(db);
+    if ((++tick % 60) === 0) pruneEvents(db);
+  } catch (e) { console.error('[events] 점검 실패:', e.message); }
+}, 60 * 1000).unref();
 
 const port = Number(process.env.PORT) || 8080;
 app.listen(port, () => console.log(`[server] http://localhost:${port}  (db: ${dbFile})`));

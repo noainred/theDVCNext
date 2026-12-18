@@ -39,6 +39,8 @@ test('미리 검사(dryRun)는 아무것도 쓰지 않고, 본 실행은 생성�
   assert.equal(list[0].owner, '홍길동');
   assert.equal(list[0].serial, 'S1');
   assert.equal(list[0].type, 'server');
+  const detail = (await t.call(tok.krop, 'GET', `/api/corps/${s.kr.id}/devices/${list[0].id}`)).body;
+  assert.deepEqual(detail.history.map((h) => h.action), ['device.update', 'device.create']); // CSV 로 들어와도 장비별 기록
 });
 
 test('한 줄이라도 오류면 전부 저장하지 않는다(줄 번호와 사유 보고)', async () => {
