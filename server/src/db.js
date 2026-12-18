@@ -273,6 +273,30 @@ CREATE TABLE IF NOT EXISTS downtime_schedules (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_downtime_schedules_corp ON downtime_schedules(corp_id);
+-- 당번(on-call) 순번 — 법인마다 하나. members 는 순서대로 쉼표로 이은 사용자 id. anchor_date(현지 YYYY-MM-DD)의 handoff_minute 에 첫 사람이 시작.
+CREATE TABLE IF NOT EXISTS oncall_rotations (
+  corp_id INTEGER PRIMARY KEY REFERENCES corporations(id) ON DELETE CASCADE,
+  members TEXT NOT NULL,
+  shift_days INTEGER NOT NULL,
+  handoff_minute INTEGER NOT NULL,
+  timezone TEXT NOT NULL,
+  anchor_date TEXT NOT NULL,
+  auto_assign INTEGER NOT NULL DEFAULT 1,
+  updated_by TEXT NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL
+);
+-- 당번 대신 서기(휴가·교대) — 기간 동안 순번보다 우선.
+CREATE TABLE IF NOT EXISTS oncall_overrides (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  corp_id INTEGER NOT NULL REFERENCES corporations(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  starts_at INTEGER NOT NULL,
+  ends_at INTEGER NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_oncall_overrides_corp ON oncall_overrides(corp_id, ends_at);
 CREATE INDEX IF NOT EXISTS idx_events_device ON events(device_id, ended_at);
 CREATE INDEX IF NOT EXISTS idx_events_corp ON events(corp_id, started_at);
 CREATE INDEX IF NOT EXISTS idx_events_ended ON events(ended_at);
