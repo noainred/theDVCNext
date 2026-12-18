@@ -84,12 +84,15 @@ export function vmChanges(db, vcenterId, key, at = Date.now(), { days = KEEP_DAY
 }
 
 /**
- * 범위 안 기록 — corpIds(볼 수 있는 법인) · 선택: vcenterId · kind · q(이름 조각) · days(1·7·30·90). 최근 먼저 limit 줄과 종류별 수(같은 조건, kind 는 빼고).
+ * 범위 안 기록 — corpIds(볼 수 있는 법인) · 선택: vcenterId · datacenterIds(vCenter 장비의 데이터센터) · kind · q(이름 조각) ·
+ * days(1·7·30·90) 또는 since·until(ms, 질문 칸의 '어제' 등). 최근 먼저 limit 줄과 종류별 수(같은 조건, kind 는 빼고).
  */
-export function listVmChanges(db, corpIds, { days = 7, kind = null, q = null, vcenterId = null, limit = 200 } = {}, at = Date.now()) {
+export function listVmChanges(db, corpIds, { days = 7, since = null, until = null, kind = null, q = null, vcenterId = null, datacenterIds = null, limit = 200 } = {}, at = Date.now()) {
   const where = ['corp_id IN (SELECT value FROM json_each(?))', 'at >= ?'];
-  const args = [JSON.stringify(corpIds), at - days * DAY];
+  const args = [JSON.stringify(corpIds), since ?? at - days * DAY];
+  if (until) { where.push('at < ?'); args.push(until); }
   if (vcenterId) { where.push('vcenter_id = ?'); args.push(vcenterId); }
+  if (datacenterIds?.length) { where.push('vcenter_id IN (SELECT id FROM devices WHERE datacenter_id IN (SELECT value FROM json_each(?)))'); args.push(JSON.stringify(datacenterIds)); }
   if (q) { where.push("name LIKE ? ESCAPE '\\'"); args.push(`%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`); }
   const counts = Object.fromEntries(db.prepare(`SELECT kind, COUNT(*) AS n FROM vm_changes WHERE ${where.join(' AND ')} GROUP BY kind`).all(...args).map((r) => [r.kind, r.n]));
   if (kind) { where.push('kind = ?'); args.push(kind); }
