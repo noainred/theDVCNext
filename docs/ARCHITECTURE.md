@@ -744,6 +744,7 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
   목록 응답 `slo`(카드 한 줄) · 상세 `slo.daily`(KST 일별) · `GET /api/services/slos?corpId=`(목표 있는 서비스만, 구성원 판정 없이 가볍게) → SLO 화면 '서비스 SLO'·현황 SLO 카드·질문 '서비스 SLO'(SLO 주제에서 서비스 것만).
   한계: 점검 시간의 '문제' 도 셉니다(장비 SLO 와 같음). 저장 없이 조회 때 계산합니다.
   알림(`refreshServiceSloStates`, 장비 SLO 와 같은 5분 틱): 판정이 바뀌면 `services.slo_status·slo_since` 에 적고 `sloTransition` 규칙대로 종류 `slo` 채널에 보냅니다(`[SLO 목표 미달] KR 서비스 ERP …`, json `slo.serviceId`, 링크는 서비스 상세). 목표·기간을 바꾸면 상태를 비워 처음 판정으로 봅니다.
+  주간 리포트: 법인마다 '서비스 가용률'(그 주·지난주·문제 시간·목표 미달, `serviceAvailabilityIn` — 같은 규칙, 문제 시간 긴 순 10개)과 하이라이트('서비스 가용률 목표 미달: …'), 합계 `servicesBelowTarget`·`servicesWithProblem`. 상태 기록 보관(30일)을 넘는 주는 '—'.
 - 몰림 풀기 제안(`service/spread.js`, 상세 응답 `spread`): 같은 역할의 켜진 VM 이 모두 한 호스트에 있으면 같은 클러스터의 일하는 호스트(연결됨·유지보수 아님·장애/보고 끊김 아님)로 나누는 안을 냅니다.
   옮긴 뒤 메모리 ≤ 90%(VM 설정 메모리로 보수적으로), 덜 받은 호스트 → 여유 큰 순, 원래 호스트에 1대 남김. CPU 는 보지 않습니다. DRS 꺼짐·수동/부분 자동이면 그 사실을 적습니다.
   PowerCLI 초안(`Move-VM` · `New-DrsRule -KeepTogether $false`)은 복사용 — 포탈은 vCenter 에 아무것도 보내지 않습니다. 이름에 따옴표·와일드카드·제어 문자가 있으면 그 줄은 만들지 않고(Get-VM -Name 이 와일드카드를 해석), 주석 줄의 이름은 제어 문자를 지웁니다.

@@ -3,12 +3,14 @@
 // 가용률 = 정상 /(정상 + 장애) 보고 수(1시간 롤업 — '모름'·보고 없음은 분모에 넣지 않는다). 롤업 보관(35일)을 넘는 주는 null('자료 없음').
 // 장애 시간 = 장애(down) 이벤트가 그 주 안에 걸친 시간의 합(장비별, 겹침 없음 — 장비당 down 은 한 번에 하나만 열린다).
 // 대응 지표 = 그 주에 열린 이벤트(무음·인증서 제외)의 확인까지·복구까지 걸린 시간(중앙값·평균). 확인 안 됨·안 닫힘은 표본에서 빼고 따로 센다.
+// 서비스 가용률 = 서비스 상태 기록(5분 판정)으로 정상·주의 = 가용, 문제 = 불가, 기록 없음 뺌(서비스 SLO 와 같은 규칙). 기록 보관 30일.
 // 위험 장비 = 지금 시점의 용량 예측(30일 안 임계 도달) · 평소와 다름 · 하드웨어 경고/심각. 지난 주를 볼 때도 '지금' 값이다(화면에 밝힌다).
 import { evaluateDevice } from '../policy/engine.js';
 import { listPolicies, policiesForCorp } from '../policy/store.js';
 import { deviceOut } from '../routes/corps.js';
 import { analyzeIncident } from '../incident/incidents.js';
 import { KIND_LABEL } from '../edge/events.js';
+import { serviceAvailabilityIn } from '../service/slo.js';
 
 const METRIC_KO = { cpu: 'CPU', memory: '메모리', disk: '디스크' };
 const DAY = 86400000;
@@ -129,6 +131,24 @@ function risks(db, corpId) {
   return { forecasts, anomalies, hardware };
 }
 
+/** 서비스별 그 주 가용률 — 나쁜 순(문제 시간 긴 순 → 가용률 낮은 순). 목표가 있으면 목표 대비. */
+const MAX_SERVICES = 10;
+function serviceStats(db, corpId, from, to, prevFrom) {
+  const rows = db.prepare('SELECT id, name, tier, slo_target FROM services WHERE corp_id = ? ORDER BY tier, name').all(corpId);
+  if (!rows.length) return { count: 0, belowTarget: 0, withProblem: 0, rows: [], more: 0 };
+  const ids = rows.map((r) => r.id);
+  const now = serviceAvailabilityIn(db, ids, from, to);
+  const prev = serviceAvailabilityIn(db, ids, prevFrom, from);
+  const all = rows.map((r) => {
+    const x = now.get(r.id);
+    return {
+      id: r.id, name: r.name, tier: r.tier, target: r.slo_target ?? null, ...x, prevAvailability: prev.get(r.id).availability,
+      below: r.slo_target !== null && x.availability !== null && x.availability < r.slo_target,
+    };
+  }).sort((a, b) => b.badMinutes - a.badMinutes || (a.availability ?? 101) - (b.availability ?? 101) || a.tier - b.tier || a.name.localeCompare(b.name));
+  return { count: all.length, belowTarget: all.filter((x) => x.below).length, withProblem: all.filter((x) => x.badMinutes > 0).length, rows: all.slice(0, MAX_SERVICES), more: Math.max(0, all.length - MAX_SERVICES) };
+}
+
 function changes(db, corpId, from, to) {
   const rows = db.prepare("SELECT action, COUNT(*) n FROM audit_log WHERE corp_id = ? AND ts >= ? AND ts < ? AND action IN ('device.create', 'device.delete', 'device.update', 'device.bulk_update', 'device.import', 'device.fix_applied', 'downtime.create', 'event.note') GROUP BY action").all(corpId, from, to);
   return Object.fromEntries(rows.map((r) => [r.action, r.n]));
@@ -154,6 +174,10 @@ function highlights(c) {
     if (mt > pmt * 1.5 && mt - pmt >= 10) out.push({ tone: 'bad', text: `복구까지 걸린 시간(중앙값)이 지난주 ${pmt}분 → ${mt}분으로 늘었습니다.` });
     else if (pmt > mt * 1.5 && pmt - mt >= 10) out.push({ tone: 'good', text: `복구까지 걸린 시간(중앙값)이 지난주 ${pmt}분 → ${mt}분으로 줄었습니다.` });
   }
+  const sv = c.services.rows.filter((x) => x.below);
+  if (sv.length) out.push({ tone: 'bad', text: `서비스 가용률 목표 미달: ${sv.slice(0, 3).map((x) => `${x.name} ${x.availability}%(목표 ${x.target}%)`).join(', ')}${sv.length > 3 ? ` 외 ${sv.length - 3}개` : ''}.` });
+  const worst = c.services.rows[0];
+  if (worst && worst.badMinutes >= 30 && !worst.below) out.push({ tone: 'warn', text: `서비스 '문제' 시간이 가장 길었던 것: ${worst.name} ${worst.badMinutes}분.` });
   if (c.risks.forecasts.length) out.push({ tone: 'warn', text: `30일 안에 임계에 닿을 것으로 보이는 지표 ${c.risks.forecasts.length}건(추정) — 가장 빠른 것: ${c.risks.forecasts[0].name} ${METRIC_KO[c.risks.forecasts[0].metric] || c.risks.forecasts[0].metric} 약 ${Math.round(c.risks.forecasts[0].daysToThreshold)}일.` });
   if (c.risks.hardware.length) out.push({ tone: 'warn', text: `하드웨어 경고·심각 장비 ${c.risks.hardware.length}대.` });
   if (c.policy.violatingDevices) out.push({ tone: '', text: `정책 위반 장비 ${c.policy.violatingDevices}대 — 법인 › 정책의 수정 제안을 확인하세요.` });
@@ -180,6 +204,7 @@ export function buildWeekly(db, corps, start, at = Date.now()) {
       policy: { violatingDevices: violating },
       changes: changes(db, c.id, start, to),
       response: responseStats(db, c.id, start, to),
+      services: serviceStats(db, c.id, start, to, start - WEEK),
       prev: null,
     };
     const pe = eventStats(db, c.id, start - WEEK, start);
@@ -204,6 +229,7 @@ export function buildWeekly(db, corps, start, at = Date.now()) {
       corporations: out.length, devices: sum((c) => c.devices), availability: up + down ? r3((100 * up) / (up + down)) : null,
       eventsOpened: sum((c) => c.events.opened), downMinutes: sum((c) => c.events.downMinutes), incidents: sum((c) => c.incidents.count),
       response,
+      servicesBelowTarget: sum((c) => c.services.belowTarget), servicesWithProblem: sum((c) => c.services.withProblem),
       riskForecasts: sum((c) => c.risks.forecasts.length), hardware: sum((c) => c.risks.hardware.length), violatingDevices: sum((c) => c.policy.violatingDevices),
     },
     corporations: out,
