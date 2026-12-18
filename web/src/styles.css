@@ -136,3 +136,15 @@ td .chips { flex-wrap: nowrap; }
 .hyp li { margin: 2px 0; }
 .subh { margin: 14px 0 6px; font-size: 13px; color: #374151; }
 .warn-text { color: #b54708; font-size: 12px; margin-top: 2px; }
+.askbox { margin: 0 12px; }
+.askbox input { width: 300px; background: #1f2937; border: 1px solid #374151; color: #f3f4f6; border-radius: 6px; padding: 6px 10px; font-size: 13px; }
+.askbox input::placeholder { color: #9ca3af; }
+.asklarge .askbox { margin: 0 0 10px; }
+.asklarge .askbox input { width: 100%; max-width: 720px; background: #fff; color: #111827; border-color: #d0d5dd; font-size: 15px; padding: 10px 12px; }
+.asklarge .askbox input::placeholder { color: #98a2b3; }
+.ask-examples { margin-bottom: 14px; }
+.interp { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 6px; }
+.interp .chip { font-family: inherit; }
+.strong { font-weight: 700; }
+@media (max-width: 760px) { .top .askbox { order: 10; flex-basis: 100%; margin: 0 0 8px; } .top .askbox input { width: 100%; } }
+.ask-examples .chip { font-family: inherit; }

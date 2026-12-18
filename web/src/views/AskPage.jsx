@@ -1,0 +1,96 @@
+import React, { useEffect, useState } from 'react';
+import { post, label } from '../api.js';
+import Table from '../components/Table.jsx';
+import { ErrorBox, Card } from '../components/ui.jsx';
+import { HealthBadge } from '../components/health.jsx';
+import EventsTable from '../components/EventsTable.jsx';
+import IncidentsTable from '../components/IncidentsTable.jsx';
+import { AnomalyTable, ForecastTable } from '../components/Insights.jsx';
+import { TagChips } from '../components/Tags.jsx';
+
+const EXAMPLES = [
+  'CPU 80% 넘는 ESXi 몇 대?', '보고 끊긴 장비', '어제 장애 이벤트', '열린 사건', '메모리 상위 10',
+  '디스크 가득 찰 장비', '평소와 다른 장비', '정책 위반 서버', 'env:prod 장애 장비',
+];
+const pct = (v) => (v === null || v === undefined ? '—' : `${Math.round(v * 10) / 10}%`);
+const num = (v, u) => (v === null || v === undefined ? '—' : `${Math.round(v)}${u}`);
+const go = (q) => { window.location.hash = `#/ask?q=${encodeURIComponent(q)}`; };
+
+/** 헤더의 질문 칸 — 어디서나 질문하면 질문 화면으로 간다. */
+export function AskBox({ initial = '' }) {
+  const [q, setQ] = useState(initial);
+  useEffect(() => setQ(initial), [initial]);
+  return (
+    <form className="askbox" role="search" onSubmit={(e) => { e.preventDefault(); if (q.trim()) go(q.trim()); }}>
+      <input value={q} onChange={(e) => setQ(e.target.value)} maxLength={300} placeholder="질문하기 — 예: CPU 80% 넘는 ESXi 몇 대?" aria-label="질문" />
+    </form>
+  );
+}
+
+function DeviceRows({ rows, metric, violations }) {
+  return (
+    <Table
+      rows={rows}
+      limit={50}
+      columns={[
+        { key: 'corpCode', title: '법인', render: (r) => <a href={`#/corps/${r.corpId}`}>{r.corpCode}</a> },
+        { key: 'datacenterCode', title: '데이터센터' },
+        { key: 'name', title: '장비', render: (r) => <a href={`#/corps/${r.corpId}/devices/${r.id}`}>{r.name}</a> },
+        { key: 'type', title: '종류', render: (r) => label(r.type) },
+        { key: 'health', title: '상태', render: (r) => <HealthBadge health={{ state: r.health, breaches: r.breaches }} /> },
+        ...(violations ? [{ key: 'violations', title: '위반', nosort: true, render: (r) => r.violations.join(' / ') }] : [
+          { key: 'cpu', title: 'CPU', render: (r) => <span className={metric === 'cpu' ? 'strong' : ''}>{pct(r.cpu)}</span> },
+          { key: 'memory', title: '메모리', render: (r) => <span className={metric === 'memory' ? 'strong' : ''}>{pct(r.memory)}</span> },
+          { key: 'disk', title: '디스크', render: (r) => <span className={metric === 'disk' ? 'strong' : ''}>{pct(r.disk)}</span> },
+          ...(rows.some((r) => r.temp !== null || r.power !== null) ? [
+            { key: 'temp', title: '온도', render: (r) => num(r.temp, '°C') },
+            { key: 'power', title: '전력', render: (r) => num(r.power, 'W') },
+          ] : []),
+        ]),
+        { key: 'tags', title: '태그', nosort: true, render: (r) => <TagChips tags={r.tags} /> },
+      ]}
+    />
+  );
+}
+
+/** 질문 화면 — 규칙으로 해석한 내용과 답을 같이 보인다(외부 전송 없음). */
+export default function AskPage({ q }) {
+  const [d, setD] = useState(null);
+  const [error, setError] = useState(null);
+  useEffect(() => {
+    if (!q) { setD(null); return undefined; }
+    let alive = true;
+    setD(null); setError(null);
+    post('/api/ask', { q }).then((x) => alive && setD(x), (e) => alive && setError(e));
+    return () => { alive = false; };
+  }, [q]);
+  return (
+    <>
+      <div className="head"><div><h2>질문</h2>
+      <p className="sub muted">포탈 안에서 규칙으로 해석합니다(외부로 보내지 않음). 법인·데이터센터 코드, 장비 종류, 상태(장애·보고 끊김·임계 초과·하드웨어 이상), 지표 조건(CPU 80% 이상), 태그(env:prod), 기간(오늘·어제·지난 3시간), 개수·상위 N 을 알아듣습니다.</p></div></div>
+      <div className="asklarge"><AskBox initial={q} /></div>
+      <div className="chips ask-examples">{EXAMPLES.map((x) => <a key={x} className="chip" href={`#/ask?q=${encodeURIComponent(x)}`}>{x}</a>)}</div>
+      <ErrorBox error={error} />
+      {q && !d && !error && <div className="muted">찾는 중…</div>}
+      {d && (
+        <Card title={d.text}>
+          <div className="interp">
+            <span className="muted">이렇게 알아들었습니다:</span>
+            {d.interpretation.length === 0 ? <span className="muted">조건 없음(볼 수 있는 전체)</span> : d.interpretation.map((x, i) => <span key={i} className="chip"><b>{x.k}</b> {x.v}</span>)}
+          </div>
+          {d.unknown.length > 0 && <div className="warn-text">알아듣지 못한 말(무시함): {d.unknown.map((w) => `‘${w}’`).join(' ')}</div>}
+          {!d.count && (
+            <div style={{ marginTop: 12 }}>
+              {(d.topic === 'devices' || d.topic === 'violations') && <DeviceRows rows={d.rows} metric={d.metric} violations={d.topic === 'violations'} />}
+              {d.topic === 'events' && <EventsTable rows={d.rows} showCorp canAck={() => false} empty="조건에 맞는 이벤트가 없습니다." />}
+              {d.topic === 'incidents' && <IncidentsTable rows={d.rows} showCorp />}
+              {d.topic === 'anomalies' && <AnomalyTable rows={d.rows} showCorp limit={50} />}
+              {d.topic === 'forecasts' && <ForecastTable rows={d.rows} showCorp limit={50} />}
+            </div>
+          )}
+          {d.count && d.total > 0 && <a href={`#/ask?q=${encodeURIComponent(q.replace(/몇\s*(대|개|건)|개수|how\s*many/gi, '').trim() || q)}`}>목록으로 보기 →</a>}
+        </Card>
+      )}
+    </>
+  );
+}

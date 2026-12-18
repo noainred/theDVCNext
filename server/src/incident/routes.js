@@ -9,7 +9,7 @@ import { analyzeIncident } from './incidents.js';
 
 const limitOf = (q) => Math.min(Math.max(Number(q) || 100, 1), 500);
 
-function listIncidents(db, where, args, limit) {
+export function listIncidents(db, where, args, limit) {
   const rows = db.prepare(`SELECT i.*, c.code AS corp_code, d.code AS dc_code FROM incidents i JOIN corporations c ON c.id = i.corp_id
     LEFT JOIN datacenters d ON d.id = i.datacenter_id WHERE ${where.join(' AND ') || '1'} ORDER BY (i.closed_at IS NOT NULL), i.last_event_at DESC LIMIT ?`).all(...args, limit);
   if (!rows.length) return [];

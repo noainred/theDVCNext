@@ -14,6 +14,7 @@ import { eventsRouter } from './routes/events.js';
 import { metricsRouter } from './routes/metrics.js';
 import { downtimeRouter } from './monitor/downtime.js';
 import { incidentsRouter } from './incident/routes.js';
+import { askRouter } from './ask/routes.js';
 import { suggestRouter } from './policy/suggestRoutes.js';
 import { insightsRouter } from './insight/routes.js';
 import { notifyRouter } from './notify/routes.js';
@@ -56,6 +57,7 @@ export function createApp(db, { webDist = null, secureCookie = false } = {}) {
   app.use('/api', incidentsRouter(db));
   app.use('/api', insightsRouter(db));
   app.use('/api', suggestRouter(db));
+  app.use('/api', askRouter(db));
   app.use('/api/notify', notifyRouter(db));
   app.use('/api', overviewRouter(db));
   app.use('/api', (_req, res) => res.status(404).json({ error: 'not_found' }));
