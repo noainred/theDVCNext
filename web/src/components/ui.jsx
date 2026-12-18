@@ -8,7 +8,9 @@ export function ErrorBox({ error }) {
   return <div className="error">{msg}</div>;
 }
 
-export function Field({ label, children }) {
+/** 입력 하나의 이름표. 체크 상자 묶음처럼 입력이 여럿이면 group — label 안에 label 을 넣으면 이름표를 누를 때 첫 상자가 바뀐다. */
+export function Field({ label, children, group = false }) {
+  if (group) return <div className="field" role="group" aria-label={typeof label === 'string' ? label : undefined}><span>{label}</span>{children}</div>;
   return <label className="field"><span>{label}</span>{children}</label>;
 }
 

@@ -30,7 +30,7 @@ function CheckForm({ form, setForm, onSave, onCancel }) {
         <Field label="기대 응답 코드"><input value={form.expectStatus} onChange={f('expectStatus')} placeholder="200-399 · 200,301" /></Field>
         <Field label="본문 키워드(선택)"><input value={form.keyword} onChange={f('keyword')} placeholder="예: status: OK" /></Field>
         <Field label="시간 제한(ms, 1000~30000)"><input inputMode="numeric" value={form.timeoutMs} onChange={f('timeoutMs')} /></Field>
-        <Field label="옵션">
+        <Field group label="옵션">
           <div className="checks">
             <label><input type="checkbox" checked={form.tlsVerify} onChange={f('tlsVerify')} />인증서 검증</label>
             <label><input type="checkbox" checked={form.enabled} onChange={f('enabled')} />사용</label>

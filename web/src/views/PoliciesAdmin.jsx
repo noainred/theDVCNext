@@ -106,7 +106,7 @@ export default function PoliciesAdmin({ corps, canEdit }) {
               </Field>
             )}
             {form.type === 'required_fields' && (
-              <Field label="필수 항목">
+              <Field group label="필수 항목">
                 <div className="checks">
                   {Object.entries(FIELDS).map(([k, t]) => (
                     <label key={k}><input type="checkbox" checked={form.rules.fields.includes(k)} onChange={() => setRule('fields', toggleIn(form.rules.fields, k))} />{t}</label>
@@ -120,7 +120,7 @@ export default function PoliciesAdmin({ corps, canEdit }) {
               </Field>
             )}
             {form.type !== 'monitoring' && (
-              <Field label="적용 장비 종류(비우면 전체)">
+              <Field group label="적용 장비 종류(비우면 전체)">
                 <div className="checks">
                   {DEVICE_TYPES.map((k) => (
                     <label key={k}><input type="checkbox" checked={form.rules.deviceTypes.includes(k)} onChange={() => setRule('deviceTypes', toggleIn(form.rules.deviceTypes, k))} />{label(k)}</label>
@@ -149,7 +149,7 @@ export default function PoliciesAdmin({ corps, canEdit }) {
           </div>
 
           <div style={{ marginTop: 12 }}>
-            <Field label="대상 법인">
+            <Field group label="대상 법인">
               <div className="checks">
                 <label><input type="checkbox" checked={form.targetAll} onChange={() => setForm({ ...form, targetAll: !form.targetAll })} />전 법인</label>
                 {!form.targetAll && corps.map((c) => (

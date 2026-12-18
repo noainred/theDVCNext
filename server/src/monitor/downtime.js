@@ -10,13 +10,14 @@ import { audit } from '../audit.js';
 import { now } from '../db.js';
 import { wrap, bad, notFound, forbidden, optStr } from '../validate.js';
 import { parseTagFilter, matchTags, colToTags } from '../tags.js';
+import { activeScheduleWindows } from './schedule.js';
 
 export const MAX_DOWNTIME_MS = 30 * 86400000;
 const KEEP_ENDED_MS = 30 * 86400000;
 
-/** 지금(at) 걸려 있는 점검 시간 — 판정용으로 태그 조건을 미리 풀어 둔다. */
+/** 지금(at) 걸려 있는 점검 시간(1회성 + 반복 일정의 진행 중인 창) — 판정용으로 태그 조건을 미리 풀어 둔다. */
 export function activeDowntimes(db, corpId, at) {
-  return db.prepare('SELECT * FROM downtimes WHERE corp_id = ? AND starts_at <= ? AND ends_at > ?').all(corpId, at, at)
+  return [...db.prepare('SELECT * FROM downtimes WHERE corp_id = ? AND starts_at <= ? AND ends_at > ?').all(corpId, at, at), ...activeScheduleWindows(db, corpId, at)]
     .map((d) => ({ ...d, terms: d.tag_filter ? parseTagFilter(d.tag_filter).terms || [] : null }));
 }
 

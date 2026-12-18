@@ -8,6 +8,7 @@ import { Devices, Datacenters, CorpPolicies, Members, CorpAudit } from './parts.
 import Agents from './Agents.jsx';
 import Runbooks from '../Runbooks.jsx';
 import Downtimes from './Downtimes.jsx';
+import Schedules from './Schedules.jsx';
 import { CorpCerts } from '../../components/Certs.jsx';
 import { CorpConfig } from '../../components/Config.jsx';
 import { SloCard } from '../SloPage.jsx';
@@ -54,6 +55,7 @@ export default function CorpPage({ corpId, tab, me, tags = '' }) {
           <CorpCerts corp={corp} />
           <CorpConfig corp={corp} />
           <Downtimes corp={corp} />
+          <Schedules corp={corp} />
           <Runbooks corp={corp} canCreate={corp.canManageCorp} />
           <Agents corp={corp} me={me} />
           <Members corp={corp} />

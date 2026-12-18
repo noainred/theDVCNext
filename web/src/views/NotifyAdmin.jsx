@@ -60,17 +60,17 @@ export default function NotifyAdmin({ corps, canEdit }) {
               <input value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} placeholder={form.id ? form.maskedUrl : 'https://'} />
             </Field>
           </div>
-          <Field label="보낼 이벤트(비우면 전부)">
+          <Field group label="보낼 이벤트(비우면 전부)">
             <div className="checks">{KINDS.map(([k, t]) => <label key={k}><input type="checkbox" checked={form.kinds.includes(k)} onChange={() => setForm({ ...form, kinds: toggleIn(form.kinds, k) })} />{t}</label>)}</div>
           </Field>
-          <Field label="보낼 때">
+          <Field group label="보낼 때">
             <div className="checks">
               <label><input type="checkbox" checked={form.onOpen} onChange={() => setForm({ ...form, onOpen: !form.onOpen })} />발생</label>
               <label><input type="checkbox" checked={form.onClose} onChange={() => setForm({ ...form, onClose: !form.onClose })} />복구</label>
               <label><input type="checkbox" checked={form.enabled} onChange={() => setForm({ ...form, enabled: !form.enabled })} />사용</label>
             </div>
           </Field>
-          <Field label="묶기">
+          <Field group label="묶기">
             <div className="checks">
               <label><input type="checkbox" checked={form.groupIncidents} onChange={() => setForm({ ...form, groupIncidents: !form.groupIncidents })} />사건 단위로 묶기 — 같은 데이터센터에서 10분 안에 이어진 이벤트는 첫 알림·확대(5·20·100건)·전부 복구만 보냄</label>
             </div>
@@ -83,7 +83,7 @@ export default function NotifyAdmin({ corps, canEdit }) {
             <input type="number" min="0" max="10080" value={form.escalateMin} onChange={(e) => setForm({ ...form, escalateMin: e.target.value === '' ? '' : Number(e.target.value) })} />
             <div className="muted small">발생한 지 이 시간이 지나도록 아무도 ‘확인’ 하지 않은 열린 이벤트를 이 채널로 한 번 더 보냅니다(최근 24시간 이벤트만). 발생·복구를 끄면 재알림 전용 채널이 됩니다.</div>
           </Field>
-          <Field label="대상 법인">
+          <Field group label="대상 법인">
             <div className="checks">
               <label><input type="checkbox" checked={form.targetAll} onChange={() => setForm({ ...form, targetAll: !form.targetAll })} />전 법인</label>
               {!form.targetAll && corps.map((c) => (

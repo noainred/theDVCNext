@@ -94,7 +94,7 @@ function SloForm({ init, corps, onDone, onCancel }) {
         </Field>
         <Field label="태그 범위(선택)"><input value={f.tagFilter} onChange={(e) => setF({ ...f, tagFilter: e.target.value })} placeholder="env:prod -role:test" /></Field>
       </div>
-      <Field label="장비 종류(고르지 않으면 전부)">
+      <Field group label="장비 종류(고르지 않으면 전부)">
         <div className="checks">{TYPES.map((t) => <label key={t}><input type="checkbox" checked={f.deviceTypes.includes(t)} onChange={() => toggle(t)} /> {label(t)}</label>)}</div>
       </Field>
       <div className="actions" style={{ marginTop: 12 }}>
