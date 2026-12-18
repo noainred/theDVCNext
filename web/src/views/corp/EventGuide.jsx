@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { get, post, fmtTime, label } from '../../api.js';
+import { get, post, fmtTime, label, eventValueText } from '../../api.js';
 import { ErrorBox, Card } from '../../components/ui.jsx';
 import { Crumbs } from '../../components/nav.jsx';
 import { ago } from '../../components/health.jsx';
@@ -32,7 +32,7 @@ export default function EventGuide({ corpId, eventId }) {
           <h2><span className={`badge ${e.kind === 'down' ? 'bad' : 'warn'}`}>{e.kindLabel}</span> {e.deviceName}</h2>
           <p className="sub muted">
             {label(e.deviceType)} · 발생 {fmtTime(e.startedAt)} ({ago(e.startedAt)}) · {e.open ? <b>{dur(e.startedAt)}째 진행 중</b> : `복구 ${fmtTime(e.endedAt)} (${dur(e.startedAt, e.endedAt)})`}
-            {e.value != null && ` · 값 ${Math.round(e.value * 10) / 10}${e.kind === 'breach:latency' ? 'ms' : '%'}${e.threshold != null ? ` / 임계 ${e.threshold}${e.kind === 'breach:latency' ? 'ms' : '%'}` : ''}`}
+            {e.value != null && ` · 값 ${eventValueText(e)}`}
             {e.detail && ` · ${e.detail}`}
           </p>
         </div>

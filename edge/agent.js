@@ -5,15 +5,18 @@
 //   2-1) VCENTERS_FILE 이 있으면 그 vCenter 들에 vSphere API 로 로그인해 호스트·VM·데이터스토어 요약을 읽는다.
 //        vCenter 장비에는 전체 사용률을, 이름이 같은 ESXi 호스트 장비에는 호스트별 상태·사용률을 싣는다.
 //        자격증명은 이 파일에만 있고 중앙으로 보내지 않는다. 인증에 실패한 vCenter 는 파일이 바뀔 때까지 다시 시도하지 않는다.
+//   2-2) TLS 인증서 점검: 관리 주소(포트가 없으면 PROBE_PORT)로 TLS 핸드셰이크만 해서 서버 인증서의 만료일·발급자·신뢰 여부를 읽는다.
+//        데이터는 보내지 않는다. 장비마다 TLS_CHECK_HOURS(기본 6)시간에 한 번만 하고, 그 회차 보고에만 tls 를 싣는다. TLS_CHECK=0 이면 끔.
 //   3) METRICS_FILE(JSON — { "장비이름": { "cpu": 41, "memory": 63, "disk": 70 } })이 있으면 지표를 붙인다.
 //      vCenter·스토리지 등 다른 수집기의 결과를 이 파일로 넘기면 된다. 못 읽은 지표는 null 로 보낸다(0 이 아니다).
 //   4) POST /api/agent/v1/report 로 보내고, 감시 설정의 수집 주기만큼 쉰 뒤 반복한다.
 //
 // 장비 데이터는 법인 밖으로 나가지 않고, 중앙에는 상태 요약만 간다. 의존성 없음(Node 22 내장 모듈만).
 //
-// 환경 변수: VCENTERS_FILE · REDFISH_FILE · RF_DEADLINE_MS · CENTRAL_URL(필수, https 권장) · AGENT_TOKEN(필수, 중앙에서 발급한 dvce_…) · METRICS_FILE · PROBE_PORT(기본 443)
+// 환경 변수: TLS_CHECK(0=끔) · TLS_CHECK_HOURS(기본 6) · TLS_TIMEOUT_MS(기본 5000) · VCENTERS_FILE · REDFISH_FILE · RF_DEADLINE_MS · CENTRAL_URL(필수, https 권장) · AGENT_TOKEN(필수, 중앙에서 발급한 dvce_…) · METRICS_FILE · PROBE_PORT(기본 443)
 //           PROBE_TIMEOUT_MS(기본 3000) · PROBE_CONCURRENCY(기본 32) · ONCE=1(한 번만 돌고 끝)
 import net from 'node:net';
+import tls from 'node:tls';
 import fs from 'node:fs';
 import { collectVcenter } from './vcenter.js';
 import { collectRedfish } from './redfish.js';
@@ -45,6 +48,66 @@ export function probeTcp({ host, port }, timeoutMs) {
     sock.once('error', (e) => done('down', `TCP ${port} ${e.code || '오류'}`));
   });
 }
+
+const cn = (o) => (o && typeof o === 'object' ? String(o.CN || o.O || '').slice(0, 128) : '');
+
+/**
+ * TLS 핸드셰이크만 해서 서버 인증서를 읽는다. 신뢰 검사는 결과로만 기록하고 연결은 거부하지 않는다
+ * (사설 인증서를 쓰는 관리 포트의 만료일도 읽어야 하므로) — 이 연결로는 아무것도 보내지 않는다.
+ */
+export function probeTls({ host, port }, timeoutMs, connect = tls.connect) {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const ip = net.isIP(host) !== 0;
+    let settled = false;
+    const sock = connect({ host, port, servername: ip ? undefined : host, rejectUnauthorized: false, ALPNProtocols: ['http/1.1'] });
+    const done = (r) => { if (settled) return; settled = true; sock.destroy(); resolve(r); };
+    sock.setTimeout(timeoutMs, () => done({ error: `TLS ${port} 응답 없음(${timeoutMs}ms)` }));
+    sock.once('error', (e) => done({ error: `TLS ${port} ${e.code || '핸드셰이크 실패'}` }));
+    sock.once('secureConnect', () => {
+      const c = sock.getPeerCertificate();
+      if (!c || !c.valid_to) { done({ error: '서버 인증서 없음' }); return; }
+      const notAfter = Date.parse(c.valid_to);
+      const notBefore = Date.parse(c.valid_from);
+      done({
+        notAfter: Number.isFinite(notAfter) ? notAfter : null,
+        notBefore: Number.isFinite(notBefore) ? notBefore : null,
+        subject: cn(c.subject), issuer: cn(c.issuer),
+        san: String(c.subjectaltname || '').slice(0, 300),
+        fingerprint: String(c.fingerprint256 || '').slice(0, 100),
+        selfSigned: !!c.subject && !!c.issuer && JSON.stringify(c.subject) === JSON.stringify(c.issuer),
+        trusted: sock.authorized === true,
+        authError: sock.authorized ? '' : String(sock.authorizationError || '').slice(0, 64),
+        protocol: String(sock.getProtocol() || '').slice(0, 16),
+        handshakeMs: Date.now() - started,
+      });
+    });
+  });
+}
+
+// 장비별 마지막 TLS 점검 시각 — 이름 + 주소가 바뀌면 다시 본다.
+const tlsCheckedAt = new Map();
+
+/** 이번 회차에 TLS 점검할 장비만 골라 점검한다 → { 장비이름: tls 결과 }. */
+export async function collectTls(config, { port = 443, timeoutMs = 5000, everyMs = 6 * 3600000, concurrency = 16, at = Date.now(), probe = probeTls } = {}) {
+  const due = [];
+  for (const d of config.devices) {
+    const addr = parseAddress(d.mgmtAddress, port);
+    if (!addr) continue;
+    const key = `${d.name}|${addr.host}:${addr.port}`;
+    const last = tlsCheckedAt.get(key);
+    if (last && at - last < everyMs) continue;
+    due.push({ d, addr, key });
+  }
+  const out = {};
+  await pool(due, concurrency, async ({ d, addr, key }) => {
+    out[d.name] = { ...(await probe(addr, timeoutMs)), checkedAt: Date.now() };
+    tlsCheckedAt.set(key, at);
+  });
+  if (tlsCheckedAt.size > 50000) tlsCheckedAt.clear();
+  return out;
+}
+export const _resetTlsCache = () => tlsCheckedAt.clear();
 
 async function pool(items, n, fn) {
   const out = new Array(items.length);
@@ -204,6 +267,12 @@ export async function runOnce(env = process.env) {
   const devices = await collect(config, {
     probePort: env.PROBE_PORT, timeoutMs: env.PROBE_TIMEOUT_MS, concurrency: env.PROBE_CONCURRENCY, metrics: readMetrics(env.METRICS_FILE), vcResults, rfResults,
   });
+  if (env.TLS_CHECK !== '0') {
+    const tlsResults = await collectTls(config, {
+      port: Number(env.PROBE_PORT) || 443, timeoutMs: Number(env.TLS_TIMEOUT_MS) || 5000, everyMs: (Number(env.TLS_CHECK_HOURS) || 6) * 3600000,
+    });
+    for (const d of devices) if (tlsResults[d.name]) d.tls = tlsResults[d.name];
+  }
   const summary = await call(base, token, 'POST', '/api/agent/v1/report', { collectedAt: Date.now(), devices });
   console.log(`[edge] ${config.corp.code}: 장비 ${devices.length}대 보고 — 반영 ${summary.accepted} · up ${summary.up} · down ${summary.down} · unknown ${summary.unknown}`);
   return { config, summary };

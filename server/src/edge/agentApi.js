@@ -44,6 +44,25 @@ export function sanitizePerf(p) {
   };
   return Object.values(out).some((v) => v !== null) ? out : null;
 }
+const DAY_MS = 86400000;
+const FP_RE = /^[0-9A-Fa-f:]{0,100}$/;
+/** TLS 인증서 점검 결과 정제 — 남은 날수는 엣지 값이 아니라 중앙 수신 시각으로 계산한다. */
+export function sanitizeTls(t, receivedAt) {
+  if (!t || typeof t !== 'object' || Array.isArray(t)) return null;
+  const ca = numOrNull(t.checkedAt);
+  const checkedAt = ca === null || ca > receivedAt || ca < receivedAt - DAY_MS ? receivedAt : Math.floor(ca);
+  if (typeof t.error === 'string' && t.error) return { error: t.error.slice(0, 200), checkedAt, notAfter: null, daysLeft: null };
+  const notAfter = inRange(t.notAfter, 0, 8e12); // 서기 2200년대까지
+  if (notAfter === null) return { error: '만료일을 읽지 못함', checkedAt, notAfter: null, daysLeft: null };
+  return {
+    notAfter, notBefore: inRange(t.notBefore, 0, 8e12),
+    daysLeft: Math.floor(((notAfter - receivedAt) / DAY_MS) * 10) / 10,
+    subject: s64(t.subject, 128) || '', issuer: s64(t.issuer, 128) || '', san: s64(t.san, 300) || '',
+    fingerprint: typeof t.fingerprint === 'string' && FP_RE.test(t.fingerprint) ? t.fingerprint : '',
+    selfSigned: t.selfSigned === true, trusted: t.trusted === true, authError: s64(t.authError) || '',
+    protocol: s64(t.protocol, 16) || '', handshakeMs: inRange(t.handshakeMs, 0, 600000), checkedAt, error: null,
+  };
+}
 const STATES = new Set(['up', 'down', 'unknown']);
 const AGENT_RE = /^Agent\s+(\S+)$/;
 
@@ -86,6 +105,7 @@ export function sanitizeReport(body, knownNames, receivedAt) {
       detail: typeof d.detail === 'string' ? d.detail.slice(0, 200) : '',
       hardware: sanitizeHardware(d.hardware),
       perf: sanitizePerf(d.perf),
+      tls: sanitizeTls(d.tls, receivedAt),
     });
   }
   return { observedAt, items: out, unknownNames, invalid };
@@ -139,6 +159,11 @@ export function agentApiRouter(db) {
        ON CONFLICT (device_id) DO UPDATE SET health = excluded.health, data = excluded.data, observed_at = excluded.observed_at
        WHERE excluded.observed_at >= device_hardware.observed_at`,
     );
+    const tlsUp = db.prepare(
+      `INSERT INTO device_tls (device_id, corp_id, not_after, data, observed_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (device_id) DO UPDATE SET not_after = excluded.not_after, data = excluded.data, observed_at = excluded.observed_at
+       WHERE excluded.observed_at >= device_tls.observed_at`,
+    );
     const addRollup = rollupWriter(db);
     let rolled = 0;
     tx(db, () => {
@@ -149,6 +174,7 @@ export function agentApiRouter(db) {
         // 같은 시각 재전송은 device_status 갱신은 되지만(>=) 추이에는 한 번만 — 이전 관측 시각과 비교한다.
         if (changed && (prevObs.get(id) ?? -1) < rep.observedAt) { addRollup(id, c.id, s, rep.observedAt); rolled += 1; }
         if (s.hardware) hwUp.run(id, c.id, s.hardware.health, JSON.stringify(s.hardware), rep.observedAt);
+        if (s.tls) tlsUp.run(id, c.id, s.tls.notAfter, JSON.stringify(s.tls), s.tls.checkedAt);
         counts[s.state] += 1;
       }
       ev = applyEvents(db, c.id, rep.items, devices, resolve, rep.observedAt);

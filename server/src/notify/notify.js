@@ -29,7 +29,7 @@ export function sealLegacyUrls(db) {
 }
 
 export const FORMATS = Object.freeze(['generic', 'slack', 'teams']);
-export const EVENT_KINDS = Object.freeze(['down', 'stale', 'breach:cpu', 'breach:memory', 'breach:disk', 'breach:ready', 'breach:latency', 'hardware']);
+export const EVENT_KINDS = Object.freeze(['down', 'stale', 'breach:cpu', 'breach:memory', 'breach:disk', 'breach:ready', 'breach:latency', 'hardware', 'cert']);
 const BACKOFF_MIN = [1, 5, 15, 60];
 export const MAX_ATTEMPTS = 5;
 export const SEND_TIMEOUT_MS = 10000;
@@ -60,10 +60,16 @@ export function channelOut(row, targets, plainUrl) {
   };
 }
 
+/** 이벤트 값의 단위 — 디스크 지연은 ms, 인증서는 남은 일, 나머지는 %. */
+export const valueUnit = (kind) => (kind === 'breach:latency' ? 'ms' : kind === 'cert' ? '일' : '%');
+
 /** 알림 본문 — 형식별. 사람이 읽는 한 줄(text)은 모든 형식에 들어간다. */
 export function buildPayload(format, phase, ev) {
   const what = KIND_LABEL[ev.kind] || ev.kind;
-  const val = ev.value != null ? ` ${ev.value}%${ev.threshold != null ? `(임계 ${ev.threshold}%)` : ''}` : '';
+  const u = valueUnit(ev.kind);
+  const val = ev.value == null ? ''
+    : ev.kind === 'cert' ? ` 남은 ${ev.value}일${ev.threshold != null ? `(경고 ${ev.threshold}일)` : ''}`
+      : ` ${ev.value}${u}${ev.threshold != null ? `(임계 ${ev.threshold}${u})` : ''}`;
   const head = phase === 'test' ? '[시험] The DVC Next 알림 채널 시험 발송입니다.'
     : `[${phase === 'open' ? '발생' : '복구'}] ${ev.corpCode} ${ev.deviceName} — ${what}${val}${ev.detail ? ` · ${ev.detail}` : ''}`;
   if (format === 'slack' || format === 'teams') return { text: head };

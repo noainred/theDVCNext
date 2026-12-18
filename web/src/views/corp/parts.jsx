@@ -217,6 +217,7 @@ export function CorpPolicies({ corp }) {
             디스크 <b>{mon.thresholds.disk != null ? `${mon.thresholds.disk}%` : '—'}</b>
             {mon.thresholds.ready != null && <> · CPU 준비율 <b>{mon.thresholds.ready}%</b></>}
             {mon.thresholds.latency != null && <> · 디스크 지연 <b>{mon.thresholds.latency}ms</b></>}
+            {' · '}인증서 경고 <b>{mon.thresholds.certDays === 0 ? '끔' : `${mon.thresholds.certDays ?? 30}일 전`}</b>
             <div className="muted">근거: {mon.sources.map((s) => `${s.name} v${s.version}`).join(', ')}</div>
           </div>
         )}
