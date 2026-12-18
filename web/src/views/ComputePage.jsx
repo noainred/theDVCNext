@@ -172,6 +172,35 @@ function ClusterChips({ c, onBalance, balanceOn, onTrend, trendOn }) {
   );
 }
 
+// 물리 NIC · 업링크(엣지 0.16.0) — 스위치마다 업링크 NIC(연결 속도·끊김)와 판정. 판정·글은 서버 hostnet/nics.js 하나.
+const SW_KIND = { vss: '표준 스위치', vds: '분산 스위치' };
+const nicSpeed = (mb) => (mb === null || mb === undefined ? null : mb >= 1000 ? `${Math.round(mb / 100) / 10}G` : `${mb}M`);
+function NicChip({ x }) {
+  const t = x.up === true ? nicSpeed(x.speedMb) || '연결' : x.up === false ? '끊김' : '모름';
+  return <span className={`badge ${x.up === false ? 'bad' : x.up === true ? 'good' : ''}`} title={x.driver ? `드라이버 ${x.driver}` : undefined}>{x.device} {t}</span>;
+}
+function NicCard({ n, staleMin }) {
+  const used = new Set(n.switches.flatMap((sw) => sw.uplinks.map((u) => u.device)));
+  const loose = n.nics.filter((x) => !used.has(x.device));
+  return (
+    <section className="card">
+      <h3 style={{ marginTop: 0 }}>물리 NIC · 업링크 <span className="muted small">— 업링크 {n.total}개 중 {n.up}개 연결 · 읽은 시각 {fmtTime(n.readAt ?? n.observedAt)}{n.stale ? ` · ${staleMin}분 넘게 새 값 없음(판정 안 함)` : ''}</span></h3>
+      {n.switches.length ? (
+        <div className="nic-sws">
+          {n.switches.map((sw) => (
+            <div key={`${sw.kind}|${sw.name}`} className={`nic-sw ${!n.stale && sw.level ? `l-${sw.level}` : ''}`}>
+              <div className="nic-sw-h"><b>{sw.name}</b> <span className="muted small">{SW_KIND[sw.kind]}</span></div>
+              <div className="chips">{sw.uplinks.length ? sw.uplinks.map((u) => <NicChip key={u.device} x={u} />) : <span className="muted small">업링크 없음(내부 전용)</span>}</div>
+              {!n.stale && sw.text && <div className={`small ${sw.level === 'bad' ? 'bad-text' : sw.level === 'warn' ? 'warn-text-inline' : 'muted'}`}>{sw.text.slice(sw.name.length + 2)}</div>}
+            </div>
+          ))}
+        </div>
+      ) : <p className="muted small" style={{ margin: 0 }}>스위치 정보가 없습니다.</p>}
+      {loose.length > 0 && <p className="muted small" style={{ margin: '8px 0 0' }}>업링크에 묶이지 않은 NIC(판정하지 않음): <span className="chips" style={{ display: 'inline-flex' }}>{loose.map((x) => <NicChip key={x.device} x={x} />)}</span></p>}
+    </section>
+  );
+}
+
 function HostCard({ h, focus, dsFocus, picked, onPick, mode, services, isOut, onOut }) {
   const dimOf = (m) => (dsFocus && !(m.ds || []).includes(dsFocus)) || (focus === null ? false : mode === 'svc' ? (focus === 'none' ? m.svc !== null : m.svc !== focus) : isUse(mode) ? bucketOf(useOf(m, mode)) !== focus : focus !== m.tone);
   // 사용률 모드 — 이 호스트에서 가장 바쁜 VM(마지막 표본)
@@ -185,6 +214,9 @@ function HostCard({ h, focus, dsFocus, picked, onPick, mode, services, isOut, on
   // 재부팅 필요(주의) · 24시간 안 재부팅(참고) — hostBoot.js
   const reboot = h.boot?.rebootRequired ? <span className="badge warn" title="설치한 패치·구성이 재부팅 뒤에 적용됩니다">재부팅 필요</span>
     : h.boot?.recent ? <span className="badge" title={`부팅 ${fmtTime(h.boot.bootAt)}`}>최근 재부팅</span> : null;
+  // 물리 NIC 업링크(엣지 0.16.0, hostnet/nics.js) — 모두 끊김(문제)·이중화 끊김·속도 다름(주의)·하나뿐(참고). 오래된 값은 칸에 내지 않는다.
+  const nicI = h.nic && !h.nic.stale ? h.nic.issues : [];
+  const nic = nicI.length ? <a className={`badge ${h.nic.tone === 'info' ? '' : h.nic.tone}`} href={`#/compute/server${q({ id: h.deviceId })}`} title={nicI.map((i) => i.text).join('\n')}>{nicI[0].label}{nicI.length > 1 && ` +${nicI.length - 1}`}</a> : null;
   // 장비 상태(보고 끊김·장애)·Redfish 하드웨어 — 물리 서버 화면과 같은 판정. 누르면 그 서버 화면으로.
   const down = h.state === 'down' || h.state === 'stale';
   const hwBad = h.hw && h.hw.tone !== 'ok';
@@ -194,9 +226,10 @@ function HostCard({ h, focus, dsFocus, picked, onPick, mode, services, isOut, on
         {h.deviceId ? <a href={`#/compute/server${q({ id: h.deviceId })}`} title="물리 서버 화면(하드웨어·이벤트·VM)"><b>{h.name}</b></a> : <b>{h.name}</b>}
         {tag}
       </div>
-      {(down || hwBad || behind || sec || reboot) && (
+      {(down || hwBad || behind || sec || reboot || nic) && (
         <div className="chips cmp-host-hw">
           {down && <span className="badge bad">{STATE_LABEL[h.state]}</span>}
+          {nic}
           {reboot}
           {behind}
           {sec}
@@ -518,8 +551,8 @@ function VmDetail({ vm, host, cluster, services, vcId }) {
 }
 
 const FLEET_SHOW = 4;
-const SERVER_KINDS = new Set(['hw', 'host', 'secure', 'reboot']); // 한 서버로 데려가는 볼 것
-const FLEET_ACT = { balance: '이동안', runway: '추이', n1: '추이', ds: '데이터스토어', hw: '물리 서버', host: '물리 서버', secure: '물리 서버', reboot: '물리 서버' };
+const SERVER_KINDS = new Set(['hw', 'host', 'secure', 'reboot', 'nic']); // 한 서버로 데려가는 볼 것
+const FLEET_ACT = { balance: '이동안', runway: '추이', n1: '추이', ds: '데이터스토어', hw: '물리 서버', host: '물리 서버', secure: '물리 서버', reboot: '물리 서버', nic: '물리 서버' };
 /** vCenter 전체에서 볼 것 — 문제·주의만(서버 compute.js fleetChecks, '이 vCenter 에서 볼 것' 과 같은 판정). 줄을 누르면 그 vCenter 의 그 자리(패널)로. */
 function FleetChecks({ corpId, cur, vcCount, onOpen }) {
   const [d, err] = useLoad(`/api/compute/checks${q({ corpId })}`);
@@ -951,6 +984,7 @@ function ServerPage({ id }) {
           ) : <p className="muted small" style={{ margin: 0 }}>이 호스트에 놓인 VM 이 없습니다{host.vcenterId ? '' : '(VM 목록이 이 장비와 맞지 않았거나 아직 오지 않음)'}.</p>}
         </section>
       )}
+      {host?.nics && <NicCard n={host.nics} staleMin={host.nicStaleMin} />}
       <section className="card">
         <h3 style={{ marginTop: 0 }}>추이 <span className="muted small">— CPU·메모리·디스크{hw ? '·온도·전력' : ''}·가용률, 이벤트·변경 표시</span></h3>
         <DeviceMetrics corpId={s.corpId} deviceId={s.id} />

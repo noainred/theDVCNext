@@ -263,7 +263,7 @@ export function parseHostConfig(xml) {
     if (svcSeg) {
       let i = 0;
       for (let n = 0; n < 200; n += 1) {
-        const a = svcSeg.indexOf('<HostService>', i);
+        const a = openAt(svcSeg, 'HostService', i); // <HostService> · <HostService xsi:type="HostService"> 둘 다
         if (a < 0) break;
         const b = svcSeg.indexOf('</HostService>', a);
         const one = svcSeg.slice(a, b < 0 ? svcSeg.length : b);
@@ -292,6 +292,112 @@ export function hostConfigInventory(c) {
   if (Array.isArray(c.ntpServers)) o.ntpServers = c.ntpServers;
   if (c.lockdown) o.lockdown = c.lockdown;
   return o;
+}
+
+// 물리 NIC 링크·업링크(0.16.0, conf.hostNet !== false) — HostSystem config.network.pnic(링크 속도: linkSpeed 가 없으면 링크 끊김 —
+//   vSphere API PhysicalNic 문서) · vswitch(표준 스위치) · proxySwitch(분산 스위치의 호스트 쪽)의 업링크 목록.
+//   10분에 한 번(연결된 호스트가 바뀌면 바로) 읽는다 — 호스트마다 수 KB. 실시간 끊김은 vCenter 경보('Network uplink redundancy lost')가 먼저 알린다.
+//   PhysicalNic 안의 spec.linkSpeed(설정 속도)·validLinkSpecification(가능한 속도)에도 speedMb 가 있어 그 덩어리를 먼저 걷어 내고 읽는다.
+const HOSTNET_PATHS = ['config.network.pnic', 'config.network.vswitch', 'config.network.proxySwitch'];
+const HOSTNET_REFRESH_MS = 10 * 60000;
+const hostNetCache = new Map(); // vCenter url → { at, refs, byRef }
+export const _resetHostNetCache = () => hostNetCache.clear();
+export const MAX_HOST_NICS = 32;
+export const MAX_HOST_SWITCHES = 16;
+const MAX_UPLINKS = 16;
+const PNIC_KEY = 'key-vim.host.PhysicalNic-';
+
+/** <tag> 또는 <tag xsi:type="..."> 의 시작 위치(선형). 없으면 -1. */
+function openAt(s, tag, from) {
+  let a = s.indexOf(`<${tag}`, from);
+  while (a >= 0) {
+    const ch = s[a + tag.length + 1];
+    if (ch === '>' || ch === ' ') return a;
+    a = s.indexOf(`<${tag}`, a + 1);
+  }
+  return -1;
+}
+/** 배열 원소마다 fn(원소 본문) — 최대 max 개. */
+function eachElement(seg, tag, max, fn) {
+  let i = 0;
+  for (let n = 0; n < max; n += 1) {
+    const a = openAt(seg, tag, i);
+    if (a < 0) return;
+    const b = seg.indexOf(`</${tag}>`, a);
+    fn(seg.slice(a, b < 0 ? seg.length : b));
+    if (b < 0) return;
+    i = b + tag.length + 3;
+  }
+}
+/** tag 덩어리를 걷어 낸 문자열(중첩 없음 가정 — PhysicalNic 의 spec·validLinkSpecification). */
+function dropBlocks(s, tag) {
+  let out = '';
+  let i = 0;
+  for (;;) {
+    const a = openAt(s, tag, i);
+    if (a < 0) return out + s.slice(i);
+    out += s.slice(i, a);
+    const b = s.indexOf(`</${tag}>`, a);
+    if (b < 0) return out;
+    i = b + tag.length + 3;
+  }
+}
+const first = (s, tag, n = 128) => { const m = new RegExp(`<${tag}(?: [^>]{0,80})?>([^<]{1,${n}})</${tag}>`).exec(s); return m ? unesc(m[1]).trim() : null; };
+const allOf = (s, tag, max) => { const out = []; const re = new RegExp(`<${tag}(?: [^>]{0,80})?>([^<]{1,128})</${tag}>`, 'g'); let m; while ((m = re.exec(s)) && out.length < max) out.push(unesc(m[1]).trim()); return out; };
+
+/** 호스트 네트워크 응답 → { 호스트 ref: { nics:[{ device, up, speedMb, duplex, driver }], switches:[{ name, kind: vss|vds, uplinks:[device] }] } } — pnic 을 못 읽은 호스트는 빠진다. */
+export function parseHostNet(xml) {
+  const out = {};
+  const objRe = /<objects>([\s\S]*?)<\/objects>/g;
+  let m;
+  while ((m = objRe.exec(xml))) {
+    const body = m[1];
+    const obj = /<obj type="HostSystem">([^<]*)<\/obj>/.exec(body);
+    if (!obj) continue;
+    const seg = (name) => {
+      const i = body.indexOf(`<name>${name}</name>`);
+      if (i < 0) return null;
+      const e = body.indexOf('</propSet>', i);
+      return body.slice(i + name.length + 13, e < 0 ? body.length : e);
+    };
+    const pnicSeg = seg('config.network.pnic');
+    if (pnicSeg === null) continue;
+    const nics = [];
+    const byKey = new Map();
+    eachElement(pnicSeg, 'PhysicalNic', MAX_HOST_NICS, (one) => {
+      const top = dropBlocks(dropBlocks(one, 'spec'), 'validLinkSpecification');
+      const device = first(top, 'device', 32);
+      if (!device) return;
+      const ls = openAt(top, 'linkSpeed', 0);
+      let speedMb = null; let duplex = null;
+      if (ls >= 0) {
+        const lsEnd = top.indexOf('</linkSpeed>', ls);
+        const link = top.slice(ls, lsEnd < 0 ? top.length : lsEnd);
+        const sp = Number(first(link, 'speedMb', 12));
+        speedMb = Number.isInteger(sp) && sp > 0 ? sp : null;
+        const dx = first(link, 'duplex', 8);
+        duplex = dx === 'true' ? true : dx === 'false' ? false : null;
+      }
+      const key = first(top, 'key');
+      const nic = { device, up: ls >= 0, speedMb, duplex, driver: first(top, 'driver', 64) };
+      nics.push(nic);
+      if (key) byKey.set(key, device);
+    });
+    const devOf = (k) => byKey.get(k) ?? (k.startsWith(PNIC_KEY) ? k.slice(PNIC_KEY.length) : null);
+    const switches = [];
+    const vss = seg('config.network.vswitch');
+    if (vss) eachElement(vss, 'HostVirtualSwitch', MAX_HOST_SWITCHES, (one) => {
+      const name = first(one, 'name');
+      if (name && switches.length < MAX_HOST_SWITCHES) switches.push({ name, kind: 'vss', uplinks: allOf(one, 'pnic', MAX_UPLINKS).map(devOf).filter(Boolean) });
+    });
+    const vds = seg('config.network.proxySwitch');
+    if (vds) eachElement(vds, 'HostProxySwitch', MAX_HOST_SWITCHES, (one) => {
+      const name = first(one, 'dvsName') || first(one, 'dvsUuid');
+      if (name && switches.length < MAX_HOST_SWITCHES) switches.push({ name, kind: 'vds', uplinks: allOf(one, 'pnic', MAX_UPLINKS).map(devOf).filter(Boolean) });
+    });
+    out[obj[1]] = { nics, switches };
+  }
+  return out;
 }
 
 // VM 목록(conf.vms !== false) — 이름·전원·호스트·크기·게스트·Tools·디스크·경보 상태·스냅숏(만든 시각) ·
@@ -626,7 +732,7 @@ export async function collectVcenter(conf, { deadlineMs = 120000 } = {}) {
     return await Promise.race([(async () => {
       await c.login();
       try {
-        const sum = { version: c.sc.version, build: c.sc.build, ...summarize(await c.retrieve(specsFor({ vms: conf.vms !== false }))), perf: null, perfError: null, clusterList: null, clusterError: null, alarmList: null, alarmError: null, hostConfigError: null, appliance: null };
+        const sum = { version: c.sc.version, build: c.sc.build, ...summarize(await c.retrieve(specsFor({ vms: conf.vms !== false }))), perf: null, perfError: null, clusterList: null, clusterError: null, alarmList: null, alarmError: null, hostConfigError: null, hostNetError: null, appliance: null };
         if (conf.clusters !== false) {
           try {
             const parents = [...new Set(sum.hosts.map((h) => h.parent).filter(Boolean))].sort().join(',');
@@ -660,6 +766,24 @@ export async function collectVcenter(conf, { deadlineMs = 120000 } = {}) {
             if (c.aborted) throw e;
             hostCfgCache.delete(conf.url);
             sum.hostConfigError = String(e.message).slice(0, 120);
+          }
+        }
+        if (conf.hostNet !== false) {
+          try {
+            const live = sum.hosts.filter((h) => h.connection === 'connected');
+            const refs = live.map((h) => h.ref).sort().join(',');
+            let cached = hostNetCache.get(conf.url);
+            if (!cached || Date.now() - cached.at > HOSTNET_REFRESH_MS || cached.refs !== refs) {
+              const byRef = {};
+              if (live.length) await c.retrieveXml([{ type: 'HostSystem', paths: HOSTNET_PATHS }], (xml) => { Object.assign(byRef, parseHostNet(xml)); });
+              cached = { at: Date.now(), refs, byRef };
+              hostNetCache.set(conf.url, cached);
+            }
+            for (const h of live) if (cached.byRef[h.ref]) h.nics = { ...cached.byRef[h.ref], readAt: cached.at };
+          } catch (e) {
+            if (c.aborted) throw e;
+            hostNetCache.delete(conf.url);
+            sum.hostNetError = String(e.message).slice(0, 120);
           }
         }
         if (conf.alarms !== false) {

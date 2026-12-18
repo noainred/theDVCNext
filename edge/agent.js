@@ -37,7 +37,7 @@ import { runConnTest } from './conntest.js';
 import { ensureSyslogListener } from './syslog.js';
 import { collectSnmp } from './snmp.js';
 
-export const VERSION = '0.15.0';
+export const VERSION = '0.16.0';
 
 /** '10.0.0.1' · 'host:8443' · '[fe80::1]:443' · 'https://vc.local/ui' → { host, port } */
 export function parseAddress(addr, defaultPort = 443) {
@@ -333,6 +333,7 @@ export async function collectVcenters(config, vcFile, { concurrency = 4, deadlin
       if (s.clusterError) notes.push(`클러스터 못 읽음: ${s.clusterError}`);
       if (s.alarmError) notes.push(`vCenter 경보 못 읽음: ${s.alarmError}`);
       if (s.hostConfigError) notes.push(`호스트 보안 구성 못 읽음: ${s.hostConfigError}`);
+      if (s.hostNetError) notes.push(`호스트 NIC 못 읽음: ${s.hostNetError}`);
       if (s.appliance?.error) notes.push(`어플라이언스 상태 못 읽음: ${s.appliance.error}`);
       out[v.device] = { name: v.device, state: 'up', detail: notes.join(' · ').slice(0, 200), cpu: s.cpu, memory: s.memory, disk: s.disk, perf: s.perf,
         inventory: { vcVersion: s.version || null, vcBuild: s.build || null }, ...(s.datastoreList ? { datastores: s.datastoreList } : {}), ...(s.clusterList ? { clusters: s.clusterList } : {}), ...(s.alarmList ? { alarms: s.alarmList } : {}), ...(s.appliance ? { appliance: s.appliance } : {}) };
@@ -341,7 +342,7 @@ export async function collectVcenters(config, vcFile, { concurrency = 4, deadlin
         if (!dev || dev.type !== 'esxi_host') continue;
         const state = h.connection === 'connected' ? 'up' : h.connection === 'unknown' ? 'unknown' : 'down';
         out[h.name] = {
-          name: h.name, state, cpu: h.cpu, memory: h.memory, disk: null, perf: h.perf || null, inventory: h.inventory || null,
+          name: h.name, state, cpu: h.cpu, memory: h.memory, disk: null, perf: h.perf || null, inventory: h.inventory || null, ...(h.nics ? { nics: h.nics } : {}),
           detail: `vCenter ${v.device} · ${h.connection}${h.maintenance ? ' · 유지보수 모드' : ''}`,
           // 중앙이 유지보수 모드 동안 알림을 무음으로 하고 오래된 유지보수 모드를 센다(0.7.0~). 못 읽었으면 싣지 않는다.
           ...(typeof h.maintenance === 'boolean' ? { vcMaintenance: h.maintenance } : {}),

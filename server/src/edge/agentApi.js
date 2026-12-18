@@ -25,6 +25,7 @@ import { sanitizeDatastores, datastoreWriter } from '../datastore/datastores.js'
 import { sanitizeClusters, clusterWriter } from '../cluster/clusters.js';
 import { sanitizeAlarms, alarmWriter } from '../vcalarm/alarms.js';
 import { sanitizeAppliance, applianceWriter } from '../appliance/appliance.js';
+import { sanitizeHostNics, hostNicsWriter } from '../hostnet/nics.js';
 import { maintWriter } from '../hostmaint/hostmaint.js';
 
 export const MAX_REPORT_DEVICES = 20000;
@@ -153,6 +154,7 @@ export function sanitizeReport(body, knownNames, receivedAt) {
       clusters: sanitizeClusters(d.clusters),
       alarms: sanitizeAlarms(d.alarms, receivedAt),
       appliance: sanitizeAppliance(d.appliance, receivedAt),
+      nics: sanitizeHostNics(d.nics, receivedAt),
       // vCenter 유지보수 모드(ESXi 호스트) — 참/거짓만, 그 밖은 '모름'(null, 기록을 건드리지 않는다).
       vcMaintenance: typeof d.vcMaintenance === 'boolean' ? d.vcMaintenance : null,
     });
@@ -243,6 +245,7 @@ export function agentApiRouter(db) {
     const writeClusters = clusterWriter(db, c.id);
     const writeAlarms = alarmWriter(db, c.id);
     const writeAppliance = applianceWriter(db, c.id);
+    const writeNics = hostNicsWriter(db, c.id);
     const writeMaint = maintWriter(db, c.id);
     let rolled = 0;
     // 서비스 점검 — 이 법인의 사용 중인 점검 id 만 받는다. 판정은 중앙(judge).
@@ -265,6 +268,9 @@ export function agentApiRouter(db) {
         // 같은 시각 재전송은 device_status 갱신은 되지만(>=) 추이에는 한 번만 — 이전 관측 시각과 비교한다.
         if (changed && (prevObs.get(id) ?? -1) < rep.observedAt) { addRollup(id, c.id, s, rep.observedAt, metaOf.get(id)); rolled += 1; }
         if (s.hardware) hwUp.run(id, c.id, s.hardware.health, JSON.stringify(s.hardware), rep.observedAt);
+        // 물리 NIC 링크는 ESXi 호스트 장비 것만 — 구성 변경 추적(nicLinks)보다 먼저 거른다.
+        if (s.nics && !isEsxi.has(id)) s.nics = null;
+        if (s.nics) writeNics(id, s.nics, rep.observedAt);
         writeConfig(id, s, rep.observedAt);
         if (s.storage) stUp.run(id, c.id, JSON.stringify(s.storage), rep.observedAt);
         if (s.network) netUp.run(id, c.id, JSON.stringify(s.network), rep.observedAt);

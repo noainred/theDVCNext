@@ -858,6 +858,12 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
   보증·EOL 낱말이 함께 있어도 이 주제가 먼저). 범위 'N개월·N년·반년' → 6·12·24개월 중 덮는 가장 짧은 것(기본 12, 넘으면 24), '이미 지난·보증 끝난' = 지난 것만,
   'ESXi·호스트'·'베어메탈' = 종류. 계산은 `refreshPlan` 하나(물리 서버 › 교체 계획과 같음)를 서버 한 줄씩 펼쳐 기한 이른 순 — 걸린 서비스·켜진 VM·같은 분기 클러스터에서 한 번에 뺄 수 있는 대수,
   답 `rfUntil`·`rfUnknown`(기한 모름)·`rfBlocked`(한 대도 못 빼는 클러스터). '서버' 낱말은 장비 종류로 남기지 않는다(ESXi 도 물리 서버).
+- ESXi 물리 NIC 링크·업링크(#166, 엣지 0.16.0 `edge/vcenter.js parseHostNet` · 중앙 `hostnet/nics.js` — 판정 `nicOf` 하나): HostSystem `config.network.pnic`(linkSpeed 가 없으면 링크 끊김 —
+  vSphere API PhysicalNic 문서. spec·validLinkSpecification 안의 speedMb 는 걷어 내고 읽음)·`vswitch`·`proxySwitch`(분산 스위치의 호스트 쪽)를 10분마다 읽어 호스트 보고 `nics` 로 보냅니다.
+  중앙은 정제(NIC 32·스위치 16·업링크는 같은 보고의 NIC 만) 후 `host_nics` 한 줄(ESXi 장비 것만). 스위치마다 업링크로 묶인 NIC 만 판정: 모두 끊김 = 문제(유지보수 모드면 주의),
+  일부 끊김·하나만 남음 '이중화 끊김'·켜진 업링크끼리 속도 다름 = 주의, 업링크 하나뿐 = 참고, 업링크 없는 내부 스위치·묶이지 않은 NIC 는 보지 않음, 받은 지 60분 넘으면 판정 안 함(stale).
+  링크 상태는 구성 변경 필드 `nicLinks`('vmnic0 25G · vmnic1 끊김')로도 남아 언제 끊겼는지 보입니다. 이벤트는 만들지 않습니다(vCenter 기본 경보 'Network uplink redundancy lost' 가 vCenter 경보로 이미 들어옴).
+  화면: 가상화 호스트 칸 배지('이중화 끊김' 등), 볼 것 kind `nic`(모두 끊김은 호스트마다, 주의·참고는 클러스터 한 줄), 물리 서버 화면 '물리 NIC · 업링크' 카드·살펴볼 것.
 
 ## 서비스 (`server/src/service/`, 컴퓨팅 › 서비스 `#/compute/services`)
 
