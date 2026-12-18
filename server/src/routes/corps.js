@@ -19,6 +19,7 @@ import { policiesForCorp } from '../policy/store.js';
 import { audit } from '../audit.js';
 import { now, tx } from '../db.js';
 import { parseCsv, toCsv, unescapeFormula } from '../csv.js';
+import { readXlsx, XlsxError } from '../xlsx.js';
 import { tlsOut } from '../cert/tls.js';
 import { storageOut } from '../storage/storage.js';
 import { networkOut } from '../network/network.js';
@@ -45,6 +46,8 @@ export const corpOut = (c) => ({
 const dcOut = (d) => ({
   id: d.id, corpId: d.corp_id, code: d.code, name: d.name, location: d.location, createdAt: d.created_at, updatedAt: d.updated_at,
 });
+const MAX_XLSX_B64 = 8 * 1024 * 1024 - 4096; // 본문 상한(8MB) 안 — 파일 약 6MB
+
 export const deviceOut = (d) => ({
   id: d.id, corpId: d.corp_id, datacenterId: d.datacenter_id, type: d.type, name: d.name, mgmtAddress: d.mgmt_address,
   vendor: d.vendor, model: d.model, serial: d.serial, owner: d.owner, status: d.status, notes: d.notes, tags: colToTags(d.tags),
@@ -388,10 +391,19 @@ export function corpsRouter(db) {
     needDevices(req, c);
     if (c.status !== 'active') throw conflict('비활성 법인에는 장비를 등록할 수 없습니다.');
     const b = req.body || {};
-    if (typeof b.csv !== 'string' || !b.csv.trim()) throw bad('csv 내용이 비어 있습니다.');
     const dryRun = b.dryRun === true;
     let table;
-    try { table = parseCsv(b.csv); } catch (e) { throw bad(`CSV 형식 오류: ${e.message}`); }
+    if (typeof b.xlsx === 'string') {
+      // Excel(.xlsx) — base64 로 받은 파일의 첫 시트. 셀에 저장된 결과값을 쓰고 수식은 계산하지 않는다.
+      if (!b.xlsx || b.xlsx.length > MAX_XLSX_B64 || !/^[A-Za-z0-9+/]+=*$/.test(b.xlsx)) throw bad(`xlsx 내용이 비었거나 너무 큽니다(최대 ${Math.floor((MAX_XLSX_B64 * 3) / 4 / 1048576)}MB).`);
+      try { table = readXlsx(Buffer.from(b.xlsx, 'base64')); } catch (e) {
+        if (e instanceof XlsxError) throw bad(`Excel 파일 오류: ${e.message}`);
+        throw e;
+      }
+    } else {
+      if (typeof b.csv !== 'string' || !b.csv.trim()) throw bad('csv 내용이 비어 있습니다.');
+      try { table = parseCsv(b.csv); } catch (e) { throw bad(`CSV 형식 오류: ${e.message}`); }
+    }
     if (table.length < 2) throw bad('머리글과 데이터가 한 줄 이상 있어야 합니다.');
     if (table.length - 1 > MAX_IMPORT_ROWS) throw bad(`한 번에 ${MAX_IMPORT_ROWS}행까지 가져올 수 있습니다.`);
 
@@ -409,7 +421,7 @@ export function corpsRouter(db) {
     const seen = new Map();
 
     for (let i = 1; i < table.length; i += 1) {
-      const line = i + 1;
+      const line = table.lines?.[i] ?? i + 1;
       const raw = {};
       header.forEach((k, j) => { if (k) raw[k] = unescapeFormula((table[i][j] ?? '').trim()); });
       try {

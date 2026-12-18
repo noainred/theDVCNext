@@ -9,7 +9,7 @@ const TEMPLATE = '\uFEFFdatacenter,type,name,mgmtAddress,vendor,model,serial,own
 
 /** 장비 CSV 가져오기 — 미리 검사 후 가져오기. 한 줄이라도 오류면 서버가 아무것도 저장하지 않는다. */
 export default function DeviceImport({ corp, onDone, onClose }) {
-  const [csv, setCsv] = useState('');
+  const [payload, setPayload] = useState(null); // { csv } 또는 { xlsx(base64) }
   const [fileName, setFileName] = useState('');
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
@@ -21,13 +21,24 @@ export default function DeviceImport({ corp, onDone, onClose }) {
     if (!f) return;
     setFileName(f.name); setResult(null); setChecked(false);
     const reader = new FileReader();
-    reader.onload = () => setCsv(String(reader.result || ''));
-    reader.readAsText(f, 'utf-8');
+    if (/\.xlsx$/i.test(f.name)) {
+      // Excel 은 서버가 첫 시트를 읽는다 — 바이트를 base64 로 보낸다.
+      reader.onload = () => {
+        const bytes = new Uint8Array(reader.result);
+        let bin = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        setPayload({ xlsx: btoa(bin) });
+      };
+      reader.readAsArrayBuffer(f);
+    } else {
+      reader.onload = () => setPayload({ csv: String(reader.result || '') });
+      reader.readAsText(f, 'utf-8');
+    }
   };
   const run = async (dryRun) => {
     setBusy(true); setError(null);
     try {
-      const r = await post(`/api/corps/${corp.id}/devices/import`, { csv, dryRun });
+      const r = await post(`/api/corps/${corp.id}/devices/import`, { ...payload, dryRun });
       setResult(r); setChecked(dryRun);
       if (!dryRun) onDone?.(r);
     } catch (e) {
@@ -44,14 +55,15 @@ export default function DeviceImport({ corp, onDone, onClose }) {
   const hasErrors = result?.errors?.length > 0;
 
   return (
-    <Card title="장비 CSV 가져오기" actions={<><button onClick={template}>양식 받기</button><button onClick={onClose}>닫기</button></>}>
+    <Card title="장비 CSV · Excel 가져오기" actions={<><button onClick={template}>양식 받기</button><button onClick={onClose}>닫기</button></>}>
       <p className="muted">
         열: datacenter(데이터센터 코드) · type · name · mgmtAddress · vendor · model · serial · owner · status · tags(공백 구분) · notes. 이름이 같은 장비는 고치고, 없으면 새로 만듭니다.
         머리글에 없는 열은 기존 값을 그대로 둡니다. 한 줄이라도 오류가 있으면 아무것도 저장하지 않습니다(최대 1만 행).
+        Excel(.xlsx)은 첫 시트를 읽고, 수식 칸은 저장된 결과값을 씁니다.
       </p>
       <div className="actions">
-        <input type="file" accept=".csv,text/csv" onChange={readFile} />
-        <button onClick={() => run(true)} disabled={!csv || busy}>미리 검사</button>
+        <input type="file" accept=".csv,text/csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={readFile} />
+        <button onClick={() => run(true)} disabled={!payload || busy}>미리 검사</button>
         <button className="primary" onClick={() => run(false)} disabled={!checked || hasErrors || busy}>가져오기</button>
       </div>
       {fileName && <p className="muted">{fileName}</p>}
