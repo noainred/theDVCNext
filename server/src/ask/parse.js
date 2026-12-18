@@ -52,6 +52,7 @@ const VM_TOPIC = /가상\s*머신|(?<![a-z])vms?(?![a-z])|스냅(?:숏|샷)|(?<!
 const VM_MOTION = /(?<![a-z])(?:v\s*motion|migrat(?:e|ed|ion|ions)?)(?![a-z])/;
 const VM_CHANGE = /변경(?:된|한)?|바뀐|바꾼|옮긴|옮겨진|이동(?:한|된)?|(?<![a-z])(?:v\s*motion|migrat(?:e|ed|ion|ions)?|changes?|changed)(?![a-z])|새로\s*(?:생긴|만든|만들어진|보인|추가된)|생성된|만들어진|추가된|지워진|삭제된|없어진|사라진|빠진/;
 const VM_CHANGE_KIND = [
+  [/네트워크|포트\s*그룹|(?<![a-z])port\s*groups?(?![a-z])/, 'network', '네트워크(포트그룹)'],
   [/옮긴|옮겨진|이동(?:한|된)?|(?<![a-z])(?:v\s*motion|migrat(?:e|ed|ion|ions)?)(?![a-z])/, 'host', '호스트 이동'],
   [/새로\s*(?:생긴|만든|만들어진|보인|추가된)|생성된|만들어진|추가된/, 'added', '새로 보임(만들었거나 옮겨 옴)'],
   [/지워진|삭제된|없어진|사라진|빠진/, 'removed', '목록에서 빠짐(지웠거나 옮김)'],
@@ -101,6 +102,17 @@ const RF_TYPE = [
 ];
 export const RF_MONTH_STEPS = [6, 12, 24];
 // ESXi 물리 NIC 업링크(hostnet/nics.js) — '업링크 끊긴 호스트'·'NIC 속도 다른 호스트'·'이중화 끊긴'. '다운·끊긴' 을 장비 장애로, '호스트' 를 종류로 읽지 않게 먼저 뗀다.
+// 클러스터 네트워크 일관성(hostnet/portgroups.js) — 포트그룹·VLAN·분산 스위치·네트워크 구성에 다름·빠짐 낱말이 붙으면. 업링크(NIC) 주제보다 먼저.
+const DRIFT_TOPIC = /(?:포트\s*그룹|(?<![a-z])(?:port\s*groups?|vlan|dvs|vds)(?![a-z])|분산\s*스위치|네트워크\s*(?:구성|설정))\s*(?:이|가|의|에)?\s*(?:빠진|빠짐|없는|다른|다름|안\s*맞는|어긋난|불일치|섞인|일부\s*호스트)|(?:네트워크|포트\s*그룹|vlan)\s*(?:구성\s*)?(?:불일치|일관성)/;
+const DRIFT_KIND = [
+  [/(?<![a-z])vlan(?![a-z])/, 'vlan', 'VLAN 다름'],
+  [/분산\s*스위치|(?<![a-z])(?:dvs|vds)(?![a-z])/, 'dvs', '분산 스위치 빠짐'],
+  [/(?:포트\s*그룹|(?<![a-z])port\s*groups?(?![a-z]))\s*(?:이|가)?\s*(?:빠진|빠짐|없는|일부)/, 'missing', '포트그룹 일부 호스트에만'],
+];
+const DRIFT_WORDS = /포트\s*그룹|(?<![a-z])(?:port\s*groups?|vlan|dvs|vds)(?![a-z])|분산\s*스위치|네트워크|구성|설정|빠진|빠짐|없는|다른|다름|안\s*맞는|어긋난|불일치|섞인|일관성|일부|(?<![가-힣])(?:이|가|의|에)(?![가-힣])/g;
+// VM 네트워크(포트그룹) — VM 주제에서 '포트그룹·네트워크·VLAN' 이면 남은 이름 조각을 VM 이름이 아니라 네트워크 이름으로 찾는다. '네트워크 없는 VM' 은 켜졌는데 붙은 네트워크가 없는 VM.
+const VM_NET = /포트\s*그룹|(?<![a-z])(?:port\s*groups?|vlan)(?![a-z])|네트워크/;
+const VM_NO_NET = /(?:네트워크|(?<![a-z])vnic(?![a-z]))\s*(?:이|가)?\s*(?:없는|안\s*붙은|빠진|연결\s*안\s*된|끊긴)/;
 const NIC_TOPIC = /업링크|(?<![a-z])(?:uplinks?|pnics?|vmnic\d{0,3}|nics?)(?![a-z])|네트워크\s*(?:카드|어댑터)|랜\s*카드|(?<![a-z])link\s*down(?![a-z])|링크\s*(?:다운|끊김|끊긴|끊어진)|이중화\s*(?:가\s*)?(?:끊[가-힣]{0,2}|깨[가-힣]{0,2}|없[가-힣]{0,2}|안\s*된)/;
 const NIC_KEY = [
   [/하나뿐|단일\s*업링크|이중화\s*(?:가\s*)?(?:없는|안\s*된|구성\s*안)|(?<![a-z])single(?![a-z])/, 'single', '업링크 하나뿐'],
@@ -168,7 +180,7 @@ function kstMidnight(t) { return Math.floor((t + KST) / DAY) * DAY - KST; }
  */
 export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now()) {
   let q = ` ${String(qRaw || '').slice(0, MAX_LEN).toLowerCase().replace(/[?？!.,，、]/g, ' ').replace(/\s+/g, ' ').trim()} `;
-  const out = { topic: null, nicKey: null, rfMonths: null, rfPast: false, rfType: null, secKey: null, apKind: null, apIssues: false, vmFlag: null, vmPower: null, infraMode: null, haOff: false, maintLong: false, alarmStatus: null, alarmUnacked: false, svcStatus: null, sloService: false, vmChangeKind: null, count: false, corpIds: [], dcIds: [], types: [], states: [], conds: [], top: null, tags: [], since: null, until: null, open: false, interpretation: [], unknown: [] };
+  const out = { topic: null, driftType: null, vmNet: false, vmNoNet: false, nicKey: null, rfMonths: null, rfPast: false, rfType: null, secKey: null, apKind: null, apIssues: false, vmFlag: null, vmPower: null, infraMode: null, haOff: false, maintLong: false, alarmStatus: null, alarmUnacked: false, svcStatus: null, sloService: false, vmChangeKind: null, count: false, corpIds: [], dcIds: [], types: [], states: [], conds: [], top: null, tags: [], since: null, until: null, open: false, interpretation: [], unknown: [] };
   const say = (k, v) => out.interpretation.push({ k, v });
   const cut = (re) => { q = q.replace(re, ' '); };
 
@@ -209,6 +221,13 @@ export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now(
     cut(/(?:vcenter|브이센터|v센터)|백업|상태|(?<![가-힣])(?:것|한|된|있는|난|어때|어떤가요?)(?![가-힣])/g);
   }
 
+  if (!out.topic && DRIFT_TOPIC.test(q) && !VM_TOPIC.test(q)) {
+    out.topic = 'netdrift'; say('대상', '같은 클러스터 호스트끼리 다른 네트워크 구성');
+    for (const [re, kind, label] of DRIFT_KIND) if (!out.driftType && re.test(q)) { out.driftType = kind; say('항목', label); }
+    if (!out.driftType) say('항목', '포트그룹·VLAN·분산 스위치(주의 먼저)');
+    cut(new RegExp(DRIFT_TOPIC.source, 'g')); cut(DRIFT_WORDS);
+    cut(/esxi|호스트|(?<![a-z])hosts?(?![a-z])|클러스터|(?<![a-z])clusters?(?![a-z])|(?<![가-힣])(?:곳|것|된|난|있는|걸린)(?![가-힣])/g);
+  }
   if (!out.topic && NIC_TOPIC.test(q)) {
     out.topic = 'nics'; say('대상', 'ESXi 물리 NIC 업링크');
     for (const [re, key, label] of NIC_KEY) if (!out.nicKey && re.test(q)) { out.nicKey = key; say('항목', label); }
@@ -279,11 +298,15 @@ export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now(
   if (!out.topic && (VM_TOPIC.test(q) || VM_MOTION.test(q)) && VM_CHANGE.test(q)) {
     out.topic = 'vmchanges'; say('대상', 'VM 변경 기록');
     for (const [re, kind, label] of VM_CHANGE_KIND) if (!out.vmChangeKind && re.test(q)) { out.vmChangeKind = kind; say('종류', label); }
-    cut(new RegExp(VM_CHANGE.source, 'g')); cut(/가상\s*머신|(?<![a-z])vms?(?![a-z])|기록|내역|이력/g);
+    cut(new RegExp(VM_CHANGE.source, 'g')); cut(/가상\s*머신|(?<![a-z])vms?(?![a-z])|기록|내역|이력|네트워크|포트\s*그룹|(?<![a-z])port\s*groups?(?![a-z])/g);
   }
-  if (!out.topic && (VM_TOPIC.test(q) || (OS_WORD.test(q) && EOL_WORD.test(q)))) {
+  // '포트그룹 dvpg-db' 처럼 VM 낱말 없이 포트그룹만 말해도 그 포트그룹에 붙은 VM
+  const pgOnly = /포트\s*그룹|(?<![a-z])port\s*groups?(?![a-z])/.test(q);
+  if (!out.topic && (VM_TOPIC.test(q) || pgOnly || (OS_WORD.test(q) && EOL_WORD.test(q)))) {
     out.topic = 'vms'; say('대상', '가상 머신');
     cut(/vmware/g);
+    if (VM_NO_NET.test(q)) { out.vmNoNet = true; say('네트워크', '켜졌는데 붙은 네트워크 없음'); cut(new RegExp(VM_NO_NET.source, 'g')); }
+    else if (VM_NET.test(q)) { out.vmNet = true; say('네트워크', '이름 조각으로 찾음(포트그룹)'); cut(new RegExp(VM_NET.source, 'g')); cut(/(?<![가-힣])(?:붙은|연결된|쓰는|에|의)(?![가-힣])/g); }
     for (const [re, flag, label] of VM_FLAGS) if (!out.vmFlag && re.test(q)) { out.vmFlag = flag; say('점검', VM_FLAG_TEXT[flag] || label); cut(new RegExp(re.source, 'g')); }
     for (const [re, power, label] of VM_POWER) if (!out.vmPower && re.test(q)) { out.vmPower = power; say('전원', label); cut(new RegExp(re.source, 'g')); }
     cut(/가상\s*머신|(?<![a-z])vms?(?![a-z])/g);
@@ -382,7 +405,7 @@ export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now(
 
   out.unknown = q.split(' ').map((w) => w.replace(PARTICLE, '')).filter((w) => w && !STOP.has(w) && !/^\d+$/.test(w) && !/^[%~·\-()]+$/.test(w));
   // 서비스 이름은 'ERP'·'인사' 처럼 하이픈·숫자가 없는 낱말이 많다 — 남은 낱말을 이름 조각으로 쓴다(VM 변경·크기는 'shop VM 변경' 처럼 VM 이름·서비스 조각).
-  if ((out.topic === 'services' || out.topic === 'vmchanges' || out.topic === 'rightsize') && out.unknown.length) {
+  if ((out.topic === 'services' || out.topic === 'vmchanges' || out.topic === 'rightsize' || (out.topic === 'vms' && out.vmNet)) && out.unknown.length) {
     out.names.push(...out.unknown.slice(0, 4)); out.unknown = [];
     say('이름', out.names.join(', '));
   }

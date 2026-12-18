@@ -27,6 +27,7 @@ input, select, textarea { font: inherit; border: 1px solid #c4ccd6; border-radiu
 .stat .l { color: #6b7280; font-size: 12px; }
 .stat.warn .v { color: #b54708; }
 .table-wrap { overflow-x: auto; }
+.td-wrap { white-space: normal; min-width: 260px; max-width: 560px; overflow-wrap: anywhere; } /* 긴 설명 칸 — 표 칸은 기본으로 줄바꿈하지 않는다 */
 table { border-collapse: collapse; width: 100%; }
 th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #eef1f5; white-space: nowrap; }
 th { background: #f8fafc; font-size: 12px; color: #4b5563; user-select: none; }

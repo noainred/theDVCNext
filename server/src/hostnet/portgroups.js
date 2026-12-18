@@ -131,3 +131,59 @@ export function driftForHost(drift, host) {
     : x.lack.includes(host) || (x.type === 'missing' && x.have.includes(host) && x.have.length < x.lack.length)));
   return mine.map((x) => ({ type: x.type, name: x.name, level: x.level, vms: x.vms, text: driftText(x, x.type === 'dvs' ? drift.compared : drift.pgCompared) }));
 }
+
+/** 질문 항목 — missing: 포트그룹 일부에만 · vlan: VLAN 다름 · dvs: 분산 스위치 빠짐 · null: 전부 */
+export const DRIFT_TYPES = Object.freeze({ missing: '포트그룹 일부 호스트에만', vlan: 'VLAN 다름', dvs: '분산 스위치 빠짐' });
+
+/**
+ * 법인들의 클러스터마다 비교해 항목을 펼친 목록(질문 '네트워크 구성 다른 클러스터'·'포트그룹 빠진 호스트'). 주의 먼저, 쓰는 VM 많은 순.
+ * 한 번에 읽는다(클러스터 · ESXi 장비 · host_nics · 켜진 VM nets). names: 클러스터·호스트·포트그룹 이름 조각(하나라도).
+ * → { rows:[{ corpId, corpCode, dc, vcenterId, vcenter, cluster, type, name, level, vms, hosts, text }], total, counts:{ warn, info }, clusters(비교한 클러스터 수) }
+ */
+export function driftList(db, corpIds, { type = null, datacenterIds = [], names = [], limit = 200 } = {}, at = Date.now()) {
+  const empty = { rows: [], total: 0, counts: { warn: 0, info: 0 }, clusters: 0 };
+  if (!corpIds.length) return empty;
+  const ids = JSON.stringify(corpIds);
+  const cls = db.prepare(`SELECT c.vcenter_id, c.name, c.hosts_json, c.corp_id, v.name AS vcenter, v.datacenter_id, d.code AS dc_code, k.code AS corp_code FROM clusters c
+      JOIN devices v ON v.id = c.vcenter_id JOIN datacenters d ON d.id = v.datacenter_id JOIN corporations k ON k.id = c.corp_id
+      WHERE c.corp_id IN (SELECT value FROM json_each(?)) ORDER BY k.code, v.name, c.name`).all(ids)
+    .filter((c) => !datacenterIds.length || datacenterIds.includes(c.datacenter_id));
+  if (!cls.length) return empty;
+  const devs = new Map(db.prepare("SELECT id, name, corp_id FROM devices WHERE type = 'esxi_host' AND status != 'retired' AND corp_id IN (SELECT value FROM json_each(?))").all(ids)
+    .map((d) => [`${d.corp_id}|${d.name}`, d.id]));
+  const nicRows = hostNicsOf(db, [...devs.values()]);
+  const use = new Map(); // vcenter|host → Map(네트워크 → 켜진 VM 수)
+  for (const r of db.prepare("SELECT vcenter_id, host_name, nets FROM vms WHERE power = 'on' AND nets IS NOT NULL AND host_name IS NOT NULL AND corp_id IN (SELECT value FROM json_each(?))").all(ids)) {
+    const k = `${r.vcenter_id}|${r.host_name}`;
+    if (!use.has(k)) use.set(k, new Map());
+    const m = use.get(k);
+    for (const n of netsOf(r.nets) || []) m.set(n, (m.get(n) || 0) + 1);
+  }
+  const lows = names.map((x) => x.toLowerCase());
+  const has = (s) => lows.some((x) => s.toLowerCase().includes(x));
+  const rows = [];
+  let compared = 0;
+  for (const c of cls) {
+    let hs = [];
+    try { hs = JSON.parse(c.hosts_json || '[]'); } catch { hs = []; }
+    const hostNames = (Array.isArray(hs) ? hs : []).map((h) => h?.name).filter((n) => typeof n === 'string');
+    const usage = new Map();
+    for (const h of hostNames) for (const [n, k] of use.get(`${c.vcenter_id}|${h}`) || []) usage.set(n, (usage.get(n) || 0) + k);
+    const d = pgDriftOf(hostNames.map((n) => {
+      const id = devs.get(`${c.corp_id}|${n}`);
+      return { name: n, row: id === undefined ? null : nicRows.get(id) ?? null };
+    }), usage, at);
+    if (!d) continue;
+    compared += 1;
+    for (const x of d.items) {
+      if (type && x.type !== type) continue;
+      const hosts = x.type === 'vlan' ? (x.odd.length ? x.odd : x.groups.flatMap((g) => g.hosts)) : x.odd.length ? x.odd : x.lack;
+      if (lows.length && !has(c.name) && !has(x.name) && !hosts.some(has)) continue;
+      rows.push({ corpId: c.corp_id, corpCode: c.corp_code, dc: c.dc_code, vcenterId: c.vcenter_id, vcenter: c.vcenter, cluster: c.name, type: x.type, name: x.name, level: x.level, vms: x.vms, hosts,
+        text: driftText(x, x.type === 'dvs' ? d.compared : d.pgCompared) });
+    }
+  }
+  const rank = { warn: 0, info: 1 };
+  rows.sort((a, b) => rank[a.level] - rank[b.level] || (b.vms || 0) - (a.vms || 0) || a.cluster.localeCompare(b.cluster) || a.name.localeCompare(b.name));
+  return { rows: rows.slice(0, limit), total: rows.length, counts: { warn: rows.filter((x) => x.level === 'warn').length, info: rows.filter((x) => x.level === 'info').length }, clusters: compared };
+}

@@ -282,7 +282,7 @@ export function demoVms(names, seed, at) {
       vms.push({
         key: `${vc}-${String(i).padStart(3, '0')}`, name: `${prefix}-${svc}-${svc === 'ops' ? (i % 2 ? 'log' : 'mon') : role}-${String(n).padStart(2, '0')}`, datastores, networks,
         power: off ? 'off' : 'on', host, cpu, memMb: mem, guestOs: os,
-        ip: off ? null : `10.${seed + 1}.${100 + vi * 10 + (i % 4)}.${20 + i}`,
+        ip: off || !networks.length ? null : `10.${seed + 1}.${100 + vi * 10 + (i % 4)}.${20 + i}`,
         tools: off ? 'guestToolsNotRunning' : i % 9 === 4 ? 'guestToolsNotRunning' : 'guestToolsRunning',
         toolsVersion: i % 7 === 3 ? 'guestToolsNeedUpgrade' : 'guestToolsCurrent',
         committedGb: Math.round((40 + r * 200) * 10) / 10, status: i % 13 === 5 ? 'yellow' : 'green',
