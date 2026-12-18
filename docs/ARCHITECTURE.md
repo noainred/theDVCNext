@@ -917,6 +917,12 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
 - 스토리지 경로 수·질문(#176): `paths.js` `pathCounts`(받은 지 60분 안인 호스트 중 bad·warn) → 컴퓨팅 요약 `pathIssues`(ESXi 카드 '스토리지 경로 N'), 아침 요약 컴퓨팅 줄,
   주간 리포트 lifecycle `pathKnown`·`pathDown`·`pathIssues`·하이라이트·합계 `hostsPathIssues`. 질문 주제 `storpaths`(parse PATH_TOPIC — 멀티패스·HBA·APD·'스토리지/LUN 경로'·'경로 끊긴/이중화/하나뿐',
   NIC 주제보다 먼저라 '경로 이중화 끊긴' 은 이쪽, '이중화 끊긴 호스트' 는 그대로 NIC; 항목 all·down·single·off) → `pathList`. 질문 주제마다 답 머리글 이름·단위(routes.js NOUN·UNIT)가 있는지 테스트가 확인한다.
+- ESXi 하드웨어 센서(vCenter 경유, #177, 엣지 0.21.0 `edge/vcenter.js parseHostSensors` · 중앙 `hosthw/sensors.js` — 판정 `sensorOf` 하나): `runtime.healthSystemRuntime` 의 숫자 센서(healthState key green·yellow·red·unknown,
+  값 = currentReading × 10^unitModifier, 단위 'unspecified' 는 없음)와 하드웨어 상태 요소(메모리·CPU·저장 장치, Green·Yellow·Red 대소문자 무시)를 10분마다. 엣지는 상태별 수 + 노랑·빨강 센서 24·요소 16만 보낸다.
+  중앙 정제(상태별 수는 합이 전체를 넘지 않게, 종류는 알려진 것만·그 밖은 other, 노랑·빨강만) 후 `host_sensors` 한 줄(ESXi 장비 것만). 판정: 빨강(센서 + 요소) = 문제 '센서 위험', 노랑 = 주의 '센서 경고',
+  상태 모름은 세기만, 60분 넘으면 판정 안 함. 단위 없는 이산 센서는 값을 적지 않는다. 볼 것 kind `sensor`(위험은 호스트마다, 경고는 클러스터마다), 호스트 칸 배지, 물리 서버 '하드웨어 센서' 카드(Redfish 와 출처가 다름을 적음),
+  컴퓨팅 요약 `sensorIssues`(ESXi 카드 '센서 N'), 아침 요약 컴퓨팅 줄, 주간 리포트 lifecycle `sensorKnown`·`sensorBad`·`sensorIssues`·하이라이트·합계 `hostsSensorIssues`.
+  이벤트는 만들지 않는다(vCenter 기본 경보 'Host hardware sensor status' 가 같은 상태로 울려 경보 수집으로 보인다).
 - 여러 종류의 서버(VM · 물리 서버 · 스토리지 · 스위치 …)를 업무 단위(서비스)로 묶어 한 화면에서 봅니다. 서비스는 법인 단위이고, 만들기·고치기는 그 법인 관리자·운영자(장비 쓰기와 같은 범위 — 중앙 역할만으로는 쓰기 없음), 보기는 법인 조회 규칙.
 - 소속(VM 하나는 서비스 하나에만): ① 직접 지정(`service_pins`, VM 이름으로 지정 — 없는 이름은 400) ② VM 이름 패턴(`*` 만 쓰는 글롭, 대소문자 무시 — 여러 서비스가 맞으면 `*` 를 뺀 글자 수가 긴 패턴, 같으면 먼저 만든 서비스).
   물리 장비는 태그 `service:<키>`(역할은 `role:<값>`)로 들어오고 태그가 여럿이면 여러 서비스에 함께 보입니다. 글롭은 정규식을 만들지 않고 조각 비교로 판정해 입력과 무관하게 선형입니다.

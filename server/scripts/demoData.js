@@ -68,6 +68,22 @@ function pathsOf(seed, i, at) {
   return out;
 }
 
+// 데모 vCenter 하드웨어 센서(엣지 0.21.0 모양) — 센서 118개 중 상태 모름 26개, 나머지 정상.
+//   kr-pus1-esx-02 전원 공급 장치 2 AC 끊김(빨강), us-iad1-esx-05 흡기 온도 41°C(노랑), pl-waw1-esx-01 메모리 DIMM_A2 정정 가능 ECC(하드웨어 상태 노랑).
+function sensorsOf(seed, i, at) {
+  const out = { total: 118, green: 92, yellow: 0, red: 0, unknown: 26, problems: [], parts: [], readAt: Math.floor(at / 600000) * 600000 };
+  if (seed === 0 && i === 14) {
+    out.green -= 1; out.red = 1;
+    out.problems = [{ name: 'Power Supply 2 PS2 Status --- Power Supply AC lost', type: 'power', state: 'red', reading: 0, unit: null }];
+  }
+  if (seed === 1 && i === 5) {
+    out.green -= 1; out.yellow = 1;
+    out.problems = [{ name: 'System Board 1 Inlet Temp --- Upper Non-critical - going high', type: 'temperature', state: 'yellow', reading: 41, unit: 'Degrees C' }];
+  }
+  if (seed === 2 && i === 1) out.parts = [{ part: 'memory', name: 'Memory Device 2 DIMM_A2 --- Correctable ECC', state: 'yellow' }];
+  return out;
+}
+
 function inventoryOf(name, seed, i, at = Date.now()) {
   if (name.includes('-esx-')) {
     // 둘째 법인 첫 데이터센터 prod 의 esx-03·04 만 옛 빌드 — 클러스터 빌드 섞임(가상화 화면 'ESXi 빌드 2종') 데모
@@ -230,7 +246,7 @@ export function demoDevices(names, seed, at, end = at, { outage = true } = {}) {
     if (name === maintHost) {
       // 유지보수 모드 — VM 이 다 빠져 사용률이 거의 없다
       return { name, state: 'up', detail: 'vCenter · connected · 유지보수 모드', cpu: 1 + Math.round(rnd(k) * 2), memory: 3 + Math.round(rnd(k + 1) * 2), disk: null,
-        inventory: inventoryOf(name, seed, i, at), hardware: hardwareOf(name, seed, i, at), vcMaintenance: true, nics: nicsOf(name, seed, i, at), paths: pathsOf(seed, i, at) };
+        inventory: inventoryOf(name, seed, i, at), hardware: hardwareOf(name, seed, i, at), vcMaintenance: true, nics: nicsOf(name, seed, i, at), paths: pathsOf(seed, i, at), sensors: sensorsOf(seed, i, at) };
     }
     // ESXi 는 클러스터 보고와 같은 사용 비율에 하루 주기를 조금 얹는다(쏠린 호스트는 평평하게) — 두 출처가 어긋나지 않게
     const fr = name.includes('-esx-') ? esxFrac(name, seed, names, at) : null;
@@ -243,7 +259,7 @@ export function demoDevices(names, seed, at, end = at, { outage = true } = {}) {
       ...(inventoryOf(name, seed, i, at) ? { inventory: inventoryOf(name, seed, i, at) } : {}),
       ...(hardwareOf(name, seed, i, at) ? { hardware: hardwareOf(name, seed, i, at) } : {}),
       ...(name.includes('-esx-') ? { vcMaintenance: name === maintHost } : {}),
-      ...(name.includes('-esx-') && !down ? { nics: nicsOf(name, seed, i, at), paths: pathsOf(seed, i, at) } : {}),
+      ...(name.includes('-esx-') && !down ? { nics: nicsOf(name, seed, i, at), paths: pathsOf(seed, i, at), sensors: sensorsOf(seed, i, at) } : {}),
       ...(name.includes('-vc-') && !down ? { datastores: datastoresOf(name, seed, names.filter((n) => n.includes('-vc-')).indexOf(name), at) } : {}),
       ...(name.includes('-vc-') && !down ? { clusters: clustersOf(name, seed, names.filter((n) => n.includes('-vc-')).indexOf(name), names, at) } : {}),
       ...(name.includes('-vc-') && !down ? { alarms: alarmsOf(name, seed, names.filter((n) => n.includes('-vc-')).indexOf(name), at) } : {}),

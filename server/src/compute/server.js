@@ -11,6 +11,7 @@ import { hostSecurityOf, SECURE_SINCE_FIELDS } from './hostSecurity.js';
 import { bootOf, REBOOT_RECENT_HOURS } from './hostBoot.js';
 import { hostNicsOf, nicOf, NIC_STALE_MIN } from '../hostnet/nics.js';
 import { hostPathsOf, pathOf, PATH_STALE_MIN } from '../hoststor/paths.js';
+import { hostSensorsOf, sensorOf, SENSOR_STALE_MIN } from '../hosthw/sensors.js';
 import { clusterDrift, driftForHost } from '../hostnet/portgroups.js';
 import { bmcNewSigs, logSig } from '../hwlog/bmcNew.js';
 
@@ -95,6 +96,8 @@ export function serverDetail(db, dev, at = Date.now()) {
       nics: nicOf(hostNicsOf(db, [dev.id]).get(dev.id), at), nicStaleMin: NIC_STALE_MIN,
       // 스토리지 경로(멀티패스, 엣지 0.20.0) — 가상화 화면과 같은 판정(hoststor/paths.js). 받은 적이 없으면 null
       paths: pathOf(hostPathsOf(db, [dev.id]).get(dev.id), at), pathStaleMin: PATH_STALE_MIN,
+      // vCenter 하드웨어 센서(엣지 0.21.0) — Redfish 와 출처가 다르다(hosthw/sensors.js). 받은 적이 없으면 null
+      sensors: sensorOf(hostSensorsOf(db, [dev.id]).get(dev.id), at), sensorStaleMin: SENSOR_STALE_MIN,
       // 같은 클러스터 호스트와 다른 네트워크 구성(엣지 0.18.0, hostnet/portgroups.js) — 비교할 수 없으면 null
       netDrift: s.role.vcenterId && s.role.cluster ? driftForHost(clusterDrift(db, dev.corp_id, s.role.vcenterId, s.role.cluster, at), s.name) : null,
       cores: hj?.cores ?? null, memTotalMb: hj?.memTotalMb ?? null, connection: hj?.connection ?? null,
@@ -142,6 +145,8 @@ export function serverDetail(db, dev, at = Date.now()) {
   for (const i of host?.paths?.issues || []) {
     add(i.level === 'bad' && s.maint ? 'warn' : i.level, `${i.text}${i.level === 'bad' && host.vmsOn ? ` — 켜진 VM ${host.vmsOn}대` : ''}.`);
   }
+  for (const i of host?.sensors?.issues || []) add(i.level === 'bad' && s.maint ? 'warn' : i.level, `vCenter ${i.text}.`);
+  if (host?.sensors?.stale) add('info', `vCenter 하드웨어 센서를 ${SENSOR_STALE_MIN}분 넘게 받지 못했습니다 — 마지막으로 받은 값을 보여 줍니다(판정하지 않음).`);
   if (host?.paths?.stale) add('info', `스토리지 경로를 ${PATH_STALE_MIN}분 넘게 받지 못했습니다 — 마지막으로 받은 값을 보여 줍니다(판정하지 않음).`);
   const recent = (logs || []).filter((l) => l.severity === 'critical' && l.at !== null && l.at >= at - LOG_RECENT_MS);
   if (recent.length) add('warn', `BMC 하드웨어 기록 — 최근 7일 위험 ${recent.length}건: ${recent[0].message || recent[0].msgId || '(내용 없음)'}`);

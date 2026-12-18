@@ -524,6 +524,86 @@ export function parseHostPaths(xml) {
   return out;
 }
 
+// 하드웨어 센서(0.21.0, conf.hostSensors !== false) — HostSystem runtime.healthSystemRuntime 의 IPMI 숫자 센서(systemHealthInfo.numericSensorInfo)와
+//   하드웨어 상태(hardwareStatusInfo — 메모리·CPU·저장 장치 요소). vSphere 클라이언트 '하드웨어 상태' 탭과 같은 값이다.
+//   BMC(Redfish) 계정이 없는 호스트도 vCenter 를 거쳐 하드웨어 이상을 본다. 10분에 한 번(연결된 호스트가 바뀌면 바로).
+//   센서는 호스트마다 수백 개라 상태별 수와 노랑·빨강인 것만(최대 MAX_SENSOR_PROBLEMS) 보낸다. 상태 키는 센서 green·yellow·red·unknown,
+//   하드웨어 요소는 Green·Yellow·Red·Unknown(대소문자 무시). healthState 가 없는 센서(임계값 없는 센서)는 '모름' 으로 센다.
+const HOSTHW_PATHS = ['runtime.healthSystemRuntime.systemHealthInfo.numericSensorInfo', 'runtime.healthSystemRuntime.hardwareStatusInfo'];
+const HOSTHW_REFRESH_MS = 10 * 60000;
+const hostHwCache = new Map(); // vCenter url → { at, refs, byRef }
+export const _resetHostHwCache = () => hostHwCache.clear();
+export const MAX_SENSOR_PROBLEMS = 24;
+const MAX_SENSORS = 2048;
+const MAX_PART_PROBLEMS = 16;
+const HW_STATES = new Set(['green', 'yellow', 'red', 'unknown']);
+const SENSOR_TYPES = new Set(['fan', 'power', 'temperature', 'voltage', 'other', 'processor', 'memory', 'storage', 'systemBoard', 'battery', 'bios', 'cable', 'watchdog']);
+const PART_TAGS = [['memoryStatusInfo', 'memory'], ['cpuStatusInfo', 'cpu'], ['storageStatusInfo', 'storage']];
+
+/** 상태 덩어리(<healthState>·<status>) 안의 key → green|yellow|red|unknown */
+function stateIn(el, tag) {
+  const a = openAt(el, tag, 0);
+  if (a < 0) return 'unknown';
+  const b = el.indexOf(`</${tag}>`, a);
+  const k = (first(el.slice(a, b < 0 ? el.length : b), 'key', 16) || '').toLowerCase();
+  return HW_STATES.has(k) ? k : 'unknown';
+}
+
+/**
+ * 호스트 하드웨어 상태 응답 → { 호스트 ref: { total, green, yellow, red, unknown,
+ *   problems:[{ name, type, state, reading, unit }], parts:[{ part: memory|cpu|storage, name, state }] } }.
+ * 두 속성 모두 없는 호스트는 빠진다. reading = currentReading × 10^unitModifier(소수 둘째 자리까지).
+ */
+export function parseHostSensors(xml) {
+  const out = {};
+  const objRe = /<objects>([\s\S]*?)<\/objects>/g;
+  let m;
+  while ((m = objRe.exec(xml))) {
+    const body = m[1];
+    const obj = /<obj type="HostSystem">([^<]*)<\/obj>/.exec(body);
+    if (!obj) continue;
+    const seg = (name) => {
+      const i = body.indexOf(`<name>${name}</name>`);
+      if (i < 0) return null;
+      const e = body.indexOf('</propSet>', i);
+      return body.slice(i, e < 0 ? body.length : e);
+    };
+    const sens = seg(HOSTHW_PATHS[0]);
+    const hw = seg(HOSTHW_PATHS[1]);
+    if (sens === null && hw === null) continue;
+    const r = { total: 0, green: 0, yellow: 0, red: 0, unknown: 0, problems: [], parts: [] };
+    if (sens) {
+      eachElement(sens, 'HostNumericSensorInfo', MAX_SENSORS, (el) => {
+        const state = stateIn(el, 'healthState');
+        r.total += 1;
+        r[state] += 1;
+        if ((state === 'yellow' || state === 'red') && r.problems.length < MAX_SENSOR_PROBLEMS * 4) {
+          const raw = Number(first(el, 'currentReading', 24));
+          const mod = Number(first(el, 'unitModifier', 8) || 0);
+          const reading = Number.isFinite(raw) && Number.isInteger(mod) && Math.abs(mod) <= 9 ? Math.round(raw * 10 ** mod * 100) / 100 : null;
+          const type = first(el, 'sensorType', 24);
+          const unit = first(el, 'baseUnits', 24);
+          r.problems.push({ name: first(el, 'name', 160), type: SENSOR_TYPES.has(type) ? type : 'other', state, reading, unit: unit && unit !== 'unspecified' ? unit : null });
+        }
+      });
+    }
+    if (hw) {
+      for (const [tag, part] of PART_TAGS) {
+        eachElement(hw, tag, 256, (el) => {
+          const state = stateIn(el, 'status');
+          if ((state === 'yellow' || state === 'red') && r.parts.length < MAX_PART_PROBLEMS) r.parts.push({ part, name: first(el, 'name', 160), state });
+        });
+      }
+    }
+    // 빨강 먼저
+    r.problems.sort((a, b) => (a.state === b.state ? 0 : a.state === 'red' ? -1 : 1));
+    r.problems = r.problems.slice(0, MAX_SENSOR_PROBLEMS);
+    r.parts.sort((a, b) => (a.state === b.state ? 0 : a.state === 'red' ? -1 : 1));
+    out[obj[1]] = r;
+  }
+  return out;
+}
+
 // VM 목록(conf.vms !== false) — 이름·전원·호스트·크기·게스트·Tools·디스크·경보 상태·스냅숏(만든 시각) ·
 // 그 순간 사용률(0.10.0+, 켜진 VM 만): CPU = quickStats.overallCpuUsage(MHz) ÷ (vCPU × 호스트 코어 MHz), 메모리 = quickStats.guestMemoryUsage(활성 메모리 MB) ÷ 설정 메모리.
 // 활성 메모리는 vCenter 가 표본으로 추정한 값이라 게스트 OS 가 실제로 쓰는 양보다 낮게 나올 수 있다(중앙 화면에 그렇게 적는다).
@@ -870,7 +950,7 @@ export async function collectVcenter(conf, { deadlineMs = 120000 } = {}) {
     return await Promise.race([(async () => {
       await c.login();
       try {
-        const sum = { version: c.sc.version, build: c.sc.build, ...summarize(await c.retrieve(specsFor({ vms: conf.vms !== false }))), perf: null, perfError: null, clusterList: null, clusterError: null, alarmList: null, alarmError: null, hostConfigError: null, hostNetError: null, hostPathsError: null, appliance: null };
+        const sum = { version: c.sc.version, build: c.sc.build, ...summarize(await c.retrieve(specsFor({ vms: conf.vms !== false }))), perf: null, perfError: null, clusterList: null, clusterError: null, alarmList: null, alarmError: null, hostConfigError: null, hostNetError: null, hostPathsError: null, hostSensorsError: null, appliance: null };
         if (conf.clusters !== false) {
           try {
             const parents = [...new Set(sum.hosts.map((h) => h.parent).filter(Boolean))].sort().join(',');
@@ -940,6 +1020,24 @@ export async function collectVcenter(conf, { deadlineMs = 120000 } = {}) {
             if (c.aborted) throw e;
             hostStorCache.delete(conf.url);
             sum.hostPathsError = String(e.message).slice(0, 120);
+          }
+        }
+        if (conf.hostSensors !== false) {
+          try {
+            const live = sum.hosts.filter((h) => h.connection === 'connected');
+            const refs = live.map((h) => h.ref).sort().join(',');
+            let cached = hostHwCache.get(conf.url);
+            if (!cached || Date.now() - cached.at > HOSTHW_REFRESH_MS || cached.refs !== refs) {
+              const byRef = {};
+              if (live.length) await c.retrieveXml([{ type: 'HostSystem', paths: HOSTHW_PATHS }], (xml) => { Object.assign(byRef, parseHostSensors(xml)); });
+              cached = { at: Date.now(), refs, byRef };
+              hostHwCache.set(conf.url, cached);
+            }
+            for (const h of live) if (cached.byRef[h.ref]) h.sensors = { ...cached.byRef[h.ref], readAt: cached.at };
+          } catch (e) {
+            if (c.aborted) throw e;
+            hostHwCache.delete(conf.url);
+            sum.hostSensorsError = String(e.message).slice(0, 120);
           }
         }
         if (conf.alarms !== false) {

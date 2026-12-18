@@ -85,6 +85,7 @@ export default function ComputePage({ tab, corps, query }) {
           <div className="stat"><div className="l">ESXi 호스트</div><div className="v">{n0(sum.hosts)}{sum.maintHosts > 0 && <small className="warn-text-inline"> 유지보수 {sum.maintHosts}</small>}
             {sum.secureWarn > 0 && <small className="warn-text-inline" title="SSH·ESXi Shell 이 오래 켜져 있거나 NTP 가 없는·멈춘 호스트 — 가상화 탭 '볼 것'"> 보안 구성 {sum.secureWarn}</small>}
             {sum.nicIssues > 0 && <small className="warn-text-inline" title="물리 NIC 업링크가 끊겼거나(모두·이중화·일부) 속도가 다른 호스트 — 가상화 탭 '볼 것'"> 업링크 {sum.nicIssues}</small>}
+            {sum.sensorIssues > 0 && <small className="warn-text-inline" title="vCenter 하드웨어 센서(전원·팬·온도·메모리 등)가 노랑·빨강인 호스트(엣지 0.21.0+) — 가상화 탭 '볼 것'"> 센서 {sum.sensorIssues}</small>}
             {sum.pathIssues > 0 && <small className="warn-text-inline" title="스토리지 경로(멀티패스)가 끊긴 호스트 — 모든 경로가 끊긴 LUN 이 있거나 경로 일부가 끊김(엣지 0.20.0+). 가상화 탭 '볼 것'"> 스토리지 경로 {sum.pathIssues}</small>}
             {sum.rebootNeeded > 0 && <small title="설치한 패치·구성이 재부팅 뒤에 적용되는 호스트 — 가상화 탭 '볼 것'"> 재부팅 필요 {sum.rebootNeeded}</small>}</div></div>
           <div className="stat"><div className="l">VM</div><div className="v">{n0(sum.vms)}<small> 켜짐 {n0(sum.vmsOn)}</small>
@@ -261,6 +262,36 @@ function StoragePathCard({ p, staleMin }) {
   );
 }
 
+// vCenter 하드웨어 센서(엣지 0.21.0) — vSphere '하드웨어 상태' 탭과 같은 값. 노랑·빨강 센서·요소만 표로. 판정·글은 서버 hosthw/sensors.js 하나.
+const SENSOR_TYPE = { temperature: '온도', fan: '팬', power: '전원', voltage: '전압', processor: 'CPU', memory: '메모리', storage: '저장 장치', systemBoard: '메인보드', battery: '배터리', bios: 'BIOS', cable: '케이블', watchdog: '워치독', other: '기타' };
+const SENSOR_PART = { memory: '메모리', cpu: 'CPU', storage: '저장 장치' };
+const sensorValue = (x) => (x.reading === null || x.reading === undefined || !x.unit ? '—' : `${x.reading.toLocaleString('en-US')}${x.unit ? ` ${x.unit}` : ''}`);
+function SensorCard({ s, staleMin }) {
+  const rows = [
+    ...s.problems.map((x, i) => ({ key: `s${i}`, state: x.state, kind: SENSOR_TYPE[x.type] || '기타', name: x.name, value: sensorValue(x), src: '센서' })),
+    ...s.parts.map((x, i) => ({ key: `p${i}`, state: x.state, kind: SENSOR_PART[x.part], name: x.name, value: '—', src: '하드웨어 상태' })),
+  ];
+  return (
+    <section className="card">
+      <h3 style={{ marginTop: 0 }}>하드웨어 센서 <span className="muted small">— vCenter 경유 · 센서 {s.total}개(정상 {s.green} · 경고 {s.yellow} · 위험 {s.red} · 상태 모름 {s.unknown}) · 읽은 시각 {fmtTime(s.readAt ?? s.observedAt)}{s.stale ? ` · ${staleMin}분 넘게 새 값 없음(판정 안 함)` : ''}</span></h3>
+      {!s.stale && s.issues.length > 0 && <ul className="path-issues small">{s.issues.map((i) => <li key={i.label} className={i.level === 'bad' ? 'bad-text' : 'warn-text-inline'}>{i.text}</li>)}</ul>}
+      {!s.stale && !s.issues.length && <p className="small good-text" style={{ margin: 0 }}>노랑·빨강 센서가 없습니다{s.unknown ? ` — 상태를 알리지 않는 센서 ${s.unknown}개는 판정하지 않았습니다` : ''}.</p>}
+      {rows.length > 0 && (
+        <div style={{ marginTop: 8 }}>
+          <Table rows={rows} rowKey={(r) => r.key} limit={8} columns={[
+            { key: 'state', title: '상태', sort: (r) => (r.state === 'red' ? 0 : 1), render: (r) => <span className={`badge ${r.state === 'red' ? 'bad' : 'warn'}`}>{r.state === 'red' ? '위험' : '경고'}</span> },
+            { key: 'kind', title: '종류' },
+            { key: 'name', title: '이름', render: (r) => <div className="td-wrap">{r.name || '(이름 없음)'}</div> },
+            { key: 'value', title: '값', render: (r) => r.value },
+            { key: 'src', title: '출처', render: (r) => <span className="muted small">{r.src}</span> },
+          ]} />
+        </div>
+      )}
+      <p className="muted small" style={{ margin: '6px 0 0' }}>BMC(Redfish)와는 출처가 다릅니다 — 같은 고장이 양쪽에 보일 수 있고, BMC 계정이 없는 호스트는 이 카드로만 봅니다.</p>
+    </section>
+  );
+}
+
 function HostCard({ h, focus, dsFocus, netFocus, picked, onPick, mode, services, isOut, onOut }) {
   const dimOf = (m) => (dsFocus && !(m.ds || []).includes(dsFocus)) || (netFocus && !netHit(m, netFocus)) || (focus === null ? false : mode === 'svc' ? (focus === 'none' ? m.svc !== null : m.svc !== focus) : isUse(mode) ? bucketOf(useOf(m, mode)) !== focus : focus !== m.tone);
   // 사용률 모드 — 이 호스트에서 가장 바쁜 VM(마지막 표본)
@@ -279,6 +310,9 @@ function HostCard({ h, focus, dsFocus, netFocus, picked, onPick, mode, services,
   const nic = nicI.length ? <a className={`badge ${h.nic.tone === 'info' ? '' : h.nic.tone}`} href={`#/compute/server${q({ id: h.deviceId })}`} title={nicI.map((i) => i.text).join('\n')}>{nicI[0].label}{nicI.length > 1 && ` +${nicI.length - 1}`}</a> : null;
   // 스토리지 경로(엣지 0.20.0, hoststor/paths.js) — 모든 경로 끊김(문제)·이중화/일부 끊김(주의)·꺼 둠·하나뿐(참고)
   const pathI = h.path && !h.path.stale ? h.path.issues : [];
+  // vCenter 하드웨어 센서(엣지 0.21.0, hosthw/sensors.js) — 빨강(문제)·노랑(주의) 센서 수
+  const sensorI = h.sensor && !h.sensor.stale ? h.sensor.issues : [];
+  const sensor = sensorI.length ? <a className={`badge ${h.sensor.tone}`} href={`#/compute/server${q({ id: h.deviceId })}`} title={sensorI.map((i) => i.text).join('\n')}>{sensorI[0].label} {sensorI[0].count}{sensorI.length > 1 && ` +${sensorI[1].count}`}</a> : null;
   const path = pathI.length ? <a className={`badge ${h.path.tone === 'info' ? '' : h.path.tone}`} href={`#/compute/server${q({ id: h.deviceId })}`} title={pathI.map((i) => i.text).join('\n')}>{pathI[0].label}{pathI.length > 1 && ` +${pathI.length - 1}`}</a> : null;
   // 장비 상태(보고 끊김·장애)·Redfish 하드웨어 — 물리 서버 화면과 같은 판정. 누르면 그 서버 화면으로.
   const down = h.state === 'down' || h.state === 'stale';
@@ -289,7 +323,7 @@ function HostCard({ h, focus, dsFocus, netFocus, picked, onPick, mode, services,
         {h.deviceId ? <a href={`#/compute/server${q({ id: h.deviceId })}`} title="물리 서버 화면(하드웨어·이벤트·VM)"><b>{h.name}</b></a> : <b>{h.name}</b>}
         {tag}
       </div>
-      {(down || hwBad || behind || sec || reboot || nic || path || h.netOdd) && (
+      {(down || hwBad || sensor || behind || sec || reboot || nic || path || h.netOdd) && (
         <div className="chips cmp-host-hw">
           {down && <span className="badge bad">{STATE_LABEL[h.state]}</span>}
           {path}
@@ -298,6 +332,7 @@ function HostCard({ h, focus, dsFocus, netFocus, picked, onPick, mode, services,
           {reboot}
           {behind}
           {sec}
+          {sensor}
           {hwBad && <a className={`badge ${h.hw.tone}`} href={`#/compute/server${q({ id: h.deviceId })}`} title="Redfish 하드웨어 — 누르면 구성 요소">하드웨어 {h.hw.tone === 'bad' ? '위험' : '경고'}{h.hw.issues.length > 0 && ` · ${h.hw.issues.map((x) => x.label).join('·')}`}</a>}
         </div>
       )}
@@ -687,8 +722,8 @@ function VmDetail({ vm, host, cluster, services, vcId }) {
 
 const FLEET_SHOW = 4;
 const CONN_TEXT = { connected: '연결됨', disconnected: '연결 끊김(호스트)', orphaned: '고아(호스트에 없음)', inaccessible: '접근 불가(구성 파일)', invalid: '잘못됨(구성 오류)' };
-const SERVER_KINDS = new Set(['hw', 'host', 'secure', 'reboot', 'nic', 'storpath', 'pgdrift', 'memreclaim']); // 한 서버로 데려가는 볼 것
-const FLEET_ACT = { balance: '이동안', runway: '추이', n1: '추이', ds: '데이터스토어', hw: '물리 서버', host: '물리 서버', secure: '물리 서버', reboot: '물리 서버', nic: '물리 서버', storpath: '물리 서버', pgdrift: '물리 서버', memreclaim: '물리 서버', vmconn: 'VM 목록' };
+const SERVER_KINDS = new Set(['hw', 'host', 'sensor', 'secure', 'reboot', 'nic', 'storpath', 'pgdrift', 'memreclaim']); // 한 서버로 데려가는 볼 것
+const FLEET_ACT = { balance: '이동안', runway: '추이', n1: '추이', ds: '데이터스토어', hw: '물리 서버', host: '물리 서버', secure: '물리 서버', reboot: '물리 서버', nic: '물리 서버', storpath: '물리 서버', sensor: '물리 서버', pgdrift: '물리 서버', memreclaim: '물리 서버', vmconn: 'VM 목록' };
 const VM_LIST_KINDS = { vmconn: 'conn' }; // VM 목록(점검 항목)으로 데려가는 볼 것
 /** vCenter 전체에서 볼 것 — 문제·주의만(서버 compute.js fleetChecks, '이 vCenter 에서 볼 것' 과 같은 판정). 줄을 누르면 그 vCenter 의 그 자리(패널)로. */
 function FleetChecks({ corpId, cur, vcCount, onOpen }) {
@@ -1140,6 +1175,7 @@ function ServerPage({ id }) {
       )}
       {host?.nics && <NicCard n={host.nics} staleMin={host.nicStaleMin} drift={host.netDrift} />}
       {host?.paths && <StoragePathCard p={host.paths} staleMin={host.pathStaleMin} />}
+      {host?.sensors && <SensorCard s={host.sensors} staleMin={host.sensorStaleMin} />}
       <section className="card">
         <h3 style={{ marginTop: 0 }}>추이 <span className="muted small">— CPU·메모리·디스크{hw ? '·온도·전력' : ''}·가용률, 이벤트·변경 표시</span></h3>
         <DeviceMetrics corpId={s.corpId} deviceId={s.id} />

@@ -98,6 +98,9 @@ CENTRAL_URL=https://dvc.example.com AGENT_TOKEN=dvce_xxx node edge/agent.js
   10분에 한 번(연결된 호스트가 바뀌면 바로) 읽어 호스트 보고의 `paths` 에 요약으로 싣습니다 — LUN 수·공유(FC·FCoE·iSCSI) LUN 수·공유인데 경로 하나뿐인 수·모든 경로 끊긴 LUN 수·일부 끊긴 LUN 수,
   그리고 끊기거나 꺼 둔 경로가 있는 LUN 만 32개까지(끊긴 경로 이름 4개씩). LUN 은 호스트당 1,024개까지 셉니다. 읽기만 합니다. 끄려면 항목에 `"hostStorage": false`.
   LUN 이 많은 호스트는 응답이 수백 KB 가 될 수 있습니다(그래서 10분 캐시). 실제 vCenter 로는 아직 시험하지 않았습니다(가짜 응답으로만 확인).
+- **하드웨어 센서(vCenter 경유)**(엣지 0.21.0): ESXi 호스트마다 `runtime.healthSystemRuntime.systemHealthInfo.numericSensorInfo`(IPMI 숫자 센서 — 상태 green·yellow·red·unknown, 값·단위·종류)와
+  `runtime.healthSystemRuntime.hardwareStatusInfo`(메모리·CPU·저장 장치 요소 상태)를 10분에 한 번 읽어 호스트 보고의 `sensors` 에 싣습니다 — 상태별 수와 노랑·빨강 센서 24개·요소 16개만.
+  vSphere 클라이언트 '하드웨어 상태' 탭과 같은 값이라 BMC(Redfish) 계정이 없어도 하드웨어 이상을 봅니다. 읽기만 합니다. 끄려면 항목에 `"hostSensors": false`. 실제 vCenter 로는 아직 시험하지 않았습니다(가짜 응답으로만 확인).
 
 - **VM 네트워크**(엣지 0.17.0): VM 목록을 읽을 때 VM `network`(vNIC 이 붙은 포트그룹 참조)와 `Network` 개체 이름(표준·분산 포트그룹·NSX 네트워크)을 함께 읽어
   VM 마다 `networks`(이름, 10개까지)를 싣습니다. 따로 켤 설정은 없고 `"vms": false` 면 읽지 않습니다. 실제 vCenter 로는 아직 시험하지 않았습니다(가짜 응답으로만 확인).
