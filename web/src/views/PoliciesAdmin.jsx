@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { get, post, patch, del, label, fmtTime } from '../api.js';
 import Table from '../components/Table.jsx';
 import { ErrorBox, Card, Field } from '../components/ui.jsx';
+import MonitorPreview from './MonitorPreview.jsx';
 
 const TYPES = ['naming', 'required_fields', 'monitoring'];
 const DEVICE_TYPES = ['vcenter', 'esxi_host', 'server', 'storage', 'network', 'san_switch', 'other'];
@@ -41,9 +42,19 @@ export default function PoliciesAdmin({ corps, canEdit }) {
   const [form, setForm] = useState(null);
   const [error, setError] = useState(null);
   const [msg, setMsg] = useState(null);
+  const [preview, setPreview] = useState(null);
+  const [previewing, setPreviewing] = useState(false);
+  useEffect(() => { setPreview(null); }, [form?.id, form?.type, form === null]);
   const load = useCallback(() => get('/api/policies').then(setRows, setError), []);
   useEffect(() => { load(); }, [load]);
   const corpCode = (id) => corps.find((c) => c.id === id)?.code || `#${id}`;
+
+  const runPreview = async () => {
+    setError(null); setPreviewing(true);
+    try {
+      setPreview(await post('/api/policies/preview', { rules: rulesBody(form), targetAll: form.targetAll, targetCorpIds: form.targetAll ? [] : form.targetCorpIds }));
+    } catch (e) { setError(e); setPreview(null); } finally { setPreviewing(false); }
+  };
 
   const save = async () => {
     setError(null); setMsg(null);
@@ -161,8 +172,10 @@ export default function PoliciesAdmin({ corps, canEdit }) {
           </div>
           <div className="actions" style={{ marginTop: 12 }}>
             <button className="primary" onClick={save} disabled={!form.name}>{form.id ? '고쳐서 다시 내리기' : '정책 내리기'}</button>
-            <button onClick={() => setForm(null)}>취소</button>
+            {form.type === 'monitoring' && <button onClick={runPreview} disabled={previewing}>{previewing ? '계산 중…' : '미리보기(지금·지난 7일)'}</button>}
+            <button onClick={() => { setForm(null); setPreview(null); }}>취소</button>
           </div>
+          {form.type === 'monitoring' && preview && <MonitorPreview r={preview} />}
         </Card>
       )}
       <Card title={`정책 ${rows.length}건`} actions={canEdit && !form && <button className="primary" onClick={() => setForm(EMPTY)}>새 정책</button>}>
