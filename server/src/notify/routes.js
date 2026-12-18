@@ -1,5 +1,6 @@
 // 알림 채널 API — 조회는 중앙 역할, 만들기·고치기·지우기·시험 발송은 중앙 관리자.
 import express from 'express';
+import { channelHealth, failingChannels } from './health.js';
 import { parseTagFilter } from '../tags.js';
 import { requireCentral, requireCentralAdmin } from '../auth/access.js';
 import { audit } from '../audit.js';
@@ -69,7 +70,14 @@ export function notifyRouter(db) {
   const r = express.Router();
 
   r.get('/channels', requireCentral, (_req, res) => {
-    res.json(db.prepare('SELECT id FROM notify_channels ORDER BY name').all().map((x) => getChannel(db, x.id)));
+    const at = Date.now();
+    res.json(db.prepare('SELECT id FROM notify_channels ORDER BY name').all().map((x) => ({ ...getChannel(db, x.id), health: channelHealth(db, x.id, at) })));
+  });
+
+  /** 실패 중인 채널(사용 중인 것만) — 현황 화면 경고. 중앙 역할만. */
+  r.get('/health', requireCentral, (_req, res) => {
+    const failing = failingChannels(db);
+    res.json({ channels: db.prepare('SELECT COUNT(*) AS n FROM notify_channels WHERE enabled = 1').get().n, failing });
   });
 
   r.post('/channels', requireCentralAdmin, wrap((req, res) => {

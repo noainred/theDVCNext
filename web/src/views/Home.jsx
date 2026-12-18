@@ -46,6 +46,7 @@ export default function Home({ me }) {
         <Stat label="정책 위반 장비" value={t.violatingDevices} tone={t.violatingDevices ? 'warn' : ''} />
         <Stat label="엣지 온라인" value={`${t.agentsOnline}/${t.agents}`} tone={t.agentsOnline < t.agents ? 'warn' : ''} />
       </div>
+      {central && <NotifyWarning />}
       {incidents.length > 0 && (
         <Card title={`진행 중인 사건 ${incidents.length}건${incidents.some((i) => i.assignee?.id === me.id) ? ` · 내가 담당 ${incidents.filter((i) => i.assignee?.id === me.id).length}건` : ''}`}>
           <IncidentsTable rows={[...incidents].sort((a, b) => (b.assignee?.id === me.id) - (a.assignee?.id === me.id))} showCorp limit={20} />
@@ -93,5 +94,18 @@ export default function Home({ me }) {
         />
       </Card>
     </>
+  );
+}
+
+/** 알림 채널이 전송에 실패하고 있으면 맨 위에 경고 — 알림이 안 나가는 것은 알림으로 알릴 수 없다. 중앙 역할만. */
+function NotifyWarning() {
+  const [h, setH] = useState(null);
+  useEffect(() => { get('/api/notify/health').then(setH, () => setH(null)); }, []);
+  if (!h?.failing.length) return null;
+  return (
+    <div className="note bad-note">
+      알림 채널 {h.failing.length}개가 전송에 실패하고 있습니다 — {h.failing.map((c) => `${c.name}(${c.retrying ? '재시도 중' : c.lastError || '실패'})`).join(', ')}.
+      {' '}이 채널로는 장애 알림이 가지 않습니다. <a href="#/policies/notify">알림 설정에서 확인</a>
+    </div>
   );
 }

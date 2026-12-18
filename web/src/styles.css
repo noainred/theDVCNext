@@ -236,3 +236,4 @@ a.badge-link { text-decoration: none; }
 /* 감시 정책 미리보기 */
 .preview { margin-top: 14px; padding-top: 12px; border-top: 1px dashed #c4ccd6; min-width: 0; }
 .preview h4 { margin: 8px 0 4px; font-size: 13px; }
+.note.bad-note { background: #fef3f2; border-color: #fecdca; color: #b42318; }
