@@ -358,7 +358,9 @@ export function summarize(objects) {
       const cpuTotal = mhz !== null && cores !== null ? mhz * cores : null;
       const memTotalMb = memBytes !== null ? memBytes / 1048576 : null;
       hosts.push({
-        ref: o.ref, parent: p.parent || null, cores, name: p.name || o.ref, connection: conn, maintenance: p['runtime.inMaintenanceMode'] === 'true',
+        ref: o.ref, parent: p.parent || null, cores, name: p.name || o.ref, connection: conn,
+        // 유지보수 모드 — 못 읽었으면 null(중앙이 기록을 건드리지 않게). 클러스터 여유 계산은 참일 때만 뺀다.
+        maintenance: p['runtime.inMaintenanceMode'] === 'true' ? true : p['runtime.inMaintenanceMode'] === 'false' ? false : null,
         cpuUsed, cpuTotal, memUsed, memTotalMb,
         cpu: ratio(cpuUsed, cpuTotal), memory: ratio(memUsed, memTotalMb),
         // 구성(버전·하드웨어) — 변경 추적용. 못 읽으면 null.

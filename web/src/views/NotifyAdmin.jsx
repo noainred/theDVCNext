@@ -150,6 +150,7 @@ export default function NotifyAdmin({ corps, canEdit }) {
       <RoutePreview />
       <PortalSettings canEdit={canEdit} />
       <FlapSettings canEdit={canEdit} />
+      <VcMaintSettings canEdit={canEdit} />
       <Card title="최근 발송" actions={<button onClick={load}>새로고침</button>}>
         <Table
           rows={outbox}
@@ -199,6 +200,41 @@ function FlapSettings({ canEdit }) {
         </div>
       ) : (
         <p style={{ marginBottom: 0 }}>{v.flapCount ? <>지금: <b>{v.flapWindowMin}분 안에 {v.flapCount}번</b> 열리면 플래핑으로 봅니다.</> : <b>꺼짐</b>}</p>
+      )}
+    </Card>
+  );
+}
+
+/** vCenter 유지보수 모드(전사) — 유지보수 모드인 ESXi 호스트 알림 무음, '오래됨' 기준 일수. 중앙 역할만 보이고, 바꾸기는 중앙 관리자. */
+function VcMaintSettings({ canEdit }) {
+  const [v, setV] = useState(null);
+  const [form, setForm] = useState(null);
+  const [error, setError] = useState(null);
+  useEffect(() => { get('/api/settings/alerting').then(setV, () => setV(false)); }, []);
+  if (!v) return null;
+  const save = async () => {
+    try { setV({ ...v, ...(await put('/api/settings/alerting', { vcMaintMute: form.vcMaintMute, maintLongDays: Number(form.maintLongDays) })) }); setForm(null); setError(null); } catch (e) { setError(e); }
+  };
+  return (
+    <Card title="vCenter 유지보수 모드" actions={canEdit && !form && <button onClick={() => setForm({ vcMaintMute: v.vcMaintMute, maintLongDays: v.maintLongDays })}>수정</button>}>
+      <ErrorBox error={error} />
+      <p className="muted">
+        vCenter 에서 유지보수 모드로 둔 ESXi 호스트는 패치·재부팅 중 ‘응답 없음’ 이 나는 것이 정상입니다. 무음을 켜 두면 그동안 그 호스트의 알림을 보내지 않습니다(이벤트는 남김 · 엣지 0.7.0 부터).
+        정한 일수를 넘긴 호스트는 용량 화면과 아침 요약에 ‘오래됨’ 으로 보입니다 — 클러스터 여유에서 빠진 채 잊히지 않게.
+      </p>
+      {form ? (
+        <div className="subform">
+          <div className="form">
+            <Field label="알림"><label className="inline-check"><input type="checkbox" checked={form.vcMaintMute} onChange={(e) => setForm({ ...form, vcMaintMute: e.target.checked })} /> 유지보수 모드 동안 무음</label></Field>
+            <Field label="오래됨 기준(일, 1~90)"><input type="number" min="1" max="90" value={form.maintLongDays} onChange={(e) => setForm({ ...form, maintLongDays: e.target.value })} /></Field>
+          </div>
+          <div className="actions" style={{ marginTop: 10 }}>
+            <button className="primary" onClick={save}>저장</button>
+            <button onClick={() => setForm(null)}>취소</button>
+          </div>
+        </div>
+      ) : (
+        <p style={{ marginBottom: 0 }}>지금: 무음 <b>{v.vcMaintMute ? '켬' : '끔'}</b> · <b>{v.maintLongDays}일</b> 넘으면 오래됨.</p>
       )}
     </Card>
   );

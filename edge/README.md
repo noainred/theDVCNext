@@ -77,6 +77,9 @@ CENTRAL_URL=https://dvc.example.com AGENT_TOKEN=dvce_xxx node edge/agent.js
 - **vCenter 경보**(엣지 0.6.0): 데이터센터·클러스터·호스트·데이터스토어에 걸린 vCenter 경보(빨강·노랑, 경보 이름·대상·시작 시각·확인 여부)를 보고에 싣습니다.
   경보 이름은 1시간마다 다시 읽습니다. 못 읽어도 기본 수집은 그대로 보냅니다. 끄려면 항목에 `"alarms": false`. 실제 vCenter 로는 아직 시험하지 않았습니다.
 
+- **유지보수 모드**(엣지 0.7.0): ESXi 호스트 장비 보고에 `vcMaintenance`(vCenter `runtime.inMaintenanceMode`, 참/거짓)를 싣습니다. 못 읽은 호스트는 싣지 않습니다.
+  중앙은 유지보수 모드인 동안 그 호스트의 알림을 보내지 않고(설정으로 끔), 오래 유지보수 모드인 호스트를 용량 화면에 보입니다. 따로 켤 설정은 없습니다.
+
 vCenter 에 없는 장비는 관리 주소 TCP 도달 여부로 판단합니다. 그 밖의 지표는 `METRICS_FILE` 로 넘길 수 있습니다.
 
 ## 서버 하드웨어 수집(Redfish)

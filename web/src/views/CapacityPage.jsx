@@ -5,15 +5,17 @@ import Table from '../components/Table.jsx';
 import { HotClusters } from '../components/Clusters.jsx';
 import { HotDatastores, DatastoreTable } from '../components/Datastores.jsx';
 import { ForecastTable } from '../components/Insights.jsx';
+import { MaintHosts } from '../components/MaintHosts.jsx';
 
 // 용량 한눈에 — 법인별로 클러스터 N+1 · 데이터스토어 · 곧 가득 찰 것 · 스토리지를 모아 본다. 법인을 누르면 아래 목록이 그 법인만.
 const n = (v, tone) => (v ? <b className={tone}>{v}</b> : <span className="muted">0</span>);
 
-export function capacityChips(t, soonDays) {
+export function capacityChips(t, soonDays, longDays) {
   return [
     ['클러스터 N+1 부족', t.clusters.over, 'bad'], ['빠듯함', t.clusters.tight, 'warn'], ['1대만 일함', t.clusters.single, 'warn'], ['HA 꺼짐', t.clusters.haOff, 'warn'],
     ['데이터스토어 85% 이상', t.datastores.hot, 'warn'], ['데이터스토어 접근 불가', t.datastores.inaccessible, 'bad'],
     [`${soonDays}일 안 가득 참 — 데이터스토어`, t.datastores.soon, 'warn'], [`${soonDays}일 안 가득 참 — 장비`, t.forecasts.soon, 'warn'], ['스토리지 기준 넘음', t.storage.over, 'warn'],
+    [`유지보수 모드 ${longDays}일 넘음`, t.maint.long, 'warn'],
   ];
 }
 
@@ -31,12 +33,12 @@ export default function CapacityPage({ corpId = '' }) {
       <div className="head">
         <div>
           <h2>용량{corp ? ` — ${corp.code}` : ''}</h2>
-          <p className="sub">클러스터 N+1 · 데이터스토어 · {sum.soonDays}일 안에 가득 찰 것 · 스토리지를 법인별로 모았습니다. 판정은 각 화면과 같습니다(새로 계산하지 않음).</p>
+          <p className="sub">클러스터 N+1 · 데이터스토어 · {sum.soonDays}일 안에 가득 찰 것 · 스토리지 · 유지보수 모드 호스트를 법인별로 모았습니다. 판정은 각 화면과 같습니다(새로 계산하지 않음).</p>
         </div>
         <div className="actions">{corp && <a className="btn" href="#/capacity">전체 법인 보기</a>}<a className="btn" href="#/">현황으로</a></div>
       </div>
       <div className="chips" style={{ marginBottom: 12 }}>
-        {capacityChips(corp || sum.totals, sum.soonDays).map(([label, v, tone]) => <span key={label} className={`badge ${v ? tone : ''}`}>{label} {v}</span>)}
+        {capacityChips(corp || sum.totals, sum.soonDays, sum.maintLongDays).map(([label, v, tone]) => <span key={label} className={`badge ${v ? tone : ''}`}>{label} {v}</span>)}
       </div>
       {!corp && (
         <Card title="법인별">
@@ -47,11 +49,13 @@ export default function CapacityPage({ corpId = '' }) {
             { key: 'ds', title: `데이터스토어 ${sum.datastorePct}%+ · 접근 불가`, sort: (c) => c.datastores.inaccessible * 1000 + c.datastores.hot, render: (c) => (c.datastores.total ? <>{n(c.datastores.hot, 'warn-text-inline')} · {n(c.datastores.inaccessible, 'bad-text')} <span className="muted small">/ {c.datastores.total}곳</span></> : <span className="muted">—</span>) },
             { key: 'soon', title: `${sum.soonDays}일 안 가득 참 (데이터스토어 · 장비)`, sort: (c) => c.datastores.soon + c.forecasts.soon, render: (c) => <>{n(c.datastores.soon, 'warn-text-inline')} · {n(c.forecasts.soon, 'warn-text-inline')}</> },
             { key: 'st', title: '스토리지 기준 넘음', sort: (c) => c.storage.over, render: (c) => (c.storage.total ? <>{n(c.storage.over, 'warn-text-inline')} <span className="muted small">/ {c.storage.total}대</span></> : <span className="muted">—</span>) },
+            { key: 'mm', title: `유지보수 모드 (${sum.maintLongDays}일 넘음)`, sort: (c) => c.maint.long * 1000 + c.maint.hosts, render: (c) => (c.maint.hosts ? <>{c.maint.hosts} <span className="muted small">(</span>{n(c.maint.long, 'warn-text-inline')}<span className="muted small">)</span></> : <span className="muted">0</span>) },
           ]} />
           <p className="muted small" style={{ marginBottom: 0 }}>법인을 누르면 아래 목록이 그 법인만 보입니다. '—' 는 그 법인에 해당 정보를 보낸 장비가 없다는 뜻입니다.</p>
         </Card>
       )}
       <HotClusters corpId={corpId} />
+      <MaintHosts corpId={corpId} />
       <HotDatastores corpId={corpId} />
       <Card title={`${sum.soonDays}일 안에 가득 찰 것`}>
         {!soon ? <div className="muted">불러오는 중…</div> : (

@@ -1,9 +1,12 @@
 // 용량 한눈에 — 법인마다 클러스터 N+1 · 데이터스토어(기준 이상·접근 불가·곧 가득 참) · 장비 용량 예측(곧 가득 참) · 스토리지(기준 넘음)를 센다.
-// 새로 판정하지 않는다 — 각 모듈이 이미 계산해 둔 결과(clusters · datastores · datastore_forecasts · device_forecasts · device_storage)를 모은다.
+// 새로 판정하지 않는다 — 각 모듈이 이미 계산해 둔 결과(clusters · datastores · datastore_forecasts · device_forecasts · device_storage ·
+// host_maintenance)를 모은다. 유지보수 모드 호스트는 클러스터 여유에서 빠지므로 여기서 같이 센다.
 import { DEFAULT_DATASTORE_PCT } from '../datastore/datastores.js';
 import { corpStorage } from '../storage/storage.js';
 import { policiesForCorp, listPolicies } from '../policy/store.js';
 import { F, F_ORDER, fOut } from '../insight/routes.js';
+import { maintCountsByCorp } from '../hostmaint/hostmaint.js';
+import { getAlerting } from '../settings.js';
 
 export const SOON_DAYS = 30;
 
@@ -12,6 +15,7 @@ const emptyCorp = () => ({
   datastores: { total: 0, hot: 0, inaccessible: 0, soon: 0 },
   forecasts: { soon: 0 },
   storage: { total: 0, over: 0 },
+  maint: { hosts: 0, long: 0 },
 });
 
 /** corps = [{ id, code, name }] — 볼 수 있는 법인만 넘긴다. */
@@ -36,6 +40,8 @@ export function capacitySummary(db, corps, at = Date.now()) {
     WHERE d.status != 'retired' AND f.days_to_full IS NOT NULL AND f.days_to_full <= ? AND f.corp_id IN (SELECT value FROM json_each(?)) GROUP BY f.corp_id`).all(SOON_DAYS, ids)) {
     by.get(r.corp_id).forecasts.soon = r.n;
   }
+  const alerting = getAlerting(db);
+  for (const [corpId, m] of maintCountsByCorp(db, corps.map((c) => c.id), at, alerting)) by.get(corpId).maint = m;
   const all = listPolicies(db);
   for (const c of corps) {
     const st = corpStorage(db, c.id, at, policiesForCorp(db, c.id, all)).total;
@@ -44,7 +50,7 @@ export function capacitySummary(db, corps, at = Date.now()) {
   const rows = [...by.values()];
   const totals = emptyCorp();
   for (const r of rows) for (const k of Object.keys(totals)) for (const f of Object.keys(totals[k])) totals[k][f] += r[k][f];
-  return { soonDays: SOON_DAYS, datastorePct: DEFAULT_DATASTORE_PCT, corps: rows, totals };
+  return { soonDays: SOON_DAYS, datastorePct: DEFAULT_DATASTORE_PCT, maintLongDays: alerting.maintLongDays, corps: rows, totals };
 }
 
 /** 장비 용량 예측 중 days 안에 가득 찰 것(가까운 순). */

@@ -5,6 +5,8 @@ import { readCorpOr404 } from '../routes/corps.js';
 import { wrap, bad } from '../validate.js';
 import { capacitySummary, soonForecasts, SOON_DAYS } from './capacity.js';
 import { findDatastores } from '../datastore/datastores.js';
+import { listMaintHosts } from '../hostmaint/hostmaint.js';
+import { getAlerting } from '../settings.js';
 
 export function capacityRouter(db) {
   const r = express.Router();
@@ -34,6 +36,15 @@ export function capacityRouter(db) {
     const ids = corps.map((c) => c.id);
     if (!ids.length) return res.json({ days: d, devices: [], datastores: [] });
     res.json({ days: d, devices: soonForecasts(db, ids, d), datastores: findDatastores(db, ids, { mode: 'forecast', days: d, limit: 50 }).rows });
+  }));
+
+  /** vCenter 유지보수 모드 호스트 — 오래된 것 먼저. ?corpId= ?long=1(기준 일수 넘은 것만) */
+  r.get('/capacity/maintenance', wrap((req, res) => {
+    const ids = scope(req).map((c) => c.id);
+    const alerting = getAlerting(db);
+    const out = { longDays: alerting.maintLongDays, muting: alerting.vcMaintMute };
+    if (!ids.length) return res.json({ ...out, rows: [] });
+    res.json({ ...out, rows: listMaintHosts(db, ids, Date.now(), { longOnly: req.query.long === '1' }, alerting) });
   }));
   return r;
 }

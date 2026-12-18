@@ -11,6 +11,7 @@ import { readCorpOr404 } from '../routes/corps.js';
 import { eventOut } from '../routes/events.js';
 import { analyzeIncident } from '../incident/incidents.js';
 import { activeDowntimes, muteOf } from '../monitor/downtime.js';
+import { vcMaintMutedIds } from '../hostmaint/hostmaint.js';
 import { ancestors } from '../dependency/dependency.js';
 import { DEVICE_TYPES } from '../policy/engine.js';
 import { parseTagFilter, matchTags, colToTags } from '../tags.js';
@@ -50,8 +51,8 @@ function facts(db, e, t) {
       out.push({ tone: '', text: `사건 #${inc.id} 에 묶여 있습니다${h ? ` — 원인 후보(추정): ${h.title}` : ''}.`, href: `#/corps/${e.corp_id}/incidents/${inc.id}` });
     }
   }
-  const mute = muteOf({ id: e.device_id, tags: colToTags(e.dtags), status: e.dstatus, ancestors: ancestors(db, e.device_id) }, activeDowntimes(db, e.corp_id, t));
-  if (mute) out.push({ tone: '', text: '지금 점검 시간(무음)입니다 — 알림은 보내지 않습니다.' });
+  const mute = muteOf({ id: e.device_id, tags: colToTags(e.dtags), status: e.dstatus, ancestors: ancestors(db, e.device_id), vcMaint: vcMaintMutedIds(db, e.corp_id, t).has(e.device_id) }, activeDowntimes(db, e.corp_id, t));
+  if (mute) out.push({ tone: '', text: mute.vcMaint ? 'vCenter 유지보수 모드라 알림은 보내지 않습니다(설정에서 끌 수 있습니다).' : '지금 점검 시간(무음)입니다 — 알림은 보내지 않습니다.' });
   if (e.kind.startsWith('breach:')) {
     const m = e.kind.slice(7);
     const f = db.prepare('SELECT * FROM device_forecasts WHERE device_id = ? AND metric = ?').get(e.device_id, m);

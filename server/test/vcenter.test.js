@@ -92,6 +92,8 @@ test('응답 파싱과 집계 — 끊긴 호스트 quickStats 는 쓰지 않고,
   assert.equal(sum.disk, 75);     // ds-2 는 freeSpace 결측이라 제외
   assert.deepEqual([sum.vms, sum.vmsOn], [2, 1]); // 템플릿 제외
   assert.equal(sum.hosts.find((h) => h.name === 'kr-esx-02').cpu, null);
+  // 유지보수 모드 — 읽은 'false' 는 거짓, 못 읽었으면 null(중앙 기록을 건드리지 않게)
+  assert.deepEqual(sum.hosts.map((h) => h.maintenance), [false, null]);
 });
 
 test('수집 — 로그인·페이지 이어 받기·뷰 정리·로그아웃', async () => {
@@ -157,6 +159,12 @@ test('엣지 실행 — vCenter·ESXi 호스트 장비에 반영, 인증 실패�
   assert.equal(m.summary.latency.max, 12); // 추이에도 쌓인다
   assert.equal(by['kr-vc-bad'].live.state, 'unknown');
   assert.match(by['kr-vc-bad'].live.detail, /인증 실패/);
+  // 유지보수 모드 — 엣지가 읽은 '거짓' 은 기록을 지우고, 못 읽은 호스트(kr-esx-02)는 건드리지 않는다
+  const ins = t.db.prepare('INSERT INTO host_maintenance (device_id, corp_id, since, seen_at) VALUES (?, ?, 1, 1)');
+  ins.run(by['kr-esx-01'].id, kr.id); ins.run(by['kr-esx-02'].id, kr.id);
+  console.log = () => {};
+  try { await runOnce(env); } finally { console.log = log; }
+  assert.deepEqual(t.db.prepare('SELECT device_id FROM host_maintenance').all().map((r) => r.device_id), [by['kr-esx-02'].id]);
 });
 
 // ── 성능 카운터 ──

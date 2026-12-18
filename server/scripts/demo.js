@@ -86,6 +86,8 @@ for (const a of agents) {
     for (let i = 30; i >= 1; i -= 1) ins.run(d.vcenter_id, d.ds_key, ymd(end - i * 86400000), Math.max(1, Math.round((d.used_pct - i * rate + ((i * 7) % 3) * 0.1) * 10) / 10));
   }
 }
+// 유지보수 모드 호스트(합성) — 5일 전부터였던 것으로 돌려 '오래됨' 을 바로 볼 수 있게(보고로는 하루 전까지만 거슬러 갈 수 있다).
+db.prepare('UPDATE host_maintenance SET since = ?').run(end - 5 * 86400000);
 // 실시간 보고(npm run demo:live)가 쓸 엣지 토큰 — DB 옆, 소유자만 읽기
 fs.writeFileSync(`${dbFile}.demo-agents.json`, JSON.stringify(agents), { mode: 0o600 });
 await refreshInsights(db);

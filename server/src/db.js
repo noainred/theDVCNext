@@ -248,6 +248,13 @@ CREATE TABLE IF NOT EXISTS vc_alarms (
   PRIMARY KEY (vcenter_id, a_key)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_vc_alarms_corp ON vc_alarms(corp_id, entity_type, entity);
+-- vCenter 유지보수 모드 호스트 — 엣지가 ESXi 호스트 보고에 싣는 vcMaintenance. 참인 동안 처음 본 시각(since)을 지키고, 거짓이 오면 지운다.
+CREATE TABLE IF NOT EXISTS host_maintenance (
+  device_id INTEGER PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+  corp_id INTEGER NOT NULL,
+  since INTEGER NOT NULL,
+  seen_at INTEGER NOT NULL
+);
 -- 가상 머신 목록 — 엣지가 vCenter 에서 읽어 보낸 VM(바뀌었을 때·1시간마다). vCenter 장비 단위로 통째 바꾼다(없어진 VM 은 지움).
 -- power_since 는 전원 상태가 바뀌는 것을 본 시각(처음 본 VM 은 NULL — '처음 본 때부터' 로 센다).
 CREATE TABLE IF NOT EXISTS vms (

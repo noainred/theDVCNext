@@ -1,7 +1,7 @@
 // 점검 시간(무음, downtime) — 정해진 시간 동안 그 범위 장비의 알림을 보내지 않는다. 이벤트는 그대로 남긴다(무음 표시).
 //
 // 범위: 장비 하나(device_id, include_downstream 이면 그 장비의 하위 장비 전체도) · 태그 범위(tag_filter) · 둘 다 없으면 법인 전체.
-// 운영 상태가 '점검(maintenance)' 인 장비는 점검 시간 없이도 무음이다.
+// 운영 상태가 '점검(maintenance)' 인 장비는 점검 시간 없이도 무음이다. vCenter 유지보수 모드인 ESXi 호스트도(설정 alerting.vcMaintMute, hostmaint/).
 // 만들기·취소: 그 법인의 corp_admin·corp_operator(장비 쓰기 권한과 같다). 조회: 법인을 볼 수 있는 사용자.
 import express from 'express';
 import { requireAuth, canManageDevices } from '../auth/access.js';
@@ -12,6 +12,7 @@ import { wrap, bad, notFound, forbidden, optStr } from '../validate.js';
 import { parseTagFilter, matchTags, colToTags } from '../tags.js';
 import { activeScheduleWindows } from './schedule.js';
 import { MAX_DEPTH } from '../dependency/dependency.js';
+import { vcMaintMutedIds } from '../hostmaint/hostmaint.js';
 
 export const MAX_DOWNTIME_MS = 30 * 86400000;
 const KEEP_ENDED_MS = 30 * 86400000;
@@ -23,8 +24,8 @@ export function activeDowntimes(db, corpId, at) {
 }
 
 /**
- * 장비가 무음인가 — device: { id, tags[], status, ancestors?[] }(ancestors = 상위 장비 id, 하위 포함 점검 판정용).
- * 맞는 점검 시간(가장 늦게 끝나는 것) 또는 'maintenance' 를 돌려준다.
+ * 장비가 무음인가 — device: { id, tags[], status, ancestors?[], vcMaint? }(ancestors = 상위 장비 id, 하위 포함 점검 판정용 ·
+ * vcMaint = vCenter 유지보수 모드로 무음 대상). 맞는 점검 시간(가장 늦게 끝나는 것) · 운영 상태 '점검' · vCenter 유지보수 모드 순으로 본다.
  */
 export function muteOf(device, downtimes) {
   let hit = null;
@@ -35,19 +36,21 @@ export function muteOf(device, downtimes) {
   }
   if (hit) return { until: hit.ends_at, reason: hit.reason, downtimeId: hit.id };
   if (device.status === 'maintenance') return { until: null, reason: '운영 상태가 점검', downtimeId: null };
+  if (device.vcMaint) return { until: null, reason: 'vCenter 유지보수 모드', downtimeId: null, vcMaint: true };
   return null;
 }
 
 /** 법인 장비 id → 무음 정보 Map(무음인 장비만). */
 export function mutedMap(db, corpId, at) {
   const dts = activeDowntimes(db, corpId, at);
+  const vcm = vcMaintMutedIds(db, corpId, at);
   const out = new Map();
   const rows = dts.length
     ? db.prepare('SELECT id, tags, status, upstream_id FROM devices WHERE corp_id = ?').all(corpId)
-    : db.prepare("SELECT id, tags, status, upstream_id FROM devices WHERE corp_id = ? AND status = 'maintenance'").all(corpId);
+    : db.prepare("SELECT id, tags, status, upstream_id FROM devices WHERE corp_id = ? AND (status = 'maintenance' OR id IN (SELECT value FROM json_each(?)))").all(corpId, JSON.stringify([...vcm]));
   const anc = dts.some((d) => d.include_downstream) ? ancestorFn(rows) : () => [];
   for (const r of rows) {
-    const m = muteOf({ id: r.id, tags: colToTags(r.tags), status: r.status, ancestors: anc(r.id) }, dts);
+    const m = muteOf({ id: r.id, tags: colToTags(r.tags), status: r.status, ancestors: anc(r.id), vcMaint: vcm.has(r.id) }, dts);
     if (m) out.set(r.id, m);
   }
   return out;

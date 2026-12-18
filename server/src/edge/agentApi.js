@@ -23,6 +23,7 @@ import { sanitizeVms, applyVms, MAX_VMS } from '../vms/vms.js';
 import { sanitizeDatastores, datastoreWriter } from '../datastore/datastores.js';
 import { sanitizeClusters, clusterWriter } from '../cluster/clusters.js';
 import { sanitizeAlarms, alarmWriter } from '../vcalarm/alarms.js';
+import { maintWriter } from '../hostmaint/hostmaint.js';
 
 export const MAX_REPORT_DEVICES = 20000;
 const HW_HEALTH = new Set(['ok', 'warning', 'critical']);
@@ -123,6 +124,8 @@ export function sanitizeReport(body, knownNames, receivedAt) {
       datastores: sanitizeDatastores(d.datastores),
       clusters: sanitizeClusters(d.clusters),
       alarms: sanitizeAlarms(d.alarms, receivedAt),
+      // vCenter 유지보수 모드(ESXi 호스트) — 참/거짓만, 그 밖은 '모름'(null, 기록을 건드리지 않는다).
+      vcMaintenance: typeof d.vcMaintenance === 'boolean' ? d.vcMaintenance : null,
     });
   }
   return { observedAt, items: out, unknownNames, invalid };
@@ -168,6 +171,7 @@ export function agentApiRouter(db) {
     const receivedAt = now();
     const devRows = db.prepare('SELECT id, name, type, tags, status FROM devices WHERE corp_id = ?').all(c.id);
     const isVcenter = new Set(devRows.filter((d) => d.type === 'vcenter').map((d) => d.id));
+    const isEsxi = new Set(devRows.filter((d) => d.type === 'esxi_host').map((d) => d.id));
     const ids = new Map(devRows.map((d) => [d.name, d.id]));
     const devices = new Map(devRows.map((d) => [d.name, { id: d.id, tags: colToTags(d.tags), status: d.status }]));
     const rep = sanitizeReport(req.body, ids, receivedAt);
@@ -208,6 +212,7 @@ export function agentApiRouter(db) {
     const writeDatastores = datastoreWriter(db, c.id);
     const writeClusters = clusterWriter(db, c.id);
     const writeAlarms = alarmWriter(db, c.id);
+    const writeMaint = maintWriter(db, c.id);
     let rolled = 0;
     // 서비스 점검 — 이 법인의 사용 중인 점검 id 만 받는다. 판정은 중앙(judge).
     const checkRows = db.prepare(`SELECT c.* FROM http_checks c JOIN devices d ON d.id = c.device_id WHERE d.corp_id = ? AND c.enabled = 1`).all(c.id);
@@ -240,6 +245,8 @@ export function agentApiRouter(db) {
         if (s.clusters) writeClusters(id, s.clusters, rep.observedAt);
         if (s.alarms && !isVcenter.has(id)) s.alarms = null;
         if (s.alarms) writeAlarms(id, s.alarms, receivedAt);
+        // 유지보수 모드는 ESXi 호스트 장비 것만 — 이벤트 판단(무음) 전에 써 둔다(같은 보고의 꺼짐도 무음이 되게).
+        if (isEsxi.has(id)) writeMaint(id, s.vcMaintenance, rep.observedAt);
         if (s.tls) tlsUp.run(id, c.id, s.tls.notAfter, JSON.stringify(s.tls), s.tls.checkedAt);
         counts[s.state] += 1;
       }

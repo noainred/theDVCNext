@@ -56,19 +56,34 @@ function alarmsOf(name, seed, vi, at) {
   return [];
 }
 
+// 데모 유지보수 모드 호스트 — clustersOf 가 유지보수로 둔 호스트(셋째 법인 둘째 vCenter mgmt 의 둘째 호스트)와 같은 장비.
+function maintHostOf(names, seed) {
+  if (seed !== 2) return null;
+  const vc = names.filter((n) => n.includes('-vc-'))[1];
+  if (!vc) return null;
+  return names.filter((n) => n.startsWith(`${vc.split('-vc-')[0]}-esx-`))[5] || null;
+}
+
 /** names 의 장비마다 보고 한 줄. end 는 '지금' 기준(장애 구간 계산용). */
 export function demoDevices(names, seed, at, end = at, { outage = true } = {}) {
   const hour = new Date(at).getUTCHours() + new Date(at).getUTCMinutes() / 60;
+  const maintHost = maintHostOf(names, seed);
   return names.map((name, i) => {
     const k = seed * 1000 + i * 31 + Math.floor(at / STEP);
     const daily = 25 * Math.sin(((hour + seed * 8) / 24) * Math.PI * 2);
     const down = outage && i === 3 && at > end - 40 * 60000;
+    if (name === maintHost) {
+      // 유지보수 모드 — VM 이 다 빠져 사용률이 거의 없다
+      return { name, state: 'up', detail: 'vCenter · connected · 유지보수 모드', cpu: 1 + Math.round(rnd(k) * 2), memory: 3 + Math.round(rnd(k + 1) * 2), disk: null,
+        inventory: inventoryOf(name, seed, i), vcMaintenance: true };
+    }
     return {
       name, state: down ? 'down' : 'up', detail: down ? 'TCP 443 연결 거부' : 'ok',
       cpu: down ? null : Math.round(Math.max(2, Math.min(98, 45 + daily + (i % 5) * 6 + rnd(k) * 12))),
       memory: down ? null : Math.round(55 + (i % 4) * 7 + rnd(k + 1) * 6),
       disk: down ? null : Math.round(40 + i * 1.5 + rnd(k + 2) * 2),
       ...(inventoryOf(name, seed, i) ? { inventory: inventoryOf(name, seed, i) } : {}),
+      ...(name.includes('-esx-') ? { vcMaintenance: name === maintHost } : {}),
       ...(name.includes('-vc-') && !down ? { datastores: datastoresOf(name, seed, names.filter((n) => n.includes('-vc-')).indexOf(name), at) } : {}),
       ...(name.includes('-vc-') && !down ? { clusters: clustersOf(name, seed, names.filter((n) => n.includes('-vc-')).indexOf(name), names, at) } : {}),
       ...(name.includes('-vc-') && !down ? { alarms: alarmsOf(name, seed, names.filter((n) => n.includes('-vc-')).indexOf(name), at) } : {}),
@@ -82,7 +97,8 @@ export function demoVms(names, seed, at) {
   const out = {};
   for (const [vi, vc] of names.filter((n) => n.includes('-vc-')).entries()) {
     const prefix = vc.split('-vc-')[0];
-    const hosts = names.filter((n) => n.startsWith(`${prefix}-esx-`));
+    const mh = maintHostOf(names, seed);
+    const hosts = names.filter((n) => n.startsWith(`${prefix}-esx-`) && n !== mh); // 유지보수 모드 호스트에는 VM 을 두지 않는다(DRS 가 옮긴 상태)
     const vms = [];
     for (let i = 0; i < 28; i += 1) {
       const [role, os, cpu, mem] = ROLES[i % ROLES.length];
