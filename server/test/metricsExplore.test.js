@@ -11,28 +11,38 @@ test('parseBy', () => {
   for (const b of ['tag:', 'tag:Env', 'tags:env', 'vm', 'tag:a b']) assert.equal(parseBy(b), null, b);
 });
 
-test('묶음 롤업 = 장비 롤업의 합·최대(모든 칸)', async () => {
+test('묶음 롤업 = 장비 롤업의 합·최대(모든 칸) · 좁은 판(법인·DC / 종류·법인) = 넓은 표를 다시 묶은 값', async () => {
   const t = await startServer(); const s = await seed(t);
   try {
-    const { kr, tok, krDc1 } = s;
+    const { kr, tok, krDc1, krDc2 } = s;
+    const devs = [['x1', krDc1, 'server'], ['x2', krDc1, 'esxi_host'], ['x3', krDc2, 'server']];
     const ids = [];
-    for (const n of ['x1', 'x2', 'x3']) ids.push((await t.call(tok.kradmin, 'POST', `/api/corps/${kr.id}/devices`, { datacenterId: krDc1.id, type: 'server', name: n })).body.id);
+    for (const [n, dc, type] of devs) ids.push((await t.call(tok.kradmin, 'POST', `/api/corps/${kr.id}/devices`, { datacenterId: dc.id, type, name: n })).body.id);
     const add = rollupWriter(t.db);
     const at = Math.floor(Date.now() / 3600000) * 3600000 + 1000;
-    const meta = { datacenterId: krDc1.id, type: 'server' };
+    const meta = (i) => ({ datacenterId: devs[i][1].id, type: devs[i][2] });
     const rep = (cpu, temp, net, state) => ({ state, cpu, memory: cpu === null ? null : cpu + 1, disk: 5, hardware: { maxTempC: temp, powerWatts: temp === null ? null : temp * 10 }, perf: { cpuReadyPct: 1, diskLatencyMs: temp, netMbps: net } });
-    add(ids[0], kr.id, rep(10, 40, 100, 'up'), at, meta);
-    add(ids[1], kr.id, rep(70, null, 5, 'down'), at, meta);
-    add(ids[2], kr.id, rep(null, 55, null, 'unknown'), at + 1000, meta);
-    add(ids[0], kr.id, rep(20, 45, 300, 'up'), at + 2000, meta);
-    assert.equal(add.flush(), 2); // 5분·1시간 칸 하나씩
+    add(ids[0], kr.id, rep(10, 40, 100, 'up'), at, meta(0));
+    add(ids[1], kr.id, rep(70, null, 5, 'down'), at, meta(1));
+    add(ids[2], kr.id, rep(null, 55, null, 'unknown'), at + 1000, meta(2));
+    add(ids[0], kr.id, rep(20, 45, 300, 'up'), at + 2000, meta(0));
+    // 칸 2개(5분·1시간) × (넓은 표 묶음 3 + 법인·DC 2 + 종류·법인 2)
+    assert.equal(add.flush(), 14);
     const cols = ['cpu', 'mem', 'disk', 'temp', 'power', 'rdy', 'lat', 'net'].flatMap((c) => [`${c}_sum`, `${c}_n`, `${c}_max`]).concat(['up_n', 'down_n', 'unknown_n']);
+    const agg = cols.map((c) => (c.endsWith('_max') ? `MAX(${c}) AS ${c}` : `SUM(${c}) AS ${c}`)).join(', ');
     for (const res of [300, 3600]) {
-      const g = t.db.prepare('SELECT * FROM metrics_group WHERE res = ?').get(res);
-      const d = t.db.prepare(`SELECT ${cols.map((c) => (c.endsWith('_max') ? `MAX(${c}) AS ${c}` : `SUM(${c}) AS ${c}`)).join(', ')} FROM metrics_rollup WHERE res = ?`).get(res);
+      const g = t.db.prepare(`SELECT ${agg} FROM metrics_group WHERE res = ?`).get(res);
+      const d = t.db.prepare(`SELECT ${agg} FROM metrics_rollup WHERE res = ?`).get(res);
       for (const c of cols) assert.equal(g[c], d[c], `${res} ${c}`);
     }
-    assert.equal(t.db.prepare('SELECT temp_max, net_max, cpu_max FROM metrics_group WHERE res = 300').get().net_max, 300);
+    // 좁은 판은 넓은 표를 그 단위로 다시 묶은 것과 모든 열이 같다
+    for (const [table, keys] of [['metrics_group_dc', 'res, bucket, corp_id, datacenter_id'], ['metrics_group_type', 'res, bucket, type, corp_id']]) {
+      const want = t.db.prepare(`SELECT ${keys}, ${agg} FROM metrics_group GROUP BY ${keys} ORDER BY ${keys}`).all();
+      const got = t.db.prepare(`SELECT ${keys}, ${cols.join(', ')} FROM ${table} ORDER BY ${keys}`).all();
+      assert.equal(got.length, 4, table);
+      assert.deepEqual(got.map((r) => ({ ...r })), want.map((r) => ({ ...r })), table);
+    }
+    assert.equal(t.db.prepare('SELECT MAX(net_max) AS m FROM metrics_group WHERE res = 300').get().m, 300);
   } finally { await t.close(); }
 });
 
@@ -94,8 +104,35 @@ test('묶어 보기 · 범위 · 예산 · 검증', async () => {
       assert.equal((await ex(tok.cview, qs)).status, 400, qs);
     }
     // 보관 기간이 지나면 묶음 표도 정리
-    assert.ok(t.db.prepare('SELECT COUNT(*) n FROM metrics_group').get().n > 0);
+    for (const tb of ['metrics_group', 'metrics_group_dc', 'metrics_group_type']) assert.ok(t.db.prepare(`SELECT COUNT(*) n FROM ${tb}`).get().n > 0, tb);
     pruneMetrics(t.db, Date.now() + 40 * 86400000);
-    assert.equal(t.db.prepare('SELECT COUNT(*) n FROM metrics_group').get().n, 0);
+    for (const tb of ['metrics_group', 'metrics_group_dc', 'metrics_group_type']) assert.equal(t.db.prepare(`SELECT COUNT(*) n FROM ${tb}`).get().n, 0, tb);
   } finally { await t.close(); }
+});
+
+test('좁은 묶음 롤업이 비어 있으면 열 때 넓은 표에서 한 번 채운다(이 표가 생기기 전 기간)', async () => {
+  const { openDb } = await import('../src/db.js');
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dvc-bf-'));
+  try {
+    const file = path.join(dir, 'x.db');
+    let db = openDb(file);
+    const t = Date.now();
+    db.prepare("INSERT INTO corporations (id, code, name, country, region, status, created_at, updated_at) VALUES (1, 'KR', 'k', 'KR', 'a', 'active', ?, ?)").run(t, t);
+    const ins = db.prepare('INSERT INTO metrics_group (res, bucket, corp_id, datacenter_id, type, cpu_sum, cpu_n, cpu_max, up_n) VALUES (300, 600, 1, ?, ?, ?, ?, ?, ?)');
+    ins.run(7, 'server', 100, 2, 60, 2); ins.run(7, 'esxi_host', 30, 1, 30, 1); ins.run(8, 'server', 10, 1, 10, 1);
+    db.close();
+    db = openDb(file);
+    assert.deepEqual(db.prepare('SELECT datacenter_id, cpu_sum, cpu_n, cpu_max, up_n FROM metrics_group_dc ORDER BY datacenter_id').all().map((r) => ({ ...r })),
+      [{ datacenter_id: 7, cpu_sum: 130, cpu_n: 3, cpu_max: 60, up_n: 3 }, { datacenter_id: 8, cpu_sum: 10, cpu_n: 1, cpu_max: 10, up_n: 1 }]);
+    assert.deepEqual(db.prepare('SELECT type, cpu_sum, cpu_n, cpu_max FROM metrics_group_type ORDER BY type').all().map((r) => ({ ...r })),
+      [{ type: 'esxi_host', cpu_sum: 30, cpu_n: 1, cpu_max: 30 }, { type: 'server', cpu_sum: 110, cpu_n: 3, cpu_max: 60 }]);
+    // 이미 채워졌으면 다시 열어도 두 번 더하지 않는다
+    db.close();
+    db = openDb(file);
+    assert.equal(db.prepare('SELECT SUM(cpu_sum) s FROM metrics_group_dc').get().s, 140);
+    db.close();
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

@@ -26,6 +26,25 @@ export function rangeSpec(range, nowMs = Date.now()) {
   return { range, res, from, to, buckets: Math.round(span / res) };
 }
 
+// 묶음 롤업 표 — 값 열은 같고 묶는 열만 다르다. of(corpId, meta) 는 그 표의 묶는 열 값(keys 순서).
+const GROUP_COLS = ['cpu', 'mem', 'disk', 'temp', 'power', 'rdy', 'lat', 'net'];
+const VAL_COLS = ['cpu_sum', 'cpu_n', 'cpu_max', 'mem_sum', 'mem_n', 'mem_max', 'disk_sum', 'disk_n', 'disk_max', 'up_n', 'down_n', 'unknown_n',
+  ...['temp', 'power', 'rdy', 'lat', 'net'].flatMap((c) => [`${c}_sum`, `${c}_n`, `${c}_max`])];
+export const GROUP_TABLES = Object.freeze([
+  { table: 'metrics_group', keys: ['corp_id', 'datacenter_id', 'type'], of: (c, m) => [c, m.datacenterId, m.type] },
+  { table: 'metrics_group_dc', keys: ['corp_id', 'datacenter_id'], of: (c, m) => [c, m.datacenterId] },
+  { table: 'metrics_group_type', keys: ['type', 'corp_id'], of: (c, m) => [m.type, c] },
+]);
+
+/**
+ * 묶는 단위에 맞는 묶음 롤업 표 — by: corp|datacenter|type, 거르기 { datacenterId, type }.
+ * 종류로 거르면 종류가 있는 표, 종류별인데 데이터센터로 거르면 데이터센터가 있는 표(가장 넓은 metrics_group)를 쓴다.
+ */
+export function groupTableFor(by, { datacenterId = null, type = null } = {}) {
+  if (by === 'type') return datacenterId ? 'metrics_group' : 'metrics_group_type';
+  return type ? 'metrics_group' : 'metrics_group_dc';
+}
+
 /** 한 트랜잭션 안에서 여러 번 부를 준비된 문장. */
 export function rollupWriter(db) {
   const stmt = db.prepare(`
@@ -51,15 +70,14 @@ export function rollupWriter(db) {
       net_sum = net_sum + excluded.net_sum, net_n = net_n + excluded.net_n,
       net_max = CASE WHEN excluded.net_max IS NULL THEN net_max WHEN net_max IS NULL OR excluded.net_max > net_max THEN excluded.net_max ELSE net_max END`);
   // 묶음(법인·데이터센터·종류) 롤업 — 같은 값을 같은 규칙으로 더한다(최대는 장비 값 중 최대).
-  const cols = ['cpu', 'mem', 'disk', 'temp', 'power', 'rdy', 'lat', 'net'];
-  const grp = db.prepare(`
-    INSERT INTO metrics_group (res, bucket, corp_id, datacenter_id, type, cpu_sum, cpu_n, cpu_max, mem_sum, mem_n, mem_max, disk_sum, disk_n, disk_max,
-      up_n, down_n, unknown_n, temp_sum, temp_n, temp_max, power_sum, power_n, power_max, rdy_sum, rdy_n, rdy_max, lat_sum, lat_n, lat_max, net_sum, net_n, net_max)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT (res, bucket, corp_id, datacenter_id, type) DO UPDATE SET
+  // 같은 값을 좁은 판 두 개(종류를 합친 법인·데이터센터 / 데이터센터를 합친 종류·법인)에도 쓴다 — 읽는 쪽이 묶는 단위에 맞는 표를 고른다.
+  const groupStmts = GROUP_TABLES.map((g) => db.prepare(`
+    INSERT INTO ${g.table} (res, bucket, ${g.keys.join(', ')}, ${VAL_COLS.join(', ')})
+    VALUES (${new Array(2 + g.keys.length + VAL_COLS.length).fill('?').join(', ')})
+    ON CONFLICT (res, bucket, ${g.keys.join(', ')}) DO UPDATE SET
       up_n = up_n + excluded.up_n, down_n = down_n + excluded.down_n, unknown_n = unknown_n + excluded.unknown_n,
-      ${cols.map((c) => `${c}_sum = ${c}_sum + excluded.${c}_sum, ${c}_n = ${c}_n + excluded.${c}_n,
-      ${c}_max = CASE WHEN excluded.${c}_max IS NULL THEN ${c}_max WHEN ${c}_max IS NULL OR excluded.${c}_max > ${c}_max THEN excluded.${c}_max ELSE ${c}_max END`).join(',\n      ')}`);
+      ${GROUP_COLS.map((c) => `${c}_sum = ${c}_sum + excluded.${c}_sum, ${c}_n = ${c}_n + excluded.${c}_n,
+      ${c}_max = CASE WHEN excluded.${c}_max IS NULL THEN ${c}_max WHEN ${c}_max IS NULL OR excluded.${c}_max > ${c}_max THEN excluded.${c}_max ELSE ${c}_max END`).join(',\n      ')}`));
   const v = (x) => (x === null || x === undefined ? [0, 0, null] : [x, 1, x]);
   // 묶음 값은 보고 하나 안에서 메모리로 먼저 합치고 flush() 때 묶음마다 한 번만 쓴다(장비마다 쓰면 보고가 느려진다).
   // vals 자리: [cpu합,n,최대, mem…, disk…, up, down, unknown, temp…, power…, rdy…, lat…, net…] — 합·개수는 더하고 최대는 큰 값.
@@ -76,16 +94,20 @@ export function rollupWriter(db) {
       const bucket = Math.floor(sec / res) * res;
       stmt.run(deviceId, res, bucket, corpId, ...vals);
       if (!meta) continue;
-      const key = `${res}|${bucket}|${corpId}|${meta.datacenterId}|${meta.type}`;
-      const cur = pending.get(key);
-      if (!cur) { pending.set(key, { head: [res, bucket, corpId, meta.datacenterId, meta.type], vals: [...vals] }); continue; }
-      for (let i = 0; i < vals.length; i += 1) {
-        if (MAX_AT.has(i)) { if (vals[i] !== null && (cur.vals[i] === null || vals[i] > cur.vals[i])) cur.vals[i] = vals[i]; } else cur.vals[i] += vals[i];
-      }
+      GROUP_TABLES.forEach((g, ti) => {
+        const keys = g.of(corpId, meta);
+        const key = `${ti}|${res}|${bucket}|${keys.join('|')}`;
+        const cur = pending.get(key);
+        if (!cur) { pending.set(key, { ti, head: [res, bucket, ...keys], vals: [...vals] }); return; }
+        for (let i = 0; i < vals.length; i += 1) {
+          if (MAX_AT.has(i)) { if (vals[i] !== null && (cur.vals[i] === null || vals[i] > cur.vals[i])) cur.vals[i] = vals[i]; } else cur.vals[i] += vals[i];
+        }
+      });
     }
   }
+  /** 묶음 롤업 쓰기 — 반환은 쓴 행 수(표 세 개 합). */
   add.flush = () => {
-    for (const p of pending.values()) grp.run(...p.head, ...p.vals);
+    for (const p of pending.values()) groupStmts[p.ti].run(...p.head, ...p.vals);
     const n = pending.size;
     pending.clear();
     return n;
@@ -186,7 +208,10 @@ export function pruneMetrics(db, at = Date.now()) {
   for (const res of [RES_5M, RES_1H]) {
     const cutoff = Math.floor((at - RETENTION_MS[res]) / 1000);
     n += db.prepare(`DELETE FROM metrics_rollup WHERE (device_id, res, bucket) IN (SELECT device_id, res, bucket FROM metrics_rollup WHERE res = ? AND bucket < ? LIMIT 5000)`).run(res, cutoff).changes;
-    n += db.prepare('DELETE FROM metrics_group WHERE (res, bucket, corp_id, datacenter_id, type) IN (SELECT res, bucket, corp_id, datacenter_id, type FROM metrics_group WHERE res = ? AND bucket < ? LIMIT 5000)').run(res, cutoff).changes;
+    for (const g of GROUP_TABLES) {
+      const k = ['res', 'bucket', ...g.keys].join(', ');
+      n += db.prepare(`DELETE FROM ${g.table} WHERE (${k}) IN (SELECT ${k} FROM ${g.table} WHERE res = ? AND bucket < ? LIMIT 5000)`).run(res, cutoff).changes;
+    }
   }
   return n;
 }
