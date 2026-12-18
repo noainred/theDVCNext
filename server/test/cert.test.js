@@ -133,6 +133,9 @@ test('엣지 보고 → 인증서 저장·이벤트(사건에 묶지 않음)·�
     const sum = (await t.call(s.tok.cview, 'GET', '/api/certs/summary')).body;
     assert.deepEqual(sum.map((x) => [x.code, x.expired, x.expiring]), [['KR', 1, 1]]);
     assert.deepEqual((await t.call(s.tok.usadmin, 'GET', '/api/certs/summary')).body, []);
+    const ask = (await t.call(s.tok.krview, 'POST', '/api/ask', { q: 'KR 인증서' })).body;
+    assert.equal(ask.topic, 'certs'); assert.equal(ask.total, 3); assert.equal(ask.rows[0].state, 'expired');
+    assert.equal((await t.call(s.tok.usadmin, 'POST', '/api/ask', { q: '인증서' })).body.total, 0);
     const dev = certs.body.items.find((x) => x.name === 'kr-vc-01');
     const detail = (await t.call(s.tok.krview, 'GET', `/api/corps/${s.kr.id}/devices/${dev.deviceId}`)).body;
     assert.equal(detail.tls.issuer, 'KR CA');

@@ -29,7 +29,7 @@ export function sealLegacyUrls(db) {
 }
 
 export const FORMATS = Object.freeze(['generic', 'slack', 'teams']);
-export const EVENT_KINDS = Object.freeze(['down', 'stale', 'breach:cpu', 'breach:memory', 'breach:disk', 'breach:ready', 'breach:latency', 'hardware', 'cert']);
+export const EVENT_KINDS = Object.freeze(['down', 'stale', 'breach:cpu', 'breach:memory', 'breach:disk', 'breach:ready', 'breach:latency', 'hardware', 'cert', 'slo']);
 const BACKOFF_MIN = [1, 5, 15, 60];
 export const MAX_ATTEMPTS = 5;
 export const SEND_TIMEOUT_MS = 10000;
@@ -80,6 +80,23 @@ export function buildPayload(format, phase, ev) {
       startedAt: ev.startedAt, endedAt: ev.endedAt ?? null, value: ev.value ?? null, threshold: ev.threshold ?? null, detail: ev.detail || '',
     },
   };
+}
+
+/** SLO 상태 알림 본문 — phase: open(나빠짐) · close(회복) */
+export function buildSloPayload(format, phase, s) {
+  const st = { breached: '목표 미달', at_risk: '위험', ok: '정상' }[s.status] || s.status;
+  const budget = s.budgetRemaining == null ? '' : s.budgetRemaining < 0 ? ` · 오류 예산 초과 ${Math.round(-s.budgetRemaining * 100)}%` : ` · 오류 예산 ${Math.round(s.budgetRemaining * 100)}% 남음`;
+  const head = `[SLO ${phase === 'open' ? st : '회복'}] ${s.corpCode} ${s.name} — 가용성 ${s.availability ?? '—'}% (목표 ${s.target}% / ${s.windowDays}일)${budget}${s.burn6h != null ? ` · 6시간 소진 ${s.burn6h}×` : ''}`;
+  if (format === 'slack' || format === 'teams') return { text: head };
+  return { text: head, phase: phase === 'open' ? 'slo_open' : 'slo_close', slo: { id: s.sloId, name: s.name, corp: s.corpCode, status: s.status, availability: s.availability, target: s.target, windowDays: s.windowDays, budgetRemaining: s.budgetRemaining, burn1h: s.burn1h, burn6h: s.burn6h } };
+}
+
+/** SLO 상태 변화를 대기열에 넣는다(이벤트가 아니므로 event_id 없음). */
+export function enqueueSlo(db, corpId, phase, s, at = Date.now()) {
+  const ins = db.prepare('INSERT INTO notify_outbox (channel_id, event_id, phase, payload, next_at, created_at) VALUES (?, NULL, ?, ?, ?, ?)');
+  let n = 0;
+  for (const c of matchingChannels(db, corpId, 'slo', phase)) { ins.run(c.id, phase, JSON.stringify(buildSloPayload(c.format, phase, s)), at, at); n += 1; }
+  return n;
 }
 
 /** 사건 알림 본문 — 확대(grow)·전부 복구(close). */

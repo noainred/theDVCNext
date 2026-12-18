@@ -14,6 +14,7 @@ import { pruneMetrics } from './metrics/rollup.js';
 import { pruneDowntimes } from './monitor/downtime.js';
 import { refreshInsights } from './insight/insights.js';
 import { pruneConfigChanges } from './inventory/inventory.js';
+import { refreshSloStates } from './slo/slo.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dbFile = process.env.DB_FILE || path.resolve(here, '../data/dvc.db');
@@ -33,6 +34,8 @@ setInterval(() => {
     sweepStale(db);
     // 인사이트(이상 탐지·용량 예측) 10분마다 — 법인 사이에서 이벤트 루프에 양보한다.
     if (tick % 10 === 9) refreshInsights(db).catch((e) => console.error('[insight] 계산 실패:', e.message));
+    // SLO 상태 5분마다 — 나빠지거나 회복하면 알림 채널(종류 'slo')로 보낸다.
+    if (tick % 5 === 4) { try { refreshSloStates(db); } catch (e) { console.error('[slo] 계산 실패:', e.message); } }
     if ((++tick % 60) === 0) { pruneEvents(db); pruneOutbox(db); pruneMetrics(db); pruneDowntimes(db); pruneConfigChanges(db); }
   } catch (e) { console.error('[events] 점검 실패:', e.message); }
 }, 60 * 1000).unref();

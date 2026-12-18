@@ -14,6 +14,10 @@ import { listIncidents } from '../incident/routes.js';
 import { A, F, F_ORDER, aOut, fOut } from '../insight/routes.js';
 import { parseTagFilter, matchTags, colToTags } from '../tags.js';
 import { wrap, bad } from '../validate.js';
+import { tlsOut, certState } from '../cert/tls.js';
+import { DEFAULT_CERT_DAYS } from '../edge/events.js';
+import { CONFIG_FIELDS } from '../inventory/inventory.js';
+import { evaluateSlo } from '../slo/slo.js';
 import { parseQuestion, MAX_LEN } from './parse.js';
 
 const SHOW = 200;
@@ -86,6 +90,59 @@ function askDevices(db, p, corps, dcCode) {
   }));
 }
 
+/** 인증서 — 기본은 만료·임박·못 읽음, '정상' 을 물으면 정상만. 남은 날수가 짧은 순. */
+function askCerts(db, p, corps, at) {
+  const match = deviceFilter(p);
+  const rows = [];
+  for (const c of corps) {
+    const resolve = monitoringFor(policiesForCorp(db, c.id));
+    for (const r of db.prepare(`SELECT t.*, d.name, d.type, d.tags, d.datacenter_id, dc.code AS dc_code FROM device_tls t
+        JOIN devices d ON d.id = t.device_id JOIN datacenters dc ON dc.id = d.datacenter_id WHERE t.corp_id = ? AND d.status != 'retired'`).all(c.id)) {
+      const tags = colToTags(r.tags);
+      if (!match({ datacenterId: r.datacenter_id, type: r.type, name: r.name, tags })) continue;
+      const t = tlsOut(r, at);
+      const th = resolve(tags).thresholds?.certDays;
+      const state = certState(t, th == null ? DEFAULT_CERT_DAYS : th);
+      if (p.states.includes('up') ? state !== 'ok' : state === 'ok') continue;
+      rows.push({ corpId: c.id, corpCode: c.code, deviceId: r.device_id, name: r.name, type: r.type, dc: r.dc_code, state,
+        daysLeft: t?.daysLeft ?? null, notAfter: t?.notAfter ?? null, issuer: t?.selfSigned ? '자체 서명' : t?.issuer || '', error: t?.error || '' });
+    }
+  }
+  return rows.sort((a, b) => (a.daysLeft ?? 1e9) - (b.daysLeft ?? 1e9) || a.name.localeCompare(b.name));
+}
+
+/** 구성 변경 — 기간을 말하지 않으면 최근 7일. */
+function askChanges(db, p, corps, at) {
+  const match = deviceFilter(p);
+  const since = p.since ?? at - 7 * 86400000;
+  const until = p.until ?? at + 1;
+  const rows = [];
+  for (const c of corps) {
+    for (const r of db.prepare(`SELECT x.*, d.name, d.type, d.tags, d.datacenter_id FROM config_changes x JOIN devices d ON d.id = x.device_id
+        WHERE x.corp_id = ? AND x.ts >= ? AND x.ts < ? ORDER BY x.ts DESC LIMIT 2000`).all(c.id, since, until)) {
+      if (!match({ datacenterId: r.datacenter_id, type: r.type, name: r.name, tags: colToTags(r.tags) })) continue;
+      rows.push({ id: r.id, ts: r.ts, corpId: c.id, corpCode: c.code, deviceId: r.device_id, deviceName: r.name, field: r.field, fieldLabel: CONFIG_FIELDS[r.field] || r.field, old: r.old_value, new: r.new_value });
+    }
+  }
+  return rows.sort((a, b) => b.ts - a.ts);
+}
+
+const SLO_ORDER = { breached: 0, at_risk: 1, ok: 2, no_data: 3 };
+/** SLO — 볼 수 있는 법인의 결과. 나쁜 것부터. */
+function askSlos(db, corps, at) {
+  const rows = [];
+  for (const s of db.prepare('SELECT * FROM slos ORDER BY name').all()) {
+    const slo = { name: s.name, target: s.target, windowDays: s.window_days, deviceTypes: JSON.parse(s.device_types || '[]'), tagFilter: s.tag_filter };
+    for (const c of corps) {
+      if (s.corp_id !== null && s.corp_id !== c.id) continue;
+      const r = evaluateSlo(db, c.id, slo, { at });
+      if (s.corp_id === null && !r.devices) continue;
+      rows.push({ ...r, sloId: s.id, sloName: s.name, target: s.target, windowDays: s.window_days, corpCode: c.code, corpName: c.name });
+    }
+  }
+  return rows.sort((a, b) => SLO_ORDER[a.status] - SLO_ORDER[b.status] || (a.budgetRemaining ?? 9) - (b.budgetRemaining ?? 9));
+}
+
 function eventKinds(p) {
   const k = new Set();
   for (const s of p.states) {
@@ -138,8 +195,8 @@ export function josa(word, a, b) {
   return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? a : b;
 }
 
-const NOUN = { devices: '장비', violations: '정책 위반 장비', events: '이벤트', incidents: '사건', anomalies: '평소와 다른 지표', forecasts: '용량 예측' };
-const UNIT = { devices: '대', violations: '대', events: '건', incidents: '건', anomalies: '건', forecasts: '건' };
+const NOUN = { devices: '장비', violations: '정책 위반 장비', events: '이벤트', incidents: '사건', anomalies: '평소와 다른 지표', forecasts: '용량 예측', certs: '인증서', changes: '구성 변경', slos: 'SLO 결과' };
+const UNIT = { devices: '대', violations: '대', events: '건', incidents: '건', anomalies: '건', forecasts: '건', certs: '건', changes: '건', slos: '건' };
 
 export function answer(db, user, q, at = Date.now()) {
   const scope = scopeOf(db, user);
@@ -154,6 +211,9 @@ export function answer(db, user, q, at = Date.now()) {
   else if (p.topic === 'devices' || p.topic === 'violations') rows = askDevices(db, p, corps, dcCode);
   else if (p.topic === 'events') rows = askEvents(db, p, corpIds);
   else if (p.topic === 'incidents') rows = askIncidents(db, p, corpIds);
+  else if (p.topic === 'certs') rows = askCerts(db, p, corps, at);
+  else if (p.topic === 'changes') rows = askChanges(db, p, corps, at);
+  else if (p.topic === 'slos') rows = askSlos(db, corps, at);
   else rows = askInsights(db, p, corpIds, p.topic);
   const total = rows.length;
   const noun = NOUN[p.topic];

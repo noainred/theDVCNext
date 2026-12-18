@@ -95,3 +95,15 @@ test('문장 — 받침에 맞는 조사', async () => {
   const r = await ask(s.tok.admin, 'CPU 80% 넘는 ESXi 몇 대?');
   assert.equal(r.body.text, '조건에 맞는 장비는 2대입니다.');
 });
+
+test('질문 — 인증서·구성 변경·SLO 주제', () => {
+  const sc = { corps: [{ id: 1, code: 'KR' }], dcs: [], devices: [] };
+  const at = Date.now();
+  let p = parseQuestion('KR 인증서 만료 임박', sc, at);
+  assert.equal(p.topic, 'certs'); assert.deepEqual(p.corpIds, [1]); assert.deepEqual(p.unknown, []);
+  p = parseQuestion('최근 7일 펌웨어 변경', sc, at);
+  assert.equal(p.topic, 'changes'); assert.ok(p.since > at - 8 * 86400000);
+  assert.equal(parseQuestion('SLO 어때', sc, at).topic, 'slos');
+  assert.equal(parseQuestion('오류 예산 남은 것', sc, at).topic, 'slos');
+  assert.deepEqual(parseQuestion('정상 tls 인증서', sc, at).states, ['up']);
+});
