@@ -9,6 +9,8 @@ import { wrap, bad, notFound, reqStr, optStr, oneOf, intId, mapUnique } from '..
 import { FORMATS, EVENT_KINDS, urlProblem, channelOut, buildPayload, postWebhook, errorText, sealUrl, openUrl } from './notify.js';
 import { getPortalBase, portalLink, withLink, routes } from './portalLink.js';
 import { routePreview, DEVICE_EVENT_KINDS } from './routePreview.js';
+import { previewDaily } from './daily.js';
+import { validTz } from '../monitor/schedule.js';
 
 function targetsOf(db, id) {
   return db.prepare('SELECT corp_id FROM notify_targets WHERE channel_id = ? ORDER BY corp_id').all(id).map((r) => r.corp_id);
@@ -17,6 +19,8 @@ const getChannel = (db, id) => {
   const row = db.prepare('SELECT * FROM notify_channels WHERE id = ?').get(id);
   return row ? channelOut(row, targetsOf(db, id), openUrl(db, row.id, row.url)) : null;
 };
+
+const dailyMinuteOf = (s) => (s ? Number(s.slice(0, 2)) * 60 + Number(s.slice(3, 5)) : -1);
 
 function input(db, b, cur) {
   const out = {
@@ -28,6 +32,8 @@ function input(db, b, cur) {
     enabled: b.enabled === undefined ? (cur ? cur.enabled : true) : b.enabled === true,
     ratePerMin: cur ? cur.ratePerMin : 20,
     escalateMin: cur ? cur.escalateMin : 0,
+    dailyMinute: cur ? dailyMinuteOf(cur.dailyAt) : -1,
+    dailyTz: cur ? cur.dailyTz : 'Asia/Seoul',
     tagFilter: cur ? cur.tagFilter : '',
     kinds: cur ? cur.kinds : [],
     targetAll: cur ? cur.targetAll : true,
@@ -64,7 +70,21 @@ function input(db, b, cur) {
     if (!Number.isInteger(n) || n < 0 || n > 10080) throw bad('미확인 재알림(escalateMin)은 0~10080 분 정수입니다(0 = 끔).');
     out.escalateMin = n;
   }
-  if (!out.onOpen && !out.onClose && !out.escalateMin) throw bad('발생·복구·미확인 재알림 중 하나는 보내야 합니다.');
+  // 아침 요약 — 'HH:MM'(현지 시각) 또는 ''(끔).
+  if (b.dailyAt !== undefined) {
+    if (b.dailyAt === '' || b.dailyAt === null) out.dailyMinute = -1;
+    else {
+      const m = typeof b.dailyAt === 'string' ? /^([01]\d|2[0-3]):([0-5]\d)$/.exec(b.dailyAt) : null;
+      if (!m) throw bad('아침 요약 시각(dailyAt)은 HH:MM(00:00~23:59)이거나 비워 둡니다(끔).');
+      out.dailyMinute = Number(m[1]) * 60 + Number(m[2]);
+    }
+  }
+  if (b.dailyTz !== undefined) {
+    const tz = typeof b.dailyTz === 'string' ? b.dailyTz.trim() : '';
+    if (!validTz(tz)) throw bad('아침 요약 시간대(dailyTz)는 IANA 시간대 이름입니다(예: Asia/Seoul, Europe/Warsaw).');
+    out.dailyTz = tz;
+  }
+  if (!out.onOpen && !out.onClose && !out.escalateMin && out.dailyMinute < 0) throw bad('발생·복구·미확인 재알림·아침 요약 중 하나는 보내야 합니다.');
   return out;
 }
 
@@ -101,9 +121,9 @@ export function notifyRouter(db) {
     try {
       id = tx(db, () => {
         const info = db.prepare(
-          `INSERT INTO notify_channels (name, format, url, target_all, kinds, on_open, on_close, group_incidents, rate_per_min, escalate_min, tag_filter, enabled, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).run(v.name, v.format, '', v.targetAll ? 1 : 0, JSON.stringify(v.kinds), v.onOpen ? 1 : 0, v.onClose ? 1 : 0, v.groupIncidents ? 1 : 0, v.ratePerMin, v.escalateMin, v.tagFilter, v.enabled ? 1 : 0, t, t);
+          `INSERT INTO notify_channels (name, format, url, target_all, kinds, on_open, on_close, group_incidents, rate_per_min, escalate_min, daily_minute, daily_tz, tag_filter, enabled, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(v.name, v.format, '', v.targetAll ? 1 : 0, JSON.stringify(v.kinds), v.onOpen ? 1 : 0, v.onClose ? 1 : 0, v.groupIncidents ? 1 : 0, v.ratePerMin, v.escalateMin, v.dailyMinute, v.dailyTz, v.tagFilter, v.enabled ? 1 : 0, t, t);
         const cid = Number(info.lastInsertRowid);
         db.prepare('UPDATE notify_channels SET url = ? WHERE id = ?').run(sealUrl(db, cid, v.url), cid); // id 가 정해진 뒤 그 id 로 묶어 암호화
         for (const c of v.corpIds) db.prepare('INSERT INTO notify_targets (channel_id, corp_id) VALUES (?, ?)').run(cid, c);
@@ -121,14 +141,16 @@ export function notifyRouter(db) {
     try {
       tx(db, () => {
         db.prepare(
-          `UPDATE notify_channels SET name = ?, format = ?, url = COALESCE(?, url), target_all = ?, kinds = ?, on_open = ?, on_close = ?, group_incidents = ?, rate_per_min = ?, escalate_min = ?, tag_filter = ?, enabled = ?, updated_at = ?
+          `UPDATE notify_channels SET name = ?, format = ?, url = COALESCE(?, url), target_all = ?, kinds = ?, on_open = ?, on_close = ?, group_incidents = ?, rate_per_min = ?, escalate_min = ?,
+             daily_minute = ?, daily_tz = ?, tag_filter = ?, enabled = ?, updated_at = ?
             WHERE id = ?`,
-        ).run(v.name, v.format, v.url ? sealUrl(db, cur.id, v.url) : null, v.targetAll ? 1 : 0, JSON.stringify(v.kinds), v.onOpen ? 1 : 0, v.onClose ? 1 : 0, v.groupIncidents ? 1 : 0, v.ratePerMin, v.escalateMin, v.tagFilter, v.enabled ? 1 : 0, now(), cur.id);
+        ).run(v.name, v.format, v.url ? sealUrl(db, cur.id, v.url) : null, v.targetAll ? 1 : 0, JSON.stringify(v.kinds), v.onOpen ? 1 : 0, v.onClose ? 1 : 0, v.groupIncidents ? 1 : 0, v.ratePerMin, v.escalateMin,
+          v.dailyMinute, v.dailyTz, v.tagFilter, v.enabled ? 1 : 0, now(), cur.id);
         db.prepare('DELETE FROM notify_targets WHERE channel_id = ?').run(cur.id);
         for (const c of v.corpIds) db.prepare('INSERT INTO notify_targets (channel_id, corp_id) VALUES (?, ?)').run(cur.id, c);
       });
     } catch (e) { mapUnique(e, '같은 이름의 채널이 있습니다.'); }
-    audit(db, req.user, 'notify.update', { target: v.name, detail: { urlChanged: !!v.url, enabled: v.enabled } });
+    audit(db, req.user, 'notify.update', { target: v.name, detail: { urlChanged: !!v.url, enabled: v.enabled, dailyAt: v.dailyMinute < 0 ? '' : `${v.dailyMinute}`, dailyTz: v.dailyTz } });
     res.json(getChannel(db, cur.id));
   }));
 
@@ -154,6 +176,13 @@ export function notifyRouter(db) {
       audit(db, req.user, 'notify.test', { target: row.name, detail: { ok: false } });
       res.json({ ok: false, error: errorText(e) });
     }
+  }));
+
+  /** 아침 요약 미리보기 — 지금 보낸다면 나갈 본문(보내지 않는다). 시각을 꺼 둔 채널도 볼 수 있다. */
+  r.get('/channels/:id/daily-preview', requireCentral, wrap((req, res) => {
+    const row = db.prepare('SELECT * FROM notify_channels WHERE id = ?').get(intId(req.params.id));
+    if (!row) throw notFound('channel');
+    res.json({ text: previewDaily(db, row).text });
   }));
 
   r.get('/outbox', requireCentral, (req, res) => {

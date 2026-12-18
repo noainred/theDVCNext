@@ -5,7 +5,7 @@ import { ErrorBox, Card, Field } from '../components/ui.jsx';
 
 const KINDS = [['down', '장애'], ['stale', '보고 끊김'], ['breach:cpu', 'CPU 임계'], ['breach:memory', '메모리 임계'], ['breach:disk', '디스크 임계'], ['breach:ready', 'CPU 준비율 임계'], ['breach:latency', '디스크 지연 임계'], ['hardware', '하드웨어 이상'], ['cert', '인증서 만료 임박'], ['forecast', '용량 가득 참 예고'], ['port', '포트 err-disabled'], ['port_errors', '포트 오류 증가'], ['check', '서비스 점검 실패'], ['slo', 'SLO 상태'], ['policy', '정책 위반(법인별 요약)'], ['agent', '엣지 끊김·복구'], ['log', '심각 로그(syslog)'], ['datastore', '데이터스토어 용량'], ['cluster', '클러스터 N+1 부족'], ['vcalarm', 'vCenter 경보']];
 const FORMATS = [['generic', '일반 JSON'], ['slack', 'Slack'], ['teams', 'Teams']];
-const EMPTY = { name: '', format: 'slack', url: '', targetAll: true, targetCorpIds: [], kinds: [], onOpen: true, onClose: true, groupIncidents: true, ratePerMin: 20, escalateMin: 0, tagFilter: '', enabled: true };
+const EMPTY = { name: '', format: 'slack', url: '', targetAll: true, targetCorpIds: [], kinds: [], onOpen: true, onClose: true, groupIncidents: true, ratePerMin: 20, escalateMin: 0, dailyAt: '', dailyTz: 'Asia/Seoul', tagFilter: '', enabled: true };
 const toggleIn = (list, v) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 const STATUS = { pending: ['대기', 'warn'], sent: ['보냄', 'good'], failed: ['실패', 'bad'], merged: ['묶음으로 보냄', ''] };
 
@@ -39,6 +39,11 @@ export default function NotifyAdmin({ corps, canEdit }) {
       const r = await post(`/api/notify/channels/${c.id}/test`);
       if (r.ok) setMsg(`${c.name}: 시험 발송 성공`); else setError({ message: `${c.name}: 시험 발송 실패 — ${r.error}` });
     } catch (e) { setError(e); }
+  };
+  const [daily, setDaily] = useState(null);
+  const previewDaily = async (c) => {
+    setError(null);
+    try { setDaily({ name: c.name, text: (await get(`/api/notify/channels/${c.id}/daily-preview`)).text }); } catch (e) { setError(e); }
   };
   const remove = async (c) => {
     if (!window.confirm(`${c.name} 채널을 삭제할까요?`)) return;
@@ -87,6 +92,13 @@ export default function NotifyAdmin({ corps, canEdit }) {
             <input type="number" min="0" max="10080" value={form.escalateMin} onChange={(e) => setForm({ ...form, escalateMin: e.target.value === '' ? '' : Number(e.target.value) })} />
             <div className="muted small">발생한 지 이 시간이 지나도록 아무도 ‘확인’ 하지 않은 열린 이벤트를 이 채널로 한 번 더 보냅니다(최근 24시간 이벤트만). 발생·복구를 끄면 재알림 전용 채널이 됩니다.</div>
           </Field>
+          <Field label="아침 요약 시각(현지, 비우면 끔)">
+            <input type="time" value={form.dailyAt} onChange={(e) => setForm({ ...form, dailyAt: e.target.value })} />
+            <div className="muted small">하루 한 번 대상 법인의 진행 중 사건·열린 이벤트·지난 24시간·용량·오늘 일정·지금 당번을 수로만 보냅니다(장비 이름 없음). 이벤트 종류·태그 범위는 요약에 적용하지 않습니다.</div>
+          </Field>
+          <Field label="아침 요약 시간대(IANA)">
+            <input value={form.dailyTz} placeholder="Asia/Seoul" onChange={(e) => setForm({ ...form, dailyTz: e.target.value })} />
+          </Field>
           <Field group label="대상 법인">
             <div className="checks">
               <label><input type="checkbox" checked={form.targetAll} onChange={() => setForm({ ...form, targetAll: !form.targetAll })} />전 법인</label>
@@ -101,6 +113,12 @@ export default function NotifyAdmin({ corps, canEdit }) {
           </div>
         </Card>
       )}
+      {daily && (
+        <Card title={`아침 요약 미리보기 — ${daily.name}`} actions={<button onClick={() => setDaily(null)}>닫기</button>}>
+          <pre className="daily-preview">{daily.text}</pre>
+          <p className="muted small" style={{ marginBottom: 0 }}>지금 보낸다면 나갈 본문입니다(보내지 않았습니다). 포탈 주소를 정해 두었으면 아래에 링크 줄이 붙습니다.</p>
+        </Card>
+      )}
       <Card title={`알림 채널 ${rows.length}개`} actions={canEdit && !form && <button className="primary" onClick={() => setForm(EMPTY)}>새 채널</button>}>
         <p className="muted">장애·보고 끊김·임계 초과 이벤트가 열리고 닫힐 때 웹훅으로 보냅니다. 웹훅 URL 은 비밀이라 화면에는 주소 앞부분만 보입니다.</p>
         <Table
@@ -110,7 +128,7 @@ export default function NotifyAdmin({ corps, canEdit }) {
             { key: 'format', title: '형식', render: (c) => FORMATS.find(([k]) => k === c.format)?.[1] },
             { key: 'url', title: 'URL' },
             { key: 'kinds', title: '이벤트', sort: (c) => c.kinds.length, render: (c) => (c.kinds.length ? c.kinds.map((k) => KINDS.find(([x]) => x === k)?.[1]).join(', ') : '전부') },
-            { key: 'phase', title: '단계', nosort: true, render: (c) => `${[c.onOpen && '발생', c.onClose && '복구', c.escalateMin && `미확인 ${c.escalateMin}분 재알림`].filter(Boolean).join('·')}${c.groupIncidents ? ' · 사건 묶기' : ''}${c.ratePerMin ? ` · 분당 ${c.ratePerMin}건` : ''}` },
+            { key: 'phase', title: '단계', nosort: true, render: (c) => `${[c.onOpen && '발생', c.onClose && '복구', c.escalateMin && `미확인 ${c.escalateMin}분 재알림`, c.dailyAt && `아침 요약 ${c.dailyAt}${c.dailyTz !== 'Asia/Seoul' ? `(${c.dailyTz})` : ''}`].filter(Boolean).join('·')}${c.groupIncidents ? ' · 사건 묶기' : ''}${c.ratePerMin ? ` · 분당 ${c.ratePerMin}건` : ''}` },
             { key: 'tags', title: '태그 범위', sort: (c) => c.tagFilter || null, render: (c) => (c.tagFilter ? <code>{c.tagFilter}</code> : '—') },
             { key: 'target', title: '대상', sort: (c) => (c.targetAll ? '' : c.targetCorpIds.map(corpCode).join(',')), render: (c) => (c.targetAll ? '전 법인' : c.targetCorpIds.map(corpCode).join(', ')) },
             { key: 'enabled', title: '상태', render: (c) => (c.enabled ? <span className="badge good">사용</span> : <span className="badge">중지</span>) },
@@ -120,6 +138,7 @@ export default function NotifyAdmin({ corps, canEdit }) {
               render: (c) => (
                 <div className="actions">
                   <button onClick={() => test(c)}>시험 발송</button>
+                  <button onClick={() => previewDaily(c)}>요약 미리보기</button>
                   <button onClick={() => setForm({ ...c, maskedUrl: c.url, url: '' })}>수정</button>
                   <button className="danger" onClick={() => remove(c)}>삭제</button>
                 </div>

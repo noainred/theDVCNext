@@ -729,6 +729,10 @@ function migrate(db) {
     db.exec("ALTER TABLE sessions ADD COLUMN last_seen_at INTEGER; ALTER TABLE sessions ADD COLUMN ip TEXT NOT NULL DEFAULT ''; ALTER TABLE sessions ADD COLUMN ua TEXT NOT NULL DEFAULT ''");
   }
   if (!has('notify_channels', 'rate_per_min')) db.exec('ALTER TABLE notify_channels ADD COLUMN rate_per_min INTEGER NOT NULL DEFAULT 20');
+  // 아침 요약 — 현지 시각(자정부터 분, -1 = 끔) · 시간대 · 마지막으로 보낸 현지 날짜.
+  if (!has('notify_channels', 'daily_minute')) {
+    db.exec("ALTER TABLE notify_channels ADD COLUMN daily_minute INTEGER NOT NULL DEFAULT -1; ALTER TABLE notify_channels ADD COLUMN daily_tz TEXT NOT NULL DEFAULT 'Asia/Seoul'; ALTER TABLE notify_channels ADD COLUMN daily_last TEXT;");
+  }
 }
 
 /** fn 을 하나의 트랜잭션으로 실행한다. 던지면 ROLLBACK. */
