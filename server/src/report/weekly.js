@@ -130,7 +130,7 @@ function risks(db, corpId) {
 }
 
 function changes(db, corpId, from, to) {
-  const rows = db.prepare("SELECT action, COUNT(*) n FROM audit_log WHERE corp_id = ? AND ts >= ? AND ts < ? AND action IN ('device.create', 'device.delete', 'device.update', 'device.import', 'device.fix_applied', 'downtime.create', 'event.note') GROUP BY action").all(corpId, from, to);
+  const rows = db.prepare("SELECT action, COUNT(*) n FROM audit_log WHERE corp_id = ? AND ts >= ? AND ts < ? AND action IN ('device.create', 'device.delete', 'device.update', 'device.bulk_update', 'device.import', 'device.fix_applied', 'downtime.create', 'event.note') GROUP BY action").all(corpId, from, to);
   return Object.fromEntries(rows.map((r) => [r.action, r.n]));
 }
 

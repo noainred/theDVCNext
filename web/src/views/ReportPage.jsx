@@ -12,7 +12,7 @@ const dateOf = (t) => new Date(t + KST).toISOString().slice(0, 10);
 const pctOr = (v, d = 2) => (v === null || v === undefined ? '—' : `${v.toFixed(d)}%`);
 const mins = (m) => (m < 60 ? `${m}분` : `${Math.round(m / 6) / 10}시간`);
 const dur = (m) => (m === null || m === undefined ? '—' : m < 60 ? `${m}분` : `${Math.round(m / 6) / 10}시간`);
-const CHANGE = { 'device.create': '장비 등록', 'device.delete': '장비 삭제', 'device.update': '장비 수정', 'device.import': 'CSV 가져오기', 'device.fix_applied': '수정 제안 적용', 'downtime.create': '점검 시간', 'event.note': '조치 기록' };
+const CHANGE = { 'device.create': '장비 등록', 'device.delete': '장비 삭제', 'device.update': '장비 수정', 'device.bulk_update': '일괄 수정', 'device.import': 'CSV 가져오기', 'device.fix_applied': '수정 제안 적용', 'downtime.create': '점검 시간', 'event.note': '조치 기록' };
 
 /** 차이 표시 — 좋아진 쪽을 good 으로. lowerIsBetter 면 줄어든 것이 좋음 */
 function Delta({ cur, prev, unit = '', lowerIsBetter = false, digits = 0 }) {
