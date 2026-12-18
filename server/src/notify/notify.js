@@ -53,13 +53,16 @@ export function maskUrl(raw) {
   try { const u = new URL(raw); return `${u.protocol}//${u.host}/…`; } catch { return '…'; }
 }
 
+/** 아침 요약 시각 — 분(-1 = 끔) → 'HH:MM' 또는 ''. */
+export const dailyAtText = (m) => (m == null || m < 0 ? '' : `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`);
+
 /** plainUrl: 풀어 둔 주소(풀지 못했으면 null — 화면에 '읽을 수 없음'). */
 export function channelOut(row, targets, plainUrl) {
   let kinds = [];
   try { kinds = JSON.parse(row.kinds); } catch { kinds = []; }
   return {
     id: row.id, name: row.name, format: row.format, url: plainUrl == null ? '(읽을 수 없음 — 서버 키 확인)' : maskUrl(plainUrl), urlReadable: plainUrl != null, targetAll: !!row.target_all, targetCorpIds: targets,
-    kinds, tagFilter: row.tag_filter || '', onOpen: !!row.on_open, onClose: !!row.on_close, groupIncidents: row.group_incidents !== 0, ratePerMin: row.rate_per_min ?? 20, escalateMin: row.escalate_min ?? 0, enabled: !!row.enabled, createdAt: row.created_at, updatedAt: row.updated_at,
+    kinds, tagFilter: row.tag_filter || '', onOpen: !!row.on_open, onClose: !!row.on_close, groupIncidents: row.group_incidents !== 0, ratePerMin: row.rate_per_min ?? 20, escalateMin: row.escalate_min ?? 0, dailyAt: dailyAtText(row.daily_minute), dailyTz: row.daily_tz || 'Asia/Seoul', enabled: !!row.enabled, createdAt: row.created_at, updatedAt: row.updated_at,
   };
 }
 

@@ -1,0 +1,104 @@
+// 아침 요약 — 채널마다 정한 현지 시각(daily_minute, 시간대 daily_tz)에 하루 한 번, 대상 법인의 '지금 볼 것' 을 한 건으로 보낸다.
+//   진행 중 사건(담당 없음) · 열린 이벤트(미확인·종류별) · 지난 24시간 발생/복구 · 용량(N+1·데이터스토어·30일 안 가득 참) · 앞으로 24시간 일정 · 지금 당번.
+//   수만 보낸다(장비 이름은 넣지 않는다). 기본은 꺼짐 — 중앙 관리자가 채널마다 켠다. 태그 범위·이벤트 종류 거르기는 요약에 적용하지 않는다(법인 단위).
+//   정한 시각이 지나고 3시간 안에만 보낸다(서버가 오래 꺼져 있었으면 그날은 건너뛴다). 같은 현지 날짜에는 한 번만.
+import { KIND_LABEL } from '../edge/events.js';
+import { capacitySummary } from '../capacity/capacity.js';
+import { corpCalendar } from '../calendar/calendar.js';
+import { currentOnCall } from '../oncall/rotation.js';
+import { getPortalBase, portalLink, withLink, routes } from './portalLink.js';
+import { tx } from '../db.js';
+
+const DAY = 86400000;
+export const SEND_WINDOW_MIN = 180;
+
+const fmtCache = new Map();
+/** at 의 현지 날짜(YYYY-MM-DD)와 자정부터 분. */
+export function localClock(at, tz) {
+  let f = fmtCache.get(tz);
+  if (!f) {
+    f = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+    if (fmtCache.size > 200) fmtCache.clear();
+    fmtCache.set(tz, f);
+  }
+  const p = Object.fromEntries(f.formatToParts(new Date(at)).map((x) => [x.type, x.value]));
+  return { date: `${p.year}-${p.month}-${p.day}`, minute: Number(p.hour) * 60 + Number(p.minute) };
+}
+
+/** 채널 대상 법인 — [{ id, code, name }] */
+export function channelCorps(db, ch) {
+  if (ch.target_all) return db.prepare('SELECT id, code, name FROM corporations ORDER BY code').all();
+  return db.prepare('SELECT c.id, c.code, c.name FROM notify_targets t JOIN corporations c ON c.id = t.corp_id WHERE t.channel_id = ? ORDER BY c.code').all(ch.id);
+}
+
+/** 요약 자료(수만). */
+export function dailyBriefing(db, corps, at = Date.now()) {
+  const ids = JSON.stringify(corps.map((c) => c.id));
+  const inc = db.prepare('SELECT COUNT(*) AS n, SUM(assignee_id IS NULL) AS unassigned FROM incidents WHERE closed_at IS NULL AND corp_id IN (SELECT value FROM json_each(?))').get(ids);
+  const byKind = db.prepare(`SELECT kind, COUNT(*) AS n, SUM(acked_at IS NULL) AS unacked FROM events
+    WHERE ended_at IS NULL AND muted = 0 AND suppressed_by IS NULL AND corp_id IN (SELECT value FROM json_each(?)) GROUP BY kind ORDER BY n DESC`).all(ids);
+  const opened = db.prepare('SELECT COUNT(*) AS n FROM events WHERE started_at >= ? AND muted = 0 AND corp_id IN (SELECT value FROM json_each(?))').get(at - DAY, ids).n;
+  const closed = db.prepare('SELECT COUNT(*) AS n FROM events WHERE ended_at >= ? AND muted = 0 AND corp_id IN (SELECT value FROM json_each(?))').get(at - DAY, ids).n;
+  const cap = capacitySummary(db, corps, at).totals;
+  const schedule = { downtime: 0, oncall: 0, cert: 0, lifecycle: 0 };
+  const oncall = [];
+  for (const c of corps) {
+    for (const it of corpCalendar(db, c.id, { from: at, days: 1 }).items) {
+      if (it.type === 'downtime' || it.type === 'schedule') schedule.downtime += 1;
+      else if (it.type in schedule) schedule[it.type] += 1;
+    }
+    const oc = currentOnCall(db, c.id, at);
+    if (oc?.user) oncall.push({ corp: c.code, user: oc.user.username });
+  }
+  return {
+    corps: corps.map((c) => c.code),
+    incidents: { open: inc.n, unassigned: inc.unassigned || 0 },
+    events: { open: byKind.reduce((a, r) => a + r.n, 0), unacked: byKind.reduce((a, r) => a + (r.unacked || 0), 0), byKind: byKind.map((r) => ({ kind: r.kind, n: r.n })) },
+    last24h: { opened, closed },
+    capacity: { clusterOver: cap.clusters.over, clusterTight: cap.clusters.tight, datastoreHot: cap.datastores.hot, datastoreInaccessible: cap.datastores.inaccessible, soon: cap.datastores.soon + cap.forecasts.soon },
+    schedule, oncall,
+  };
+}
+
+/** 본문 — 사람이 읽는 여러 줄(text)은 모든 형식에 들어간다. */
+export function buildDailyPayload(format, b, date) {
+  const kinds = b.events.byKind.slice(0, 5).map((k) => `${KIND_LABEL[k.kind] || k.kind} ${k.n}`).join(' · ');
+  const capParts = [b.capacity.clusterOver && `N+1 부족 ${b.capacity.clusterOver}`, b.capacity.clusterTight && `빠듯 ${b.capacity.clusterTight}`,
+    b.capacity.datastoreHot && `데이터스토어 85%+ ${b.capacity.datastoreHot}`, b.capacity.datastoreInaccessible && `접근 불가 ${b.capacity.datastoreInaccessible}`, b.capacity.soon && `30일 안 가득 참 ${b.capacity.soon}`].filter(Boolean);
+  const sch = [b.schedule.downtime && `점검 ${b.schedule.downtime}`, b.schedule.oncall && `당번 교대 ${b.schedule.oncall}`, b.schedule.cert && `인증서 만료 ${b.schedule.cert}`, b.schedule.lifecycle && `보증·EOL ${b.schedule.lifecycle}`].filter(Boolean);
+  const lines = [
+    `[아침 요약] ${date} · ${b.corps.length > 6 ? `${b.corps.slice(0, 6).join('·')} 외 ${b.corps.length - 6}` : b.corps.join('·') || '대상 법인 없음'}`,
+    `- 진행 중 사건 ${b.incidents.open}건${b.incidents.unassigned ? `(담당 없음 ${b.incidents.unassigned})` : ''}`,
+    `- 열린 이벤트 ${b.events.open}건${b.events.unacked ? `(미확인 ${b.events.unacked})` : ''}${kinds ? ` — ${kinds}${b.events.byKind.length > 5 ? ' …' : ''}` : ''}`,
+    `- 지난 24시간: 발생 ${b.last24h.opened} · 복구 ${b.last24h.closed}`,
+    `- 용량: ${capParts.length ? capParts.join(' · ') : '살펴볼 것 없음'}`,
+    `- 앞으로 24시간: ${sch.length ? sch.join(' · ') : '예정 없음'}`,
+    ...(b.oncall.length ? [`- 지금 당번: ${b.oncall.map((o) => `${o.corp} ${o.user}`).join(' · ')}`] : []),
+  ];
+  const text = lines.join('\n');
+  if (format === 'slack' || format === 'teams') return { text };
+  return { text, phase: 'daily', daily: { date, ...b } };
+}
+
+/** 분 주기 — 보낼 때가 된 채널에 요약을 대기열로 넣는다. 반환: 넣은 수. */
+export function sendDailyBriefings(db, at = Date.now()) {
+  let n = 0;
+  for (const ch of db.prepare('SELECT * FROM notify_channels WHERE enabled = 1 AND daily_minute >= 0').all()) {
+    let clock;
+    try { clock = localClock(at, ch.daily_tz || 'Asia/Seoul'); } catch { continue; } // 시간대를 못 읽으면 건너뛴다
+    if (ch.daily_last === clock.date || clock.minute < ch.daily_minute || clock.minute >= ch.daily_minute + SEND_WINDOW_MIN) continue;
+    const payload = withLink(ch.format, buildDailyPayload(ch.format, dailyBriefing(db, channelCorps(db, ch), at), clock.date), portalLink(getPortalBase(db), routes.home()));
+    tx(db, () => {
+      db.prepare("INSERT INTO notify_outbox (channel_id, event_id, phase, payload, next_at, created_at) VALUES (?, NULL, 'daily', ?, ?, ?)").run(ch.id, JSON.stringify(payload), at, at);
+      db.prepare('UPDATE notify_channels SET daily_last = ? WHERE id = ?').run(clock.date, ch.id);
+    });
+    n += 1;
+  }
+  return n;
+}
+
+/** 미리보기 — 지금 보낸다면 나갈 본문(보내지 않는다). */
+export function previewDaily(db, ch, at = Date.now()) {
+  const tz = ch.daily_tz || 'Asia/Seoul';
+  return buildDailyPayload(ch.format, dailyBriefing(db, channelCorps(db, ch), at), localClock(at, tz).date);
+}
