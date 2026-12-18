@@ -5,7 +5,7 @@ import { useLoad, q, n0 } from '../views/computeShared.js';
 // VM 변경 기록 — VM 목록을 받을 때 앞 목록과 비교해 서버(vms/changes.js)가 남긴 것. 시각은 '안 때' 이고 실제로 바뀐 때는 앞 목록 이후 어느 때다.
 // 목록 줄(ChangeList)은 VM 화면·서비스 상세·VM 탭 '최근 변경' 이 함께 쓴다.
 
-export const KIND_LABEL = { added: '새로 보임', removed: '빠짐', power: '전원', host: '호스트 이동', cpu: 'vCPU', mem: '메모리', name: '이름', storage: '데이터스토어', many: '많이 바뀜' };
+export const KIND_LABEL = { added: '새로 보임', removed: '빠짐', power: '전원', host: '호스트 이동', cpu: 'vCPU', mem: '메모리', name: '이름', storage: '데이터스토어', network: '네트워크', many: '많이 바뀜' };
 const POW = { on: '켜짐', off: '꺼짐', suspended: '일시 중지' };
 const gbOf = (mb) => (mb === null || mb === undefined || mb === '' ? '—' : `${Math.round(Number(mb) / 1024)}GB`);
 const list = (a) => (a && a.length ? a.join(', ') : '없음');
@@ -21,6 +21,7 @@ export function changeText(c) {
     case 'mem': return `메모리 ${gbOf(c.before)} → ${gbOf(c.after)}`;
     case 'name': return `이름 ${c.before} → ${c.after}`;
     case 'storage': return `데이터스토어 ${list(c.before)} → ${list(c.after)}`;
+    case 'network': return `네트워크 ${list(c.before)} → ${list(c.after)}`;
     case 'many': return `그 밖 ${c.after}건 — 한 번에 많이 바뀌어 줄마다 남기지 않았습니다`;
     default: return c.kind;
   }
@@ -51,7 +52,7 @@ export function ChangeList({ rows, showVm = true, corpCode = null }) {
 }
 
 const DAYS = [[1, '1일'], [7, '7일'], [30, '30일'], [90, '90일']];
-const ORDER = ['added', 'removed', 'power', 'host', 'cpu', 'mem', 'storage', 'name', 'many'];
+const ORDER = ['added', 'removed', 'power', 'host', 'cpu', 'mem', 'storage', 'network', 'name', 'many'];
 
 /** 컴퓨팅 › VM › 최근 변경 — 기간·종류·이름으로 거른다. 법인 범위는 서버가 정한다(볼 수 있는 법인만). */
 export default function VmChangesView({ corpId, corps }) {

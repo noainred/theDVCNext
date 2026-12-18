@@ -29,8 +29,9 @@ export function osLifeText(l) {
   return `지원 ${l.endDate}까지`;
 }
 
-export default function VmList({ corpId, datacenterId, vcenterId, hostId, showCorp = false, title = '가상 머신', initialFlag = '', initialQ = '', hideEmpty = false }) {
+export default function VmList({ corpId, datacenterId, vcenterId, hostId, showCorp = false, title = '가상 머신', initialFlag = '', initialQ = '', initialNet = '', hideEmpty = false }) {
   const [q, setQ] = useState(initialQ);
+  const [net, setNet] = useState(initialNet); // 네트워크(포트그룹) 이름이 정확히 같은 VM — 가상화·VM 화면에서 넘어옴
   const [qApplied, setQApplied] = useState(initialQ);
   const [power, setPower] = useState('');
   const [flag, setFlag] = useState(initialFlag);
@@ -50,11 +51,12 @@ export default function VmList({ corpId, datacenterId, vcenterId, hostId, showCo
     if (qApplied) p.set('q', qApplied);
     if (power) p.set('power', power);
     if (flag) p.set('flag', flag);
+    if (net) p.set('net', net);
     p.set('limit', limit);
     const my = ++seq.current;
     setError(null);
     get(`/api/vms?${p}`).then((r) => { if (my === seq.current) setD(r); }, (e) => { if (my === seq.current) setError(e); });
-  }, [corpId, datacenterId, vcenterId, hostId, qApplied, power, flag, limit]);
+  }, [corpId, datacenterId, vcenterId, hostId, qApplied, power, flag, net, limit]);
 
   if (error && !d) return hideEmpty ? null : <Card title={title}><ErrorBox error={error} /></Card>;
   if (!d) return hideEmpty ? null : <Card title={title}><div className="muted">불러오는 중…</div></Card>;
@@ -84,7 +86,8 @@ export default function VmList({ corpId, datacenterId, vcenterId, hostId, showCo
         : <span className="small" title="마지막 표본 — CPU · 활성 메모리"><span className={v.cpuPct >= 90 ? 'warn-text-inline' : ''}>CPU {v.cpuPct ?? '—'}%</span><div className={v.memPct >= 90 ? 'warn-text-inline' : 'muted'}>메모리 {v.memPct ?? '—'}%</div></span>),
     },
     { key: 'committedGb', title: '디스크(GB)', render: (v) => (v.committedGb === null ? <span className="muted">—</span> : v.committedGb) },
-    { key: 'ip', title: 'IP', render: (v) => v.ip || <span className="muted">—</span> },
+    // IP 아래 붙은 네트워크(포트그룹, 엣지 0.17.0+) — 모르면 적지 않음
+    { key: 'ip', title: 'IP · 네트워크', sort: (v) => v.ip || null, render: (v) => <>{v.ip || <span className="muted">—</span>}{v.networks?.length > 0 && <div className="muted small">{v.networks.join(', ')}</div>}</> },
     // Tools 상태는 따로 열을 두지 않는다 — 꺼짐·없음·업그레이드 필요는 '점검' 에, 나머지는 VM 화면에
     {
       key: 'snapshots', title: '스냅숏', sort: (v) => (v.snapshots ? v.oldestSnapshotAt : null),
@@ -109,10 +112,11 @@ export default function VmList({ corpId, datacenterId, vcenterId, hostId, showCo
         ))}
       </div>
       <div className="vm-filters">
-        <input type="search" value={q} onChange={(e) => { setQ(e.target.value); setLimit(200); }} placeholder="이름·IP·게스트 OS·호스트" aria-label="VM 찾기" />
+        <input type="search" value={q} onChange={(e) => { setQ(e.target.value); setLimit(200); }} placeholder="이름·IP·네트워크·게스트 OS·호스트" aria-label="VM 찾기" />
         <div className="seg" role="group" aria-label="전원">
           {POWER.map(([k, t]) => <button key={k || 'all'} className={power === k ? 'on' : ''} aria-pressed={power === k} onClick={() => { setPower(k); setLimit(200); }}>{t}</button>)}
         </div>
+        {net && <button type="button" className="chip on" onClick={() => { setNet(''); setLimit(200); }} title="네트워크 거르기 풀기">네트워크 {net} ✕</button>}
       </div>
       <Table rows={d.rows} rowKey={(v) => `${v.vcenterId}-${v.key}`} columns={columns} empty="조건에 맞는 VM 이 없습니다." />
       {d.total > d.rows.length && (

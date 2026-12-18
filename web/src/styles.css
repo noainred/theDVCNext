@@ -376,6 +376,11 @@ button.chip.on { background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; }
 .cmp-ap-item.bad b { color: #b42318; } .cmp-ap-item.warn b { color: #b54708; }
 .cmp-ds-h { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
 .cmp-ds-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.cmp-nets { display: flex; flex-wrap: wrap; gap: 6px; }
+.cmp-nets .cmp-chip { max-width: 100%; min-width: 0; }
+.cmp-net-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; }
+.vm-nets { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.vm-nets li { min-width: 0; overflow-wrap: anywhere; }
 .cmp-ds-tile { display: grid; gap: 3px; text-align: left; border: 1px solid #e3e8ef; border-radius: 8px; padding: 8px 10px; background: #fff; font: inherit; cursor: pointer; min-width: 0; }
 .cmp-ds-tile:hover:not(:disabled) { border-color: #84b9f3; }
 .cmp-ds-tile.on { border-color: #257de0; box-shadow: 0 0 0 2px #cfe2fb; }

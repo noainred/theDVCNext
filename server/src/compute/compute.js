@@ -4,7 +4,8 @@
 import { vcenterClusters, imbalancedClusters } from '../cluster/clusters.js';
 import { balanceOf, balanceText } from '../cluster/balance.js';
 import { vcenterDatastores, DEFAULT_DATASTORE_PCT } from '../datastore/datastores.js';
-import { flagsOf, LIFE_FLAGS, osEolCounts } from '../vms/vms.js';
+import { flagsOf, LIFE_FLAGS, osEolCounts, netsOf } from '../vms/vms.js';
+import { networkSummary } from '../vms/networks.js';
 import { getAlerting } from '../settings.js';
 import { MAINT_FRESH_MS, maintCountsByCorp } from '../hostmaint/hostmaint.js';
 import { loadStatusMap } from '../edge/status.js';
@@ -62,6 +63,8 @@ export function vmCell(r, at) {
     cpuPct: r.power === 'on' ? r.cpu_pct ?? null : null, memPct: r.power === 'on' ? r.mem_pct ?? null : null,
     // 쓰는 데이터스토어 key(엣지 0.9.0+) — 모르면 null(빈 목록과 다름)
     ds: r.ds_keys ? r.ds_keys.split(' ').filter(Boolean) : null,
+    // 붙은 네트워크(포트그룹) 이름(엣지 0.17.0+) — 모르면 null
+    nets: netsOf(r.nets),
   };
 }
 
@@ -217,7 +220,7 @@ export function vcenterView(db, vc, at = Date.now()) {
   }));
   // 어플라이언스 상태(엣지 0.15.0+, appliance/appliance.js) — 못 받았으면 null
   const app = applianceOf(db, vc.id);
-  return { clusters: out, datastores, dsPct: DEFAULT_DATASTORE_PCT, vmSync: sync ? { reportedAt: sync.reported_at, count: sync.count } : null, appliance: applianceView(app, at),
+  return { clusters: out, datastores, dsPct: DEFAULT_DATASTORE_PCT, networks: networkSummary(rows), vmSync: sync ? { reportedAt: sync.reported_at, count: sync.count } : null, appliance: applianceView(app, at),
     checks: vcenterChecks(out, rows, sync, at, datastores, app), totals: { vms: rows.length, vmsOn, hosts: placed.size } };
 }
 

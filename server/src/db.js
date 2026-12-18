@@ -942,6 +942,8 @@ function migrate(db) {
   if (!has('vms', 'ds_keys')) db.exec('ALTER TABLE vms ADD COLUMN ds_keys TEXT'); // VM 이 쓰는 데이터스토어 참조(공백 구분, null = 모름)
   // 마지막 목록의 그 순간 사용률(엣지 0.10.0+, 켜진 VM 만, null = 모름)
   if (!has('vms', 'cpu_pct')) db.exec('ALTER TABLE vms ADD COLUMN cpu_pct REAL; ALTER TABLE vms ADD COLUMN mem_pct REAL;');
+  // 붙은 네트워크(포트그룹) 이름 — 엣지 0.17.0+, JSON 배열 글(null = 모름)
+  if (!has('vms', 'nets')) db.exec('ALTER TABLE vms ADD COLUMN nets TEXT');
   // 서비스 알림 — off · bad(문제일 때) · warn(주의부터). alert_open_at = 알림을 연 시각(닫으면 null — 재시작해도 다시 열지 않게).
   if (!has('services', 'alert_level')) db.exec("ALTER TABLE services ADD COLUMN alert_level TEXT NOT NULL DEFAULT 'off'");
   if (!has('services', 'alert_open_at')) db.exec('ALTER TABLE services ADD COLUMN alert_open_at INTEGER');

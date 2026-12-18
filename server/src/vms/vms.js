@@ -36,6 +36,14 @@ const TOOLS_OLD = ['guestToolsNeedUpgrade', 'guestToolsTooOld', 'guestToolsSuppo
 const STATUS = new Set(['green', 'yellow', 'red', 'gray']);
 const KEY_RE = /^[\w.:-]{1,80}$/;
 const IP_RE = /^[0-9A-Fa-f:.%]{2,64}$/;
+// 네트워크 이름 — vCenter 포트그룹 이름은 80자까지(분산 포트그룹 이름 상한과 같게 넉넉히), 제어 문자 없음
+const NET_RE = /^[^\u0000-\u001f\u007f]{1,80}$/;
+export const MAX_VM_NETWORKS = 10;
+/** nets 열(JSON 배열 글) → 이름 배열, 모르면 null */
+export function netsOf(col) {
+  if (col === null || col === undefined) return null;
+  try { const a = JSON.parse(col); return Array.isArray(a) ? a.filter((x) => typeof x === 'string') : null; } catch { return null; }
+}
 
 const str = (v, n) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : null);
 const int = (v, lo, hi) => { const n = numOrNull(v); return n === null || n < lo || n > hi ? null : Math.round(n); };
@@ -64,6 +72,8 @@ export function sanitizeVms(list, receivedAt) {
       dsKeys: Array.isArray(v.datastores) ? [...new Set(v.datastores.filter((k) => typeof k === 'string' && KEY_RE.test(k)))].slice(0, MAX_VM_DATASTORES).join(' ') : null,
       // 그 순간 사용률 — 엣지 0.10.0+, 켜진 VM 만 의미가 있다(꺼진 VM 의 값은 버린다). 터보로 100 을 넘을 수 있어 상한은 넉넉히.
       cpuPct: v.power === 'on' ? real(v.cpuPct, 0, 1000) : null, memPct: v.power === 'on' ? real(v.memPct, 0, 1000) : null,
+      // 붙은 네트워크(포트그룹) 이름 — 엣지 0.17.0+. 보내지 않았으면 null(모름), 빈 배열이면 '없음'. 제어 문자 없는 이름만·중복 제거·정렬·10개까지(JSON 배열 글).
+      nets: Array.isArray(v.networks) ? JSON.stringify([...new Set(v.networks.map((n) => (typeof n === 'string' ? n.trim() : '')).filter((n) => NET_RE.test(n)))].sort().slice(0, MAX_VM_NETWORKS)) : null,
     });
     if (items.length >= MAX_VMS) break;
   }
@@ -74,16 +84,16 @@ export function sanitizeVms(list, receivedAt) {
  *  앞 목록과 비교해 바뀐 것을 VM 변경 기록(changes.js)에 같은 트랜잭션으로 남긴다. truncated = 엣지 목록이 상한에 닿아 잘림. */
 export function applyVms(db, corpId, vcenterId, items, at, { truncated = items.length >= MAX_VMS } = {}) {
   return tx(db, () => {
-    const prev = new Map(db.prepare('SELECT vm_key, name, power, power_since, host_name, cpu, mem_mb, ds_keys FROM vms WHERE vcenter_id = ?').all(vcenterId).map((r) => [r.vm_key, r]));
+    const prev = new Map(db.prepare('SELECT vm_key, name, power, power_since, host_name, cpu, mem_mb, ds_keys, nets FROM vms WHERE vcenter_id = ?').all(vcenterId).map((r) => [r.vm_key, r]));
     const sync = db.prepare('SELECT reported_at FROM vm_sync WHERE vcenter_id = ?').get(vcenterId);
     const changes = diffVms(prev, items, { first: !sync, truncated });
     const hosts = new Map(db.prepare("SELECT id, name FROM devices WHERE corp_id = ? AND type = 'esxi_host'").all(corpId).map((d) => [d.name, d.id]));
     const up = db.prepare(`INSERT INTO vms (vcenter_id, vm_key, corp_id, name, power, power_since, host_name, host_id, cpu, mem_mb, guest_os, ip, tools, tools_version,
-        committed_gb, status, snapshots, oldest_snapshot_at, ds_keys, first_seen_at, updated_at, cpu_pct, mem_pct) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        committed_gb, status, snapshots, oldest_snapshot_at, ds_keys, first_seen_at, updated_at, cpu_pct, mem_pct, nets) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (vcenter_id, vm_key) DO UPDATE SET name = excluded.name, power = excluded.power, power_since = excluded.power_since, host_name = excluded.host_name,
         host_id = excluded.host_id, cpu = excluded.cpu, mem_mb = excluded.mem_mb, guest_os = excluded.guest_os, ip = excluded.ip, tools = excluded.tools,
         tools_version = excluded.tools_version, committed_gb = excluded.committed_gb, status = excluded.status, snapshots = excluded.snapshots,
-        oldest_snapshot_at = excluded.oldest_snapshot_at, ds_keys = excluded.ds_keys, updated_at = excluded.updated_at, cpu_pct = excluded.cpu_pct, mem_pct = excluded.mem_pct`);
+        oldest_snapshot_at = excluded.oldest_snapshot_at, ds_keys = excluded.ds_keys, updated_at = excluded.updated_at, cpu_pct = excluded.cpu_pct, mem_pct = excluded.mem_pct, nets = excluded.nets`);
     let added = 0;
     for (const v of items) {
       const p = prev.get(v.key);
@@ -91,7 +101,7 @@ export function applyVms(db, corpId, vcenterId, items, at, { truncated = items.l
       // 모르는 전원(null)은 바뀐 것으로 보지 않는다.
       const since = !p ? null : v.power !== null && p.power !== null && v.power !== p.power ? at : p.power_since;
       up.run(vcenterId, v.key, corpId, v.name, v.power, since, v.host, v.host ? hosts.get(v.host) ?? null : null, v.cpu, v.memMb, v.guestOs, v.ip, v.tools, v.toolsVersion,
-        v.committedGb, v.status, v.snapshots, v.oldestSnapshotAt, v.dsKeys, at, at, v.cpuPct ?? null, v.memPct ?? null);
+        v.committedGb, v.status, v.snapshots, v.oldestSnapshotAt, v.dsKeys, at, at, v.cpuPct ?? null, v.memPct ?? null, v.nets ?? null);
     }
     recordVmUsage(db, corpId, vcenterId, items, at);
     const removed = db.prepare('DELETE FROM vms WHERE vcenter_id = ? AND updated_at < ?').run(vcenterId, at).changes;
@@ -158,6 +168,8 @@ export const vmOut = (r, at) => ({
   host: r.host_name, hostId: r.host_id, cpu: r.cpu, memMb: r.mem_mb, guestOs: r.guest_os, ip: r.ip, tools: r.tools, toolsVersion: r.tools_version,
   committedGb: r.committed_gb, status: r.status, snapshots: r.snapshots, oldestSnapshotAt: r.oldest_snapshot_at, updatedAt: r.updated_at, flags: flagsOf(r, at),
   osLife: guestOsLife(r.guest_os, at),
+  // 붙은 네트워크(포트그룹, 엣지 0.17.0+) — 모르면 null
+  networks: netsOf(r.nets),
   // 마지막 사용률 표본(엣지 0.10.0+) — 켜진 VM 만, 없으면 null
   cpuPct: r.power === 'on' ? r.cpu_pct ?? null : null, memPct: r.power === 'on' ? r.mem_pct ?? null : null,
 });
@@ -177,10 +189,12 @@ export function listVms(db, scope, filter, limit, at) {
   const scopeWhere = where.join(' AND ') || '1';
   const scopeArgs = [...args];
   if (filter.q) {
-    where.push("(m.name LIKE ? ESCAPE '\\' OR m.ip LIKE ? ESCAPE '\\' OR m.guest_os LIKE ? ESCAPE '\\' OR m.host_name LIKE ? ESCAPE '\\')");
+    where.push("(m.name LIKE ? ESCAPE '\\' OR m.ip LIKE ? ESCAPE '\\' OR m.guest_os LIKE ? ESCAPE '\\' OR m.host_name LIKE ? ESCAPE '\\' OR m.nets LIKE ? ESCAPE '\\')");
     const like = `%${filter.q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-    args.push(like, like, like, like);
+    args.push(like, like, like, like, like);
   }
+  // 네트워크(포트그룹) 이름이 정확히 같은 VM — 가상화 화면 네트워크 칸·VM 화면에서
+  if (filter.net) { where.push('m.nets IS NOT NULL AND EXISTS (SELECT 1 FROM json_each(m.nets) WHERE value = ?)'); args.push(filter.net); }
   if (filter.power) { where.push('m.power = ?'); args.push(filter.power); }
   const FROM = 'FROM vms m JOIN devices v ON v.id = m.vcenter_id JOIN corporations c ON c.id = m.corp_id LEFT JOIN datacenters d ON d.id = v.datacenter_id';
   // 범위 안 게스트 OS 이름(수십 가지)을 한 번 판정 — 수명 항목의 SQL 조건과 요약 수가 같은 판정을 쓴다.

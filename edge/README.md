@@ -94,6 +94,9 @@ CENTRAL_URL=https://dvc.example.com AGENT_TOKEN=dvce_xxx node edge/agent.js
 - **물리 NIC 링크·업링크**(엣지 0.16.0): ESXi 호스트마다 `config.network.pnic`(링크 속도 — 값이 없으면 링크 끊김)·`config.network.vswitch`·`config.network.proxySwitch`(업링크로 묶인 NIC)를
   10분에 한 번(연결된 호스트가 바뀌면 바로) 읽어 호스트 보고의 `nics` 에 싣습니다. 읽기만 합니다. 끄려면 항목에 `"hostNet": false`. 실제 vCenter 로는 아직 시험하지 않았습니다(가짜 응답으로만 확인).
 
+- **VM 네트워크**(엣지 0.17.0): VM 목록을 읽을 때 VM `network`(vNIC 이 붙은 포트그룹 참조)와 `Network` 개체 이름(표준·분산 포트그룹·NSX 네트워크)을 함께 읽어
+  VM 마다 `networks`(이름, 10개까지)를 싣습니다. 따로 켤 설정은 없고 `"vms": false` 면 읽지 않습니다. 실제 vCenter 로는 아직 시험하지 않았습니다(가짜 응답으로만 확인).
+
 - **유지보수 모드**(엣지 0.7.0): ESXi 호스트 장비 보고에 `vcMaintenance`(vCenter `runtime.inMaintenanceMode`, 참/거짓)를 싣습니다. 못 읽은 호스트는 싣지 않습니다.
   중앙은 유지보수 모드인 동안 그 호스트의 알림을 보내지 않고(설정으로 끔), 오래 유지보수 모드인 호스트를 용량 화면에 보입니다. 따로 켤 설정은 없습니다.
 

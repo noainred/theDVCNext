@@ -99,10 +99,10 @@ export default function ComputePage({ tab, corps, query }) {
               <button type="button" className={query.get('view') === 'changes' ? 'on' : ''} aria-pressed={query.get('view') === 'changes'} onClick={() => go('vms', { view: 'changes' })}>최근 변경</button>
             </div>
             {query.get('view') === 'changes' ? <VmChangesView key={corpId} corpId={corpId} corps={corps} />
-              : <VmList key={`${corpId}-${query.get('q') || ''}-${query.get('flag') || ''}`} corpId={corpId} showCorp={!corpId} initialQ={query.get('q') || ''} initialFlag={query.get('flag') || ''} />}
+              : <VmList key={`${corpId}-${query.get('q') || ''}-${query.get('flag') || ''}-${query.get('net') || ''}`} corpId={corpId} showCorp={!corpId} initialQ={query.get('q') || ''} initialFlag={query.get('flag') || ''} initialNet={query.get('net') || ''} />}
           </>
         )
-          : tab === 'virtual' ? <VirtualTab key={corpId} corpId={corpId} vcId={query.get('vc') || ''} initialOut={query.get('out') || ''} initialBal={query.get('bal') || ''} initialTrend={query.get('trend') || ''} initialDs={query.get('ds') || ''} onPick={(id) => go('virtual', { vc: id })} onGo={(p) => go('virtual', p)} />
+          : tab === 'virtual' ? <VirtualTab key={corpId} corpId={corpId} vcId={query.get('vc') || ''} initialOut={query.get('out') || ''} initialBal={query.get('bal') || ''} initialTrend={query.get('trend') || ''} initialDs={query.get('ds') || ''} initialNet={query.get('net') || ''} onPick={(id) => go('virtual', { vc: id })} onGo={(p) => go('virtual', p)} />
             : <ServicesTab corpId={corpId} svcId={/^\d+$/.test(query.get('svc') || '') ? query.get('svc') : null} view={query.get('view') || 'map'} onOpen={(id) => go('services', { svc: id })}
               onView={(v) => go('services', { svc: query.get('svc'), view: v })} onBack={() => go('services')} onChanged={reloadSum} />}
     </>
@@ -202,8 +202,8 @@ function NicCard({ n, staleMin }) {
   );
 }
 
-function HostCard({ h, focus, dsFocus, picked, onPick, mode, services, isOut, onOut }) {
-  const dimOf = (m) => (dsFocus && !(m.ds || []).includes(dsFocus)) || (focus === null ? false : mode === 'svc' ? (focus === 'none' ? m.svc !== null : m.svc !== focus) : isUse(mode) ? bucketOf(useOf(m, mode)) !== focus : focus !== m.tone);
+function HostCard({ h, focus, dsFocus, netFocus, picked, onPick, mode, services, isOut, onOut }) {
+  const dimOf = (m) => (dsFocus && !(m.ds || []).includes(dsFocus)) || (netFocus && !netHit(m, netFocus)) || (focus === null ? false : mode === 'svc' ? (focus === 'none' ? m.svc !== null : m.svc !== focus) : isUse(mode) ? bucketOf(useOf(m, mode)) !== focus : focus !== m.tone);
   // 사용률 모드 — 이 호스트에서 가장 바쁜 VM(마지막 표본)
   const top = isUse(mode) ? h.vms.reduce((a, m) => (useOf(m, mode) !== null && useOf(m, mode) !== undefined && (!a || useOf(m, mode) > useOf(a, mode)) ? m : a), null) : null;
   const tag = h.maintenance ? <span className="badge warn">유지보수</span> : h.connection && h.connection !== 'connected' ? <span className="badge bad">{h.connection}</span>
@@ -367,6 +367,73 @@ function DatastoreStrip({ list, pct, focus, onFocus }) {
           );
         })}
       </div>
+    </div>
+  );
+}
+
+const NET_SHOW = 12;
+const NET_NONE = '\u0000none'; // '켜졌는데 네트워크 없음' 고르기 — 네트워크 이름에는 제어 문자가 없어 겹치지 않는다(서버 NET_RE)
+const netHit = (m, f) => (f === NET_NONE ? m.power === 'on' && Array.isArray(m.nets) && !m.nets.length : (m.nets || []).includes(f));
+/** vCenter 네트워크(포트그룹) — VM 많은 순 칩. 누르면 그 네트워크에 붙은 VM 만 밝게(VM 목록의 nets, 엣지 0.17.0+). 서버 vms/networks.js networkSummary. */
+function NetworkStrip({ n, focus, onFocus }) {
+  const [all, setAll] = useState(false);
+  if (!n) return null;
+  const shown = all ? n.list : n.list.slice(0, NET_SHOW);
+  return (
+    <div className="card cmp-ds">
+      <div className="cmp-ds-h"><b>네트워크 {n.count}</b>
+        <span className="muted small">칩을 누르면 그 포트그룹에 붙은 VM 만 밝아지고 걸린 서비스·호스트를 봅니다{n.known < n.total ? ` · VM ${n.total - n.known}대는 모름(엣지 0.17.0 미만)` : ''}</span>
+        <span className="grow" />{n.list.length > NET_SHOW && <button type="button" className="link-btn small" onClick={() => setAll(!all)}>{all ? '접기' : `모두 보기(${n.count})`}</button>}</div>
+      <div className="cmp-nets">
+        {shown.map((x) => (
+          <button key={x.name} type="button" className={`cmp-chip ${focus === x.name ? 'on' : ''}`} aria-pressed={focus === x.name} onClick={() => onFocus(focus === x.name ? null : x.name)} title={`${x.name} · VM ${x.vms}대(켜짐 ${x.vmsOn}) · 호스트 ${x.hosts}대`}>
+            <span className="cmp-net-name">{x.name}</span> <span className="muted">{x.vms}</span>
+          </button>
+        ))}
+        {n.noneOn > 0 && (
+          <button type="button" className={`cmp-chip ${focus === NET_NONE ? 'on' : ''}`} aria-pressed={focus === NET_NONE} onClick={() => onFocus(focus === NET_NONE ? null : NET_NONE)} title="켜져 있는데 붙은 네트워크가 없는 VM — 일부러 떼어 둔 VM 이 아니면 확인">
+            <span className="warn-text-inline">켜졌는데 네트워크 없음</span> <span className="muted">{n.noneOn}</span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** 네트워크 한 곳 — 붙은 VM·호스트·서비스(이 포트그룹·VLAN 에 문제가 생기면 걸리는 것). 화면의 VM 칸(nets)에서 계산한다. */
+function NetworkPanel({ name, vms, services, onClear, onPick }) {
+  const [all, setAll] = useState(false);
+  const none = name === NET_NONE;
+  const on = vms.filter((x) => x.vm.power === 'on').length;
+  const hosts = new Map();
+  for (const x of vms) hosts.set(x.host, (hosts.get(x.host) || 0) + 1);
+  const svc = new Map();
+  for (const x of vms) if (x.vm.svc !== null && x.vm.svc !== undefined) svc.set(x.vm.svc, (svc.get(x.vm.svc) || 0) + 1);
+  const svcRows = [...svc].map(([id, c]) => ({ id, c, name: services.find((s) => s.id === id)?.name || `서비스 ${id}` })).sort((a, b) => b.c - a.c);
+  const shown = all ? vms : vms.slice(0, DS_VM_SHOW);
+  return (
+    <div className="card trendp">
+      <div className="cmp-side-h"><h3>{none ? '켜졌는데 네트워크 없음' : name} <span className="muted small">{none ? 'VM' : '네트워크'}</span></h3><span className="grow" /><button type="button" className="link-btn small" onClick={onClear}>닫기</button></div>
+      <div className="wi-kpi"><b>VM {vms.length}</b><span className="small muted">켜짐 {on} · 호스트 {hosts.size}대{svcRows.length ? ` · 서비스 ${svcRows.length}` : ''}</span></div>
+      {none ? <p className="small" style={{ margin: '0 0 6px' }}>vNIC 이 없거나 연결되지 않은 켜진 VM 입니다. 일부러 떼어 둔 VM(격리·복구용)이 아니면 확인하세요.</p>
+        : <p className="small muted" style={{ margin: '0 0 6px' }}>이 포트그룹(또는 그 VLAN·업링크)에 문제가 생기면 아래 VM·서비스가 함께 걸립니다.</p>}
+      {svcRows.length > 0 && (
+        <>
+          <h4 className="wi-h4">걸린 서비스</h4>
+          <div className="chips">{svcRows.map((x) => <a key={x.id} className="badge" href={`#/compute/services${q({ svc: x.id })}`}>{x.name} <span className="muted">{x.c}</span></a>)}</div>
+        </>
+      )}
+      <h4 className="wi-h4">호스트 <span className="muted small">VM 많은 순</span></h4>
+      <div className="chips">{[...hosts].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([h, c]) => <span key={h} className="badge">{h} <span className="muted">{c}</span></span>)}</div>
+      <h4 className="wi-h4">VM</h4>
+      <ul className="ds-vms small">
+        {shown.map(({ vm, host }) => (
+          <li key={vm.key}><span className={`cmp-sq t-${vm.tone}`} aria-hidden="true" /><button type="button" className="link-btn" onClick={() => onPick(vm.key)}>{vm.name}</button>
+            <span className="muted">{host}{vm.power !== 'on' ? ' · 꺼짐' : ''}{vm.ip ? ` · ${vm.ip}` : ''}</span></li>
+        ))}
+      </ul>
+      {vms.length > DS_VM_SHOW && <button type="button" className="link-btn small" onClick={() => setAll(!all)}>{all ? '접기' : `모두 보기(${vms.length})`}</button>}
+      {!none && <div className="actions" style={{ marginTop: 10 }}><a className="btn" href={`#/compute/vms${q({ net: name })}`}>모든 vCenter 에서 이 이름 찾기</a></div>}
     </div>
   );
 }
@@ -543,6 +610,7 @@ function VmDetail({ vm, host, cluster, services, vcId }) {
         {(vm.cpuPct !== null || vm.memPct !== null) && <><dt>사용률(마지막 표본)</dt><dd>CPU {pctText(vm.cpuPct)} · 활성 메모리 {pctText(vm.memPct)}</dd></>}
         <dt>게스트 OS</dt><dd>{vm.guestOs || '—'}</dd>
         <dt>IP</dt><dd>{vm.ip || '—'}</dd>
+        {vm.nets && <><dt>네트워크</dt><dd>{vm.nets.length ? vm.nets.join(', ') : <span className={vm.power === 'on' ? 'warn-text-inline' : 'muted'}>없음</span>}</dd></>}
         <dt>스냅숏</dt><dd>{vm.snapshots ? `${vm.snapshots}개${snapDays !== null ? ` · 가장 오래된 것 ${snapDays}일` : ''}` : '없음'}</dd>
         <dt>점검</dt><dd>{vm.flags.length ? <span className="chips">{vm.flags.map((f) => <span key={f} className={`badge ${SOFT_FLAGS.has(f) ? '' : 'warn'}`}>{FLAG_LABEL[f] || f}</span>)}</span> : <span className="good-text">이상 없음</span>}</dd>
       </dl>
@@ -587,7 +655,7 @@ function FleetChecks({ corpId, cur, vcCount, onOpen }) {
   );
 }
 
-function VirtualTab({ corpId, vcId, initialOut, initialBal, initialTrend, initialDs, onPick, onGo }) {
+function VirtualTab({ corpId, vcId, initialOut, initialBal, initialTrend, initialDs, initialNet, onPick, onGo }) {
   const [list, listErr] = useLoad(`/api/compute/vcenters${q({ corpId })}`);
   const vcs = list?.vcenters || [];
   const cur = vcId && vcs.some((v) => String(v.id) === String(vcId)) ? vcId : vcs[0]?.id ? String(vcs[0].id) : '';
@@ -599,8 +667,9 @@ function VirtualTab({ corpId, vcId, initialOut, initialBal, initialTrend, initia
   const [balKey, setBalKey] = useState(null); // 쏠림 줄이기 패널을 연 클러스터 key
   const [trendKey, setTrendKey] = useState(null); // 1대 장애 시 추이 패널을 연 클러스터 key
   const [dsFocus, setDsFocus] = useState(null); // 비출 데이터스토어 key
+  const [netFocus, setNetFocus] = useState(null); // 비출 네트워크 이름(또는 NET_NONE)
   // 옆 패널 무엇이든 열리거나 바뀌면(모두 닫힌 처음은 빼고) 좁은 화면에서 옆 패널로 내려 준다
-  const opened = [picked, outHosts.join(','), dsFocus, trendKey, balKey];
+  const opened = [picked, outHosts.join(','), dsFocus, netFocus, trendKey, balKey];
   const sideRef = useReveal(opened.some(Boolean) ? opened.join('|') : null);
   const [find, setFind] = useState('');
   // VM 화면의 '이 호스트를 빼면?'(?out=)·용량 화면의 쏠린 클러스터(?bal=)·여유 추이(?trend=)·데이터스토어(?ds=)·전체 볼 것으로 왔으면
@@ -612,6 +681,7 @@ function VirtualTab({ corpId, vcId, initialOut, initialBal, initialTrend, initia
     setBalKey(first && initialBal ? initialBal : null);
     setTrendKey(first && initialTrend ? initialTrend : null);
     setDsFocus(first && initialDs ? initialDs : null);
+    setNetFocus(first && initialNet ? initialNet : null);
   }, [cur]); // eslint-disable-line react-hooks/exhaustive-deps
   // 전체 볼 것 한 줄 → 하드웨어·호스트 장애는 물리 서버 화면, 나머지는 그 vCenter 의 그 패널(지금 vCenter 면 주소를 바꾸지 않고 바로)
   const openCheck = (k) => {
@@ -649,6 +719,9 @@ function VirtualTab({ corpId, vcId, initialOut, initialBal, initialTrend, initia
   const trendCluster = trendKey ? d?.clusters.find((c) => c.key === trendKey) : null;
   const dsSel = dsFocus ? d?.datastores.find((x) => x.key === dsFocus) : null;
   const dsHi = dsSel && dsSel.vms !== null ? dsFocus : null; // VM 이 쓰는 데이터스토어를 모르면 칸은 비추지 않는다(전부 어두워지는 오해 방지)
+  // 네트워크 — VM 이 붙은 네트워크를 아는 vCenter 에서만(모르면 칸을 비추지 않는다)
+  const netHi = netFocus && d?.networks ? netFocus : null;
+  const netVms = netHi ? [...index.values()].filter((x) => netHit(x.vm, netHi)).sort((a, b) => (a.vm.power === 'on' ? 0 : 1) - (b.vm.power === 'on' ? 0 : 1) || a.vm.name.localeCompare(b.vm.name)) : [];
   const dsVms = dsHi ? [...index.values()].filter((x) => (x.vm.ds || []).includes(dsHi)).sort((a, b) => (a.vm.power === 'on' ? 0 : 1) - (b.vm.power === 'on' ? 0 : 1) || a.vm.name.localeCompare(b.vm.name)) : [];
   return (
     <>
@@ -712,6 +785,7 @@ function VirtualTab({ corpId, vcId, initialOut, initialBal, initialTrend, initia
             </div>
             <ApplianceStrip a={d.appliance} />
             <DatastoreStrip list={d.datastores} pct={d.dsPct} focus={dsFocus} onFocus={setDsFocus} />
+            <NetworkStrip n={d.networks} focus={netFocus} onFocus={setNetFocus} />
             {!d.clusters.length && <div className="card muted">이 vCenter 에서 클러스터·VM 정보를 아직 받지 못했습니다(엣지 0.5.0 이상이 클러스터를, 0.4.0 이상이 VM 목록을 보냅니다).</div>}
             {d.clusters.map((c) => (
               <div key={c.key ?? 'loose'} className="card cmp-cluster">
@@ -720,13 +794,14 @@ function VirtualTab({ corpId, vcId, initialOut, initialBal, initialTrend, initia
                   <ClusterChips c={c} onBalance={setBalKey} balanceOn={balKey === c.key} onTrend={setTrendKey} trendOn={trendKey === c.key} />
                 </header>
                 <div className="cmp-hosts">
-                  {c.hosts.map((h) => <HostCard key={h.name} h={h} focus={focus} dsFocus={dsHi} picked={picked} onPick={setPicked} mode={mode} services={services} isOut={outHosts.includes(h.name)} onOut={toggleOut} />)}
+                  {c.hosts.map((h) => <HostCard key={h.name} h={h} focus={focus} dsFocus={dsHi} netFocus={netHi} picked={picked} onPick={setPicked} mode={mode} services={services} isOut={outHosts.includes(h.name)} onOut={toggleOut} />)}
                 </div>
               </div>
             ))}
           </section>
           <aside className="cmp-side" ref={sideRef}>
             {dsSel && <DatastorePanel key={`${cur}|${dsSel.key}`} vcId={cur} ds={dsSel} pct={d.dsPct} vms={dsVms} onClear={() => setDsFocus(null)} onPick={setPicked} />}
+            {netHi && <NetworkPanel key={`${cur}|${netHi}`} name={netHi} vms={netVms} services={services} onClear={() => setNetFocus(null)} onPick={setPicked} />}
             {trendCluster && <TrendPanel key={`${cur}|${trendCluster.key}`} vcId={cur} cluster={trendCluster} onClear={() => setTrendKey(null)} />}
             {balCluster && <BalancePanel key={`${cur}|${balCluster.key}`} vcId={cur} cluster={balCluster} onClear={() => setBalKey(null)} onPick={setPicked} />}
             {outHosts.length > 0 && <WhatIfPanel vcId={cur} hosts={outHosts} onClear={() => setOutHosts([])} />}
@@ -841,6 +916,13 @@ function VmPage({ vcId, vmKey }) {
                   <span className="muted small">{x.type || '종류 모름'}{x.capacityGb ? ` · ${n0(Math.round(x.capacityGb))}GB` : ''}{x.freeGb !== null && x.freeGb !== undefined ? ` · 남음 ${n0(Math.round(x.freeGb))}GB` : ''}</span>
                 </div>
               ))}
+          <h3 style={{ margin: '14px 0 6px' }}>네트워크</h3>
+          {d.networks === null ? <p className="muted small" style={{ margin: 0 }}>이 VM 이 붙은 네트워크(포트그룹)를 아직 모릅니다 — 엣지 0.17.0 이상이 VM 목록에 함께 보냅니다.</p>
+            : !d.networks.length ? <p className={`small ${vm.power === 'on' ? 'warn-text-inline' : 'muted'}`} style={{ margin: 0 }}>붙은 네트워크가 없습니다.</p>
+              : <ul className="vm-nets small">{d.networks.map((x) => (
+                <li key={x.name}><a href={`#/compute/virtual${q({ vc: vcenter.id, net: x.name })}`}><b>{x.name}</b></a>
+                  <span className="muted">{x.vms === null ? '' : ` · 이 vCenter 에서 VM ${n0(x.vms)}대(켜짐 ${n0(x.vmsOn)})`}</span></li>
+              ))}</ul>}
         </section>
       </div>
       {d.usage && (
