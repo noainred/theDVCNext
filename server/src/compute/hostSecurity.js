@@ -5,10 +5,13 @@
 //   SSH·Shell 이 켜진 지 SECURE_SETTLE_HOURS 안이면 작업 중으로 보고 참고(info), 넘었거나 언제 켜졌는지 모르면(처음 수집 때부터) 주의(warn).
 //   시작 정책이 '부팅 때 시작' 이면 시간과 상관없이 주의 — 재부팅해도 다시 켜진다.
 //   NTP 서버 '없음' 은 PTP 로 시간을 맞추는 호스트면 오탐일 수 있다(문구에 적는다). 못 읽은 값(null)은 정상으로도 위반으로도 세지 않는다.
+//   0.22.0 고급 설정: 원격 syslog 없음 · MOB 켜짐 · 로그인 실패 계정 잠금 꺼짐(0) = 주의. ESXi Shell 유휴 종료·자동 꺼짐 시간은 값만 보인다
+//   (기본값 0 이 흔해 판정하면 모든 호스트가 걸린다 — 셸을 켜 두는 것 자체는 위 SSH·Shell 판정이 잡는다).
 import { SEC } from '../inventory/inventory.js';
 
 export const SECURE_SETTLE_HOURS = 24;
-export const SECURE_FIELDS = Object.freeze(['sshRunning', 'sshPolicy', 'shellRunning', 'shellPolicy', 'ntpServers', 'ntpdRunning', 'lockdown']);
+export const SECURE_FIELDS = Object.freeze(['sshRunning', 'sshPolicy', 'shellRunning', 'shellPolicy', 'ntpServers', 'ntpdRunning', 'lockdown',
+  'syslogHost', 'mobEnabled', 'lockFailures', 'shellIdleTimeout', 'shellTimeout']);
 /** 켜진 시각을 보는 필드 — 구성 변경 기록에서 이 필드의 마지막 변경 시각을 읽는다. */
 export const SECURE_SINCE_FIELDS = Object.freeze(['sshRunning', 'shellRunning']);
 const MIN = 60000;
@@ -36,6 +39,9 @@ export function hostSecurityOf(cfg, changed = {}, at = Date.now()) {
   }
   if (values.ntpServers === SEC.NONE) issues.push({ key: 'ntp', level: 'warn', label: 'NTP 서버 없음', text: 'NTP 서버 없음(PTP 로 맞추면 무시)' });
   else if (values.ntpdRunning === SEC.OFF) issues.push({ key: 'ntpd', level: 'warn', label: 'NTP 멈춤', text: 'NTP 서비스(ntpd) 멈춤' });
+  if (values.syslogHost === SEC.NONE) issues.push({ key: 'syslog', level: 'warn', label: '원격 syslog 없음', text: '원격 syslog 없음(Syslog.global.logHost) — 호스트가 멈추면 로그를 잃습니다' });
+  if (values.mobEnabled === SEC.ON) issues.push({ key: 'mob', level: 'warn', label: 'MOB 켜짐', text: '관리 개체 브라우저(MOB) 켜짐 — 보안 구성 가이드는 끄기를 권장' });
+  if (values.lockFailures === '0') issues.push({ key: 'lock', level: 'warn', label: '계정 잠금 꺼짐', text: '로그인 실패 계정 잠금 꺼짐(Security.AccountLockFailures = 0)' });
   return { known, values, issues };
 }
 
@@ -51,7 +57,10 @@ export function ntpDriftOf(hosts) {
   return { kinds: count.size, common, commonCount: n, odd: odd.slice(0, 10), oddCount: odd.length };
 }
 
-const HEAD = { ssh: 'SSH 가 켜진 호스트', shell: 'ESXi Shell 이 켜진 호스트', ntp: 'NTP 서버가 없는 호스트', ntpd: 'NTP 서비스가 멈춘 호스트' };
+const HEAD = { ssh: 'SSH 가 켜진 호스트', shell: 'ESXi Shell 이 켜진 호스트', ntp: 'NTP 서버가 없는 호스트', ntpd: 'NTP 서비스가 멈춘 호스트',
+  syslog: '원격 syslog 가 없는 호스트', mob: 'MOB 가 켜진 호스트', lock: '로그인 실패 계정 잠금이 꺼진 호스트' };
+const TAIL = { ntp: ' — 시간이 어긋나면 HA·인증·로그 시각이 틀어집니다(PTP 로 맞추면 무시)', ntpd: ' — 시간이 어긋날 수 있습니다',
+  syslog: ' — 호스트가 멈추면 그 전 로그를 잃습니다', mob: ' — 보안 구성 가이드는 끄기를 권장합니다', lock: ' — 비밀번호 대입을 막지 못합니다' };
 const names = (xs) => `${xs.slice(0, 3).join(', ')}${xs.length > 3 ? ' 외' : ''}`;
 
 /**
@@ -65,14 +74,14 @@ export function securityChecks(cluster, hosts, drift = null) {
     if (!by.has(i.key)) by.set(i.key, []);
     by.get(i.key).push({ h, i });
   }
-  for (const key of ['ssh', 'shell', 'ntp', 'ntpd']) {
+  for (const key of ['ssh', 'shell', 'ntp', 'ntpd', 'syslog', 'mob', 'lock']) {
     const xs = by.get(key);
     if (!xs) continue;
     const warn = xs.some((x) => x.i.level === 'warn');
     const boot = xs.filter((x) => x.i.boot).length;
     const tail = key === 'ssh' || key === 'shell'
       ? (warn ? `${boot ? ` · 부팅 때 시작 ${boot}대` : ''} — 작업이 끝났으면 끄세요` : ` — ${SECURE_SETTLE_HOURS}시간 안에 켬(작업 중으로 보임)`)
-      : key === 'ntp' ? ' — 시간이 어긋나면 HA·인증·로그 시각이 틀어집니다(PTP 로 맞추면 무시)' : ' — 시간이 어긋날 수 있습니다';
+      : TAIL[key];
     out.push({
       level: warn ? 'warn' : 'info', kind: 'secure', cluster: cluster.key,
       ...(xs.length === 1 ? { host: xs[0].h.name, deviceId: xs[0].h.deviceId ?? null } : {}),
@@ -131,7 +140,7 @@ export function hostSecurityList(db, corpIds, { key = null, datacenterIds = [], 
  * → { known(구성을 읽은 호스트), warn(주의 항목이 있는 호스트), info(참고만 있는 호스트), byKey:{ ssh, shell, ntp, ntpd }(그 항목이 걸린 호스트) }
  */
 export function securityCounts(db, corpIds, at = Date.now()) {
-  const out = { known: 0, warn: 0, info: 0, byKey: { ssh: 0, shell: 0, ntp: 0, ntpd: 0 } };
+  const out = { known: 0, warn: 0, info: 0, byKey: { ssh: 0, shell: 0, ntp: 0, ntpd: 0, syslog: 0, mob: 0, lock: 0 } };
   for (const { s } of judgeHosts(db, corpIds, at)) {
     out.known += 1;
     if (s.issues.some((i) => i.level === 'warn')) out.warn += 1;

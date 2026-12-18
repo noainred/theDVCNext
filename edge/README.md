@@ -81,6 +81,11 @@ CENTRAL_URL=https://dvc.example.com AGENT_TOKEN=dvce_xxx node edge/agent.js
   호스트 장비 보고의 `inventory` 에 싣습니다(vSphere `config.service.service` · `config.dateTimeInfo` · `config.lockdownMode`, 읽기 전용 계정이면 됩니다).
   30분마다(연결된 호스트가 바뀌면 바로) 읽고, 못 읽은 호스트·항목은 싣지 않습니다(중앙이 이전 값을 그대로 둡니다). 못 읽으면 기본 수집은 그대로 보내고 내용에 이유를 적습니다.
   끄려면 항목에 `"hostConfig": false`. 실제 vCenter 로는 아직 시험하지 않았습니다(가짜 SOAP 응답으로만 확인).
+- **ESXi 고급 설정**(엣지 0.22.0): 보안 구성 가이드 항목 중 고급 설정으로만 보이는 원격 syslog(`Syslog.global.logHost`)·MOB(`Config.HostAgent.plugins.solo.enableMob`)·
+  로그인 실패 계정 잠금(`Security.AccountLockFailures`)·ESXi Shell 유휴 종료(`UserVars.ESXiShellInteractiveTimeOut`)·자동 꺼짐(`UserVars.ESXiShellTimeOut`)을
+  호스트의 `OptionManager.QueryOptions` 로 읽어 `inventory` 에 싣습니다(읽기 — 호스트 System.Read, 읽기 전용 계정이면 됩니다). 호스트마다 이름 다섯 번 호출이라
+  한 수집에 16대까지, 30분 넘은 호스트부터 돌아가며 읽습니다. 없는 이름(옛 ESXi)은 그 값만 빼고, 권한 없음이면 그 vCenter 는 6시간 쉽니다.
+  끄려면 항목에 `"hostAdvanced": false`(`"hostConfig": false` 면 함께 꺼짐). 실제 vCenter 로는 아직 시험하지 않았습니다(가짜 SOAP 응답으로만 확인).
 
 - **재부팅 필요·부팅 시각**(엣지 0.14.0): 연결된 호스트의 `summary.rebootRequired`(패치·구성이 재부팅 뒤 적용)와 `runtime.bootTime` 을 매 수집 호스트 장비 보고의 `inventory` 에 싣습니다.
   중앙은 부팅 시각이 바뀌면 재부팅으로 기록합니다. 따로 켤 설정은 없습니다. 실제 vCenter 로는 아직 시험하지 않았습니다(가짜 응답으로만 확인).

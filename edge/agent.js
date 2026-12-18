@@ -37,7 +37,7 @@ import { runConnTest } from './conntest.js';
 import { ensureSyslogListener } from './syslog.js';
 import { collectSnmp } from './snmp.js';
 
-export const VERSION = '0.21.0';
+export const VERSION = '0.22.0';
 
 /** '10.0.0.1' · 'host:8443' · '[fe80::1]:443' · 'https://vc.local/ui' → { host, port } */
 export function parseAddress(addr, defaultPort = 443) {
@@ -333,6 +333,7 @@ export async function collectVcenters(config, vcFile, { concurrency = 4, deadlin
       if (s.clusterError) notes.push(`클러스터 못 읽음: ${s.clusterError}`);
       if (s.alarmError) notes.push(`vCenter 경보 못 읽음: ${s.alarmError}`);
       if (s.hostConfigError) notes.push(`호스트 보안 구성 못 읽음: ${s.hostConfigError}`);
+      if (s.hostAdvError) notes.push(`호스트 고급 설정(원격 syslog·MOB·계정 잠금) 못 읽음: ${s.hostAdvError}`);
       if (s.hostNetError) notes.push(`호스트 NIC 못 읽음: ${s.hostNetError}`);
       if (s.hostPathsError) notes.push(`호스트 스토리지 경로 못 읽음: ${s.hostPathsError}`);
       if (s.hostSensorsError) notes.push(`호스트 하드웨어 센서 못 읽음: ${s.hostSensorsError}`);

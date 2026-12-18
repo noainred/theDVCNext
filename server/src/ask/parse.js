@@ -151,11 +151,14 @@ const AL_UNACK = /확인\s*안\s*(?:된|한)|미확인|(?<![a-z])unack(?:nowledg
 // 서비스 — '서비스 점검'(HTTP 점검)과 'service:키' 태그는 제외. '문제'=문제·주의, '장애·위험'=문제만, '주의·경고'=주의만, '정상'=정상만.
 const SV_TOPIC = /서비스(?!\s*(?:점검|체크))|(?<![a-z])services?(?![a-z:])/;
 // ESXi 보안 구성(#157) — SSH·ESXi Shell·NTP·잠금 모드. '켜진' 을 VM 전원·'꺼진' 을 장애로, '호스트' 를 장비 종류로 읽지 않게 다른 주제보다 먼저 뗀다.
-const SEC_TOPIC = /(?<![a-z])ssh(?![a-z])|(?:esxi\s*)?(?:(?<![a-z])shell(?![a-z])|(?<![가-힣])(?:셸|쉘)(?![가-힣]))|(?<![a-z])ntp(?![a-z])|시간\s*동기(?:화)?|보안\s*구성|잠금\s*모드|(?<![a-z])lockdown(?![a-z])/;
+const SEC_TOPIC = /(?<![a-z])ssh(?![a-z])|(?:esxi\s*)?(?:(?<![a-z])shell(?![a-z])|(?<![가-힣])(?:셸|쉘)(?![가-힣]))|(?<![a-z])ntp(?![a-z])|시간\s*동기(?:화)?|보안\s*구성|잠금\s*모드|(?<![a-z])lockdown(?![a-z])|(?<![a-z])syslog(?![a-z])|원격\s*(?:로그|syslog)|(?<![a-z])mob(?![a-z])|관리\s*개체\s*브라우저|계정\s*잠금|(?<![a-z])lockout(?![a-z])/;
 const SEC_KEYS = [
   [/(?<![a-z])ssh(?![a-z])/, 'ssh', 'SSH 켜짐'],
   [/(?<![a-z])shell(?![a-z])|셸|쉘/, 'shell', 'ESXi Shell 켜짐'],
   [/(?<![a-z])ntp(?![a-z])|시간\s*동기/, 'ntp', 'NTP 서버 없음·서비스 멈춤'],
+  [/(?<![a-z])syslog(?![a-z])|원격\s*로그/, 'syslog', '원격 syslog 없음'],
+  [/(?<![a-z])mob(?![a-z])|관리\s*개체\s*브라우저/, 'mob', 'MOB 켜짐'],
+  [/계정\s*잠금|(?<![a-z])lockout(?![a-z])/, 'lock', '로그인 실패 계정 잠금 꺼짐'],
 ];
 const SEC_WORDS = /켜져\s*있는|켜진|켜짐|열려\s*있는|열린|활성화된|활성화|활성|꺼진|멈춘|안\s*도는|없는|미설정|설정\s*안\s*된|안\s*맞는|(?<![a-z])(?:enabled|on|running)(?![a-z])/g;
 const SV_STATUS = [
@@ -235,7 +238,7 @@ export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now(
   if (!out.topic && SEC_TOPIC.test(q)) {
     out.topic = 'hostsec'; say('대상', 'ESXi 보안 구성');
     for (const [re, key, label] of SEC_KEYS) if (!out.secKey && re.test(q)) { out.secKey = key; say('항목', label); }
-    if (!out.secKey) say('항목', 'SSH·ESXi Shell 켜짐 · NTP 서버 없음·서비스 멈춤');
+    if (!out.secKey) say('항목', 'SSH·ESXi Shell 켜짐 · NTP 서버 없음·서비스 멈춤 · 원격 syslog 없음 · MOB 켜짐 · 계정 잠금 꺼짐');
     cut(new RegExp(SEC_TOPIC.source, 'g')); cut(SEC_WORDS); cut(/esxi|호스트|(?<![a-z])hosts?(?![a-z])|서버(?!\s*실)|서비스/g);
   }
 

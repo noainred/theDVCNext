@@ -845,6 +845,10 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
   NTP 서버 '없음' 은 PTP 로 맞추는 호스트면 오탐일 수 있어 문구에 적습니다. 클러스터 안 NTP 서버 설정이 갈리면(다수와 다른 호스트) 참고.
   볼 것은 클러스터마다 종류별 한 줄(kind `secure`, 한 대면 host·deviceId → 물리 서버 화면). 응답: 호스트 `sec`({ issues, lockdown, ntpServers }), 클러스터 `ntpDrift`,
   물리 서버 한 대 `host.security`({ values, issues }). 화면: 클러스터 칩 '보안 구성 N대'·'NTP 설정 N가지', 호스트 칸 배지(첫 항목 + 나머지 수), 물리 서버 '구성·보안·수명' 줄.
+  #183(엣지 0.22.0): 고급 설정 — 원격 syslog(`Syslog.global.logHost`, 빈 값 = '없음' → 주의)·MOB(켜짐 → 주의)·로그인 실패 계정 잠금(0 → 주의 '계정 잠금 꺼짐')·
+  ESXi Shell 유휴 종료·자동 꺼짐(값만 — 기본값 0 이 흔해 판정하면 모든 호스트가 걸린다). 엣지가 호스트 OptionManager.QueryOptions 로 이름마다 읽고(한 수집 16대, 30분 넘은 것부터,
+  NoPermission 이면 그 vCenter 6시간 쉼), 중앙은 syslog 대상 모양만(`udp|tcp|ssl://` + 주소, '@' 든 모양 거름, 4개)·수는 0 이상 정수만 받는다. 볼 것 줄·질문 'syslog 없는 호스트'·'MOB 켜진'·'계정 잠금 꺼진'
+  (`잠금 모드` 는 계정 잠금이 아님), 물리 서버 '원격 syslog'·'MOB · 계정 잠금'·'Shell 시간 제한' 줄, 변경 기록 필드 `syslogHost`·`mobEnabled`·`lockFailures`·`shellIdleTimeout`·`shellTimeout`.
 - 아침 요약·컴퓨팅 요약의 보안 구성·하드웨어 환경(#158): `hostSecurity.js` `securityCounts` — 호스트마다 같은 판정으로 주의 호스트 수(컴퓨팅 요약 `secureWarn`, 컴퓨팅 화면 ESXi 호스트 카드 '보안 구성 N',
   아침 요약 컴퓨팅 줄). 주간 리포트의 하드웨어·환경 계산은 `compute/hwFacts.js` `hardwareFacts` 로 옮겨 아침 요약과 같이 씁니다 — 아침 요약 새 줄
   '하드웨어·환경(지난 24시간)': 흡기 32°C(ASHRAE A1 허용 상한) 넘은 데이터센터 수와 최고값 · BMC 위험 기록 서버 수 · 교체 기한(보증·EOL 중 이른 날) 지난 서버 · 30일 안 교체 기한.
