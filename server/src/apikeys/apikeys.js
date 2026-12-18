@@ -15,7 +15,7 @@ export const RATE_PER_MIN = 120;
 const sha = (t) => crypto.createHash('sha256').update(t).digest('hex');
 const ID = '\\d+';
 export const ALLOWED = [
-  '/overview', '/infra/summary', '/agents', '/search', '/events', '/incidents', '/slos', `/slos/${ID}`,
+  '/overview', '/infra/summary', '/agents', '/search', '/hostmap', '/events', '/incidents', '/slos', `/slos/${ID}`,
   '/corps', `/corps/${ID}`, `/corps/${ID}/datacenters`, `/corps/${ID}/devices`, `/corps/${ID}/devices/export\\.csv`,
   `/corps/${ID}/devices/${ID}`, `/corps/${ID}/devices/${ID}/metrics`, `/corps/${ID}/devices/${ID}/metrics\\.csv`, `/corps/${ID}/tags`,
   `/corps/${ID}/events`, `/corps/${ID}/incidents`, `/corps/${ID}/incidents/${ID}`,

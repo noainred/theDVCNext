@@ -39,6 +39,7 @@ import { timelineRouter } from './timeline/timeline.js';
 import { oncallRouter } from './oncall/oncall.js';
 import { calendarRouter } from './calendar/calendar.js';
 import { searchRouter } from './search/search.js';
+import { hostmapRouter } from './hostmap/hostmap.js';
 import { backupRouter, bindBackupDir } from './backup/backup.js';
 import { fleetRouter } from './edge/fleet.js';
 import { connTestRouter } from './conntest/conntest.js';
@@ -118,6 +119,7 @@ export function createApp(db, { webDist = null, secureCookie = false, secretKey 
   app.use('/api', oncallRouter(db));
   app.use('/api', calendarRouter(db));
   app.use('/api', searchRouter(db));
+  app.use('/api', hostmapRouter(db));
   app.use('/api', backupRouter(db));
   app.use('/api', fleetRouter(db));
   app.use('/api', apiKeysRouter(db));

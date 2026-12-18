@@ -11,6 +11,7 @@
     "build": "npm --prefix web run build",
     "verify": "npm --prefix server test && npm --prefix web run build",
     "start": "npm --prefix server run start",
-    "demo": "npm --prefix server run demo"
+    "demo": "npm --prefix server run demo",
+    "demo:live": "npm --prefix server run demo:live"
   }
 }
