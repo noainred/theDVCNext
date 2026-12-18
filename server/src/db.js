@@ -502,6 +502,19 @@ CREATE TABLE IF NOT EXISTS conn_tests (
 );
 CREATE INDEX IF NOT EXISTS idx_conn_tests_device ON conn_tests(device_id, id);
 CREATE INDEX IF NOT EXISTS idx_conn_tests_corp_open ON conn_tests(corp_id, finished_at);
+-- 읽기 전용 API 키 — 해시만 저장. corp_ids NULL = 전 법인, 아니면 JSON 배열.
+CREATE TABLE IF NOT EXISTS api_keys (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  corp_ids TEXT,
+  expires_at INTEGER NOT NULL,
+  revoked INTEGER NOT NULL DEFAULT 0,
+  created_by INTEGER,
+  created_at INTEGER NOT NULL,
+  last_used_at INTEGER,
+  last_ip TEXT NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL,
