@@ -10,6 +10,7 @@ import { DeviceMetrics } from '../../components/MetricsPanel.jsx';
 import { TagChips } from '../../components/Tags.jsx';
 import Hardware from './Hardware.jsx';
 import { CertCard } from '../../components/Certs.jsx';
+import { StorageCard } from '../../components/Storage.jsx';
 import { DeviceConfig } from '../../components/Config.jsx';
 import { AnomalyTable, ForecastTable } from '../../components/Insights.jsx';
 
@@ -138,6 +139,7 @@ export default function DevicePage({ corpId, deviceId }) {
           <p className="muted" style={{ marginBottom: 0 }}>편차는 평소 값(같은 시각 지난 14일 중앙값)에서 벗어난 정도를 평소 흔들림(MAD 기반, 지표별 하한 있음)으로 나눈 값입니다. 4 이상이고 차이도 충분히 클 때만 이상으로 봅니다.</p>
         </Card>
       )}
+      <StorageCard storage={d.storage} threshold={d.monitoring?.thresholds?.disk ?? null} />
       <Hardware hw={d.hardware} />
       <DeviceConfig config={d.config} changes={d.configChanges} corpId={corp.id} />
       <CertCard tls={d.tls} warnDays={d.monitoring?.thresholds?.certDays ?? 30} />

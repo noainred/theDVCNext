@@ -313,6 +313,13 @@ CREATE TABLE IF NOT EXISTS device_tls (
   observed_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_device_tls_corp ON device_tls(corp_id);
+CREATE TABLE IF NOT EXISTS device_storage (
+  device_id INTEGER PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+  corp_id INTEGER NOT NULL,
+  data TEXT NOT NULL,
+  observed_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_device_storage_corp ON device_storage(corp_id);
 CREATE TABLE IF NOT EXISTS device_config (
   device_id INTEGER PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
   corp_id INTEGER NOT NULL,
