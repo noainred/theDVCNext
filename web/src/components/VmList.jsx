@@ -7,8 +7,8 @@ import Table from './Table.jsx';
 // 점검 항목 수(요약)는 찾기·전원·항목 필터와 상관없이 범위 전체 기준이다.
 const POWER = [['', '전체'], ['on', '켜짐'], ['off', '꺼짐'], ['suspended', '일시 중지']];
 const POWER_BADGE = { on: ['켜짐', 'good'], off: ['꺼짐', ''], suspended: ['일시 중지', 'warn'] };
-const TOOLS_RUN = { guestToolsRunning: '실행 중', guestToolsNotRunning: '꺼짐', guestToolsExecutingScripts: '스크립트 실행 중' };
-const TOOLS_VER = {
+export const TOOLS_RUN = { guestToolsRunning: '실행 중', guestToolsNotRunning: '꺼짐', guestToolsExecutingScripts: '스크립트 실행 중' };
+export const TOOLS_VER = {
   guestToolsCurrent: '최신', guestToolsNeedUpgrade: '업그레이드 필요', guestToolsNotInstalled: '미설치', guestToolsUnmanaged: '직접 관리',
   guestToolsTooOld: '너무 낮음', guestToolsSupportedOld: '지원(구버전)', guestToolsSupportedNew: '지원(신버전)', guestToolsTooNew: '너무 높음', guestToolsBlacklisted: '사용 금지 버전',
 };
@@ -56,7 +56,7 @@ export default function VmList({ corpId, datacenterId, vcenterId, hostId, showCo
   }
   const stale = d.sync.filter((x) => x.stale);
   const columns = [
-    { key: 'name', title: '이름', render: (v) => <><b>{v.name}</b>{v.guestOs && <div className="muted small">{v.guestOs}</div>}</> },
+    { key: 'name', title: '이름', render: (v) => <><a href={`#/compute/vm?vc=${v.vcenterId}&key=${encodeURIComponent(v.key)}`}><b>{v.name}</b></a>{v.guestOs && <div className="muted small">{v.guestOs}</div>}</> },
     ...(showCorp ? [{ key: 'corpCode', title: '법인', render: (v) => <a href={`#/corps/${v.corpId}/vms`}>{v.corpCode}</a> }] : []),
     { key: 'power', title: '전원', render: (v) => (v.power ? <span className={`badge ${POWER_BADGE[v.power][1]}`}>{POWER_BADGE[v.power][0]}</span> : <span className="muted">—</span>) },
     ...(hostId ? [] : [{ key: 'host', title: '호스트', render: (v) => (v.hostId ? <a href={`#/corps/${v.corpId}/devices/${v.hostId}`}>{v.host}</a> : v.host || <span className="muted">—</span>) }]),

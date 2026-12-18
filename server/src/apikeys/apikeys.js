@@ -14,11 +14,12 @@ export const KEY_PREFIX = 'dvck_';
 export const RATE_PER_MIN = 120;
 const sha = (t) => crypto.createHash('sha256').update(t).digest('hex');
 const ID = '\\d+';
+const SEG = '[A-Za-z0-9_.:%-]{1,120}'; // VM 키(moref) 같은 한 경로 조각 — 문자 묶음 하나라 선형
 export const ALLOWED = [
   '/overview', '/infra/summary', '/agents', '/search', '/hostmap', '/events', '/events/search', '/events/export\\.csv', '/incidents', '/slos', `/slos/${ID}`,
   '/corps', `/corps/${ID}`, `/corps/${ID}/datacenters`, `/corps/${ID}/devices`, `/corps/${ID}/devices/export\\.csv`,
   `/corps/${ID}/devices/${ID}`, `/corps/${ID}/devices/${ID}/metrics`, `/corps/${ID}/devices/${ID}/metrics\\.csv`, `/corps/${ID}/tags`,
-  `/corps/${ID}/events`, `/corps/${ID}/incidents`, `/corps/${ID}/incidents/${ID}`, `/corps/${ID}/incidents/${ID}/metrics`, '/baselines', `/corps/${ID}/baselines`, '/vms', '/datastores/hot', '/clusters', '/capacity/summary', '/capacity/soon', '/capacity/maintenance', '/metrics/explore', '/group-monitors', '/group-monitors/alerts', '/compute/summary', '/compute/vcenters', `/compute/vcenters/${ID}`, `/compute/vcenters/${ID}/whatif`, '/compute/servers', '/services', `/services/${ID}`, `/services/${ID}/history`,
+  `/corps/${ID}/events`, `/corps/${ID}/incidents`, `/corps/${ID}/incidents/${ID}`, `/corps/${ID}/incidents/${ID}/metrics`, '/baselines', `/corps/${ID}/baselines`, '/vms', '/datastores/hot', '/clusters', '/capacity/summary', '/capacity/soon', '/capacity/maintenance', '/metrics/explore', '/group-monitors', '/group-monitors/alerts', '/compute/summary', '/compute/vcenters', `/compute/vcenters/${ID}`, `/compute/vcenters/${ID}/whatif`, `/compute/vcenters/${ID}/vms/${SEG}`, '/compute/servers', '/services', `/services/${ID}`, `/services/${ID}/history`,
 ].map((p) => new RegExp(`^/api${p}/?$`));
 
 const windows = new Map(); // keyId → { start, n }

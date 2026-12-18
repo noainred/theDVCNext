@@ -82,7 +82,7 @@ function VmRows({ rows, flags }) {
   return (
     <Table rows={rows} limit={50} rowKey={(r) => `${r.vcenterId}-${r.key}`} empty="조건에 맞는 VM 이 없습니다." columns={[
       { key: 'corpCode', title: '법인' },
-      { key: 'name', title: 'VM', render: (r) => <a href={`#/vms?corpId=${r.corpId}&q=${encodeURIComponent(r.name)}`}>{r.name}</a> },
+      { key: 'name', title: 'VM', render: (r) => <a href={`#/compute/vm?vc=${r.vcenterId}&key=${encodeURIComponent(r.key)}`}>{r.name}</a> },
       { key: 'power', title: '전원', render: (r) => (r.power ? <span className={`badge ${VM_POWER[r.power][1]}`}>{VM_POWER[r.power][0]}</span> : '—') },
       { key: 'host', title: '호스트', render: (r) => (r.hostId ? <a href={`#/corps/${r.corpId}/devices/${r.hostId}`}>{r.host}</a> : r.host || '—') },
       { key: 'vcenterName', title: 'vCenter', render: (r) => <a href={`#/corps/${r.corpId}/devices/${r.vcenterId}`}>{r.vcenterName}</a> },
@@ -132,7 +132,7 @@ export function AskBox({ initial = '' }) {
     ...hits.corps.map((c) => ({ key: `c${c.id}`, href: `#/corps/${c.id}`, kind: '법인', main: c.code, sub: c.name })),
     ...hits.datacenters.map((d) => ({ key: `d${d.id}`, href: `#/corps/${d.corpId}/dc/${d.id}`, kind: '데이터센터', main: d.code, sub: `${d.corpCode} · ${d.name}` })),
     ...hits.devices.map((v) => ({ key: `v${v.id}`, href: `#/corps/${v.corpId}/devices/${v.id}`, kind: label(v.type), main: v.name, sub: `${v.corpCode} › ${v.dcCode}${v.matched === 'other' && v.mgmtAddress ? ` · ${v.mgmtAddress}` : ''}` })),
-    ...(hits.vms || []).map((v) => ({ key: `m${v.corpId}-${v.key}`, href: `#/vms?corpId=${v.corpId}&q=${encodeURIComponent(v.matched === 'ip' ? v.ip : v.name)}`, kind: 'VM', main: v.name, sub: `${v.corpCode} › ${v.vcenterName}${v.host ? ` · ${v.host}` : ''}${v.ip ? ` · ${v.ip}` : ''}` })),
+    ...(hits.vms || []).map((v) => ({ key: `m${v.corpId}-${v.key}`, href: `#/compute/vm?vc=${v.vcenterId}&key=${encodeURIComponent(v.key)}`, kind: 'VM', main: v.name, sub: `${v.corpCode} › ${v.vcenterName}${v.host ? ` · ${v.host}` : ''}${v.ip ? ` · ${v.ip}` : ''}` })),
   ] : [];
   const show = open && hits && q.trim().length >= 2;
   const pick = (it) => { setOpen(false); setQ(''); window.location.hash = it.href; };

@@ -4,7 +4,7 @@ import { TONE_LABEL, STATE_LABEL, n0, pctText, gb, useLoad, q, useReveal } from 
 import ServicesTab from './ServicesTab.jsx';
 import { ErrorBox } from '../components/ui.jsx';
 import Table from '../components/Table.jsx';
-import VmList from '../components/VmList.jsx';
+import VmList, { TOOLS_RUN, TOOLS_VER } from '../components/VmList.jsx';
 
 // 컴퓨팅 — 서비스 · vCenter · 클러스터 · 호스트 · VM 과 물리 서버를 한 메뉴에서. 탭: 서비스 · 가상화 · 물리 서버 · VM.
 // 가상화는 vCenter 를 고르면 클러스터 → 호스트 → VM 칸(한 칸 = VM 한 대)이 펼쳐진다. 물리 서버는 데이터센터별 칸에 하드웨어 다섯 부분.
@@ -57,7 +57,7 @@ export default function ComputePage({ tab, corps, query }) {
         </div>
       </div>
       <div className="tabs" role="tablist">
-        {TABS.map(([k, t, n]) => <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => go(k)}>{t}{n && <span className="count">{n}</span>}</button>)}
+        {TABS.map(([k, t, n]) => { const on = tab === k || (tab === 'vm' && k === 'vms'); return <button key={k} type="button" role="tab" aria-selected={on} className={on ? 'on' : ''} onClick={() => go(k)}>{t}{n && <span className="count">{n}</span>}</button>; })}
       </div>
       {sum && (
         <div className="stats cmp-stats">
@@ -68,9 +68,10 @@ export default function ComputePage({ tab, corps, query }) {
           <div className={`stat ${sum.hwIssues ? 'warn' : ''}`}><div className="l">물리 서버</div><div className="v">{n0(sum.servers)}{sum.hwIssues > 0 && <small> 하드웨어 {sum.hwIssues}</small>}</div></div>
         </div>
       )}
-      {tab === 'servers' ? <ServersTab key={corpId} corpId={corpId} filter={query.get('f') || 'all'} onFilter={(f) => go('servers', { f: f === 'all' ? '' : f })} />
+      {tab === 'vm' ? <VmPage vcId={query.get('vc') || ''} vmKey={query.get('key') || ''} />
+        : tab === 'servers' ? <ServersTab key={corpId} corpId={corpId} filter={query.get('f') || 'all'} onFilter={(f) => go('servers', { f: f === 'all' ? '' : f })} />
         : tab === 'vms' ? <VmList key={`${corpId}-${query.get('q') || ''}`} corpId={corpId} showCorp={!corpId} initialQ={query.get('q') || ''} initialFlag={query.get('flag') || ''} />
-          : tab === 'virtual' ? <VirtualTab key={corpId} corpId={corpId} vcId={query.get('vc') || ''} onPick={(id) => go('virtual', { vc: id })} />
+          : tab === 'virtual' ? <VirtualTab key={corpId} corpId={corpId} vcId={query.get('vc') || ''} initialOut={query.get('out') || ''} onPick={(id) => go('virtual', { vc: id })} />
             : <ServicesTab corpId={corpId} svcId={/^\d+$/.test(query.get('svc') || '') ? query.get('svc') : null} onOpen={(id) => go('services', { svc: id })} onBack={() => go('services')} onChanged={reloadSum} />}
     </>
   );
@@ -180,7 +181,7 @@ function WhatIfPanel({ vcId, hosts, onClear }) {
   );
 }
 
-function VmDetail({ vm, host, cluster, services }) {
+function VmDetail({ vm, host, cluster, services, vcId }) {
   const svc = services.find((x) => x.id === vm.svc);
   const snapDays = vm.oldestSnapshotAt ? Math.floor((Date.now() - vm.oldestSnapshotAt) / DAY) : null;
   return (
@@ -196,12 +197,12 @@ function VmDetail({ vm, host, cluster, services }) {
         <dt>스냅숏</dt><dd>{vm.snapshots ? `${vm.snapshots}개${snapDays !== null ? ` · 가장 오래된 것 ${snapDays}일` : ''}` : '없음'}</dd>
         <dt>점검</dt><dd>{vm.flags.length ? <span className="chips">{vm.flags.map((f) => <span key={f} className="badge warn">{FLAG_LABEL[f] || f}</span>)}</span> : <span className="good-text">이상 없음</span>}</dd>
       </dl>
-      <div className="actions" style={{ marginTop: 10 }}><a className="btn" href={`#/compute/vms${q({ q: vm.name })}`}>VM 목록에서 보기</a></div>
+      <div className="actions" style={{ marginTop: 10 }}><a className="btn primary" href={`#/compute/vm${q({ vc: vcId, key: vm.key })}`}>자세히</a><a className="btn" href={`#/compute/vms${q({ q: vm.name })}`}>VM 목록에서 보기</a></div>
     </>
   );
 }
 
-function VirtualTab({ corpId, vcId, onPick }) {
+function VirtualTab({ corpId, vcId, initialOut, onPick }) {
   const [list, listErr] = useLoad(`/api/compute/vcenters${q({ corpId })}`);
   const vcs = list?.vcenters || [];
   const cur = vcId && vcs.some((v) => String(v.id) === String(vcId)) ? vcId : vcs[0]?.id ? String(vcs[0].id) : '';
@@ -212,7 +213,14 @@ function VirtualTab({ corpId, vcId, onPick }) {
   const [outHosts, setOutHosts] = useState([]);
   const sideRef = useReveal(picked ?? (outHosts.length ? outHosts.join(',') : null));
   const [find, setFind] = useState('');
-  useEffect(() => { setPicked(null); setFocus(null); setOutHosts([]); }, [cur]);
+  // VM 화면의 '이 호스트를 빼면?' 으로 왔으면(?out=) 그 vCenter 를 처음 열 때 한 번만 미리 고른다.
+  const usedOut = React.useRef(false);
+  useEffect(() => {
+    setPicked(null); setFocus(null);
+    const first = !usedOut.current && cur && cur === String(vcId) && initialOut;
+    if (cur) usedOut.current = true;
+    setOutHosts(first ? initialOut.split(',').filter(Boolean).slice(0, 32) : []);
+  }, [cur]); // eslint-disable-line react-hooks/exhaustive-deps
   const toggleOut = (name) => setOutHosts((xs) => (xs.includes(name) ? xs.filter((x) => x !== name) : [...xs, name].slice(0, 32)));
   const index = useMemo(() => {
     const m = new Map();
@@ -288,7 +296,7 @@ function VirtualTab({ corpId, vcId, onPick }) {
           <aside className="cmp-side" ref={sideRef}>
             {outHosts.length > 0 && <WhatIfPanel vcId={cur} hosts={outHosts} onClear={() => setOutHosts([])} />}
             <div className="card">
-              {sel ? <VmDetail {...sel} services={services} /> : (
+              {sel ? <VmDetail {...sel} services={services} vcId={cur} /> : (
                 <>
                   <h3 style={{ marginTop: 0 }}>VM 칸을 눌러 보세요</h3>
                   <p className="muted small" style={{ marginBottom: 0 }}>색 칩을 누르면 그 색 VM 만 밝아져 어느 호스트에 몰려 있는지 바로 보입니다. 호스트 이름을 누르면 장비 상세로, '빼 보기' 를 누르면 그 호스트가 빠질 때 영향을 미리 봅니다.</p>
@@ -303,6 +311,108 @@ function VirtualTab({ corpId, vcId, onPick }) {
           </aside>
         </div>
       )}
+    </>
+  );
+}
+
+/* ───────────── VM 한 대 ───────────── */
+
+const POWER_TEXT = { on: ['켜짐', 'good'], off: ['꺼짐', ''], suspended: ['일시 중지', 'warn'] };
+const LEVEL_TAG = { bad: '문제', warn: '주의', info: '참고' };
+const CL_STATUS = { over: ['N+1 부족', 'bad'], tight: ['N+1 빠듯', 'warn'], single: ['호스트 1대', 'warn'], ok: ['N+1 여유', 'good'] };
+
+function VmPage({ vcId, vmKey }) {
+  const [d, err] = useLoad(vcId && vmKey ? `/api/compute/vcenters/${encodeURIComponent(vcId)}/vms/${encodeURIComponent(vmKey)}` : null);
+  if (!vcId || !vmKey) return <div className="card muted">VM 을 고르지 않았습니다 — VM 목록이나 가상화 탭에서 VM 을 누르세요.</div>;
+  if (err) return <ErrorBox error={err} />;
+  if (!d) return <div className="muted">불러오는 중…</div>;
+  const { vm, host, cluster, vcenter } = d;
+  const snapDays = vm.oldestSnapshotAt ? Math.floor((Date.now() - vm.oldestSnapshotAt) / DAY) : null;
+  return (
+    <>
+      <nav className="cmp-crumbs small" aria-label="경로">
+        <a href={`#/compute/virtual${q({ vc: vcenter.id })}`}>가상화</a><span>›</span>
+        <a href={`#/compute/virtual${q({ vc: vcenter.id })}`}>{vcenter.corpCode} · {vcenter.name}</a><span>›</span>
+        <span>{cluster?.name || '클러스터 모름'}</span><span>›</span>
+        {host?.deviceId ? <a href={`#/corps/${vcenter.corpId}/devices/${host.deviceId}`}>{host.name}</a> : <span>{host?.name || '호스트 모름'}</span>}<span>›</span>
+        <b>{vm.name}</b>
+      </nav>
+      <section className="card vm-head">
+        <div className="vm-title">
+          <span className={`cmp-sq big t-${vm.tone}`} aria-hidden="true" />
+          <h3>{vm.name}</h3>
+          {vm.power && <span className={`badge ${POWER_TEXT[vm.power]?.[1] || ''}`}>{POWER_TEXT[vm.power]?.[0] || vm.power}{vm.power !== 'on' && vm.powerSince ? ` · ${Math.floor((Date.now() - vm.powerSince) / DAY)}일째` : ''}</span>}
+          {d.service
+            ? <a className="svc-relchip" href={`#/compute/services${q({ svc: d.service.id })}`}>서비스 <b>{d.service.name}</b> · 역할 {d.role.label}{d.service.pinned ? ' · 직접 지정' : ''}</a>
+            : <span className="badge">서비스 없음</span>}
+        </div>
+        <p className="muted small" style={{ margin: '4px 0 0' }}>{vcenter.corpCode} › {vcenter.datacenterCode} · {vcenter.name} · VM 키 {vm.key} · 포탈이 처음 본 때 {fmtTime(vm.firstSeenAt)} · 마지막 목록 {fmtTime(vm.updatedAt)}</p>
+      </section>
+      {d.checks.length ? d.checks.map((x, i) => <div key={i} className={`svc-insight l-${x.level}`}><span className="svc-ins-tag">{LEVEL_TAG[x.level]}</span><span>{x.text}</span></div>)
+        : <div className="svc-insight l-ok"><span className="svc-ins-tag">정상</span><span>놓인 곳·저장소·같은 역할 배치·점검 항목 모두 이상 없습니다.</span></div>}
+      <div className="vm-grid">
+        <section className="card">
+          <h3 style={{ marginTop: 0 }}>구성</h3>
+          <dl className="cmp-dl">
+            <dt>vCPU·메모리</dt><dd>{vm.cpu ?? '—'} vCPU · {gb(vm.memMb)}</dd>
+            <dt>게스트 OS</dt><dd>{vm.guestOs || '—'}</dd>
+            <dt>IP</dt><dd>{vm.ip || '—'}</dd>
+            <dt>VMware Tools</dt><dd>{TOOLS_RUN[vm.tools] || vm.tools || '—'}{vm.toolsVersion ? ` · ${TOOLS_VER[vm.toolsVersion] || vm.toolsVersion}` : ''}</dd>
+            <dt>디스크 할당</dt><dd>{vm.committedGb === null || vm.committedGb === undefined ? '—' : `${n0(Math.round(vm.committedGb))}GB`}</dd>
+            <dt>스냅숏</dt><dd>{vm.snapshots ? `${vm.snapshots}개${snapDays !== null ? ` · 가장 오래된 것 ${snapDays}일` : ''}` : '없음'}</dd>
+            <dt>vCenter 경보</dt><dd>{vm.status === 'red' ? <span className="bad-text">빨강</span> : vm.status === 'yellow' ? <span className="warn-text-inline">노랑</span> : vm.status === 'green' ? '없음' : '—'}</dd>
+          </dl>
+        </section>
+        <section className="card">
+          <h3 style={{ marginTop: 0 }}>놓인 곳</h3>
+          {host ? (
+            <>
+              <div className="vm-host-h">
+                {host.deviceId ? <a href={`#/corps/${vcenter.corpId}/devices/${host.deviceId}`}><b>{host.name}</b></a> : <b>{host.name}</b>}
+                {host.state && host.state !== 'up' && <span className={`badge ${host.state === 'down' ? 'bad' : 'warn'}`}>{STATE_LABEL[host.state] || host.state}</span>}
+                {host.maint && <span className="badge warn">유지보수</span>}
+                {(host.hwHealth === 'warning' || host.hwHealth === 'critical') && <span className={`badge ${host.hwHealth === 'critical' ? 'bad' : 'warn'}`}>하드웨어 {host.hwHealth === 'critical' ? '위험' : '경고'}</span>}
+              </div>
+              {(host.cpuPct !== null || host.memPct !== null) && <div className="cmp-bars"><Bar label="CPU" v={host.cpuPct} /><Bar label="메모리" v={host.memPct} /></div>}
+              <p className="muted small">{host.cores ? `${host.cores}코어 · ` : ''}{host.memTotalMb ? gb(host.memTotalMb) : ''}</p>
+            </>
+          ) : <p className="muted small">호스트를 모릅니다(VM 목록에 호스트가 없음).</p>}
+          {cluster && (
+            <div className="vm-cl">
+              <span>클러스터 <b>{cluster.name}</b></span>
+              <span className="chips">
+                {cluster.ha === false ? <span className="badge warn">HA 꺼짐</span> : cluster.ha === true ? <span className="badge">HA</span> : null}
+                {cluster.drs === false ? <span className="badge">DRS 꺼짐</span> : cluster.drs === true ? <span className="badge">DRS{cluster.drsMode ? ` · ${cluster.drsMode}` : ''}</span> : null}
+                {CL_STATUS[cluster.status] && <span className={`badge ${CL_STATUS[cluster.status][1]}`} title={cluster.memN1 !== null ? `한 대 장애 시 메모리 ${cluster.memN1}%` : ''}>{CL_STATUS[cluster.status][0]}{cluster.memN1 !== null ? ` ${cluster.memN1}%` : ''}</span>}
+              </span>
+            </div>
+          )}
+          {host && <div className="actions" style={{ marginTop: 10 }}><a className="btn" href={`#/compute/virtual${q({ vc: vcenter.id, out: host.name })}`}>이 호스트를 빼면?</a></div>}
+        </section>
+        <section className="card">
+          <h3 style={{ marginTop: 0 }}>저장소</h3>
+          {!d.dsKnown ? <p className="muted small" style={{ margin: 0 }}>이 VM 이 쓰는 데이터스토어를 아직 모릅니다 — 엣지 0.9.0 이상이 VM 목록에 함께 보냅니다.</p>
+            : !d.datastores.length ? <p className="muted small" style={{ margin: 0 }}>데이터스토어 보고와 맞는 것이 없습니다.</p>
+              : d.datastores.map((x) => (
+                <div key={x.key} className="vm-ds">
+                  <span className="svc-ds-h"><b>{x.name}</b><span className={`small ${x.accessible === false || (x.usedPct ?? 0) >= 85 ? 'warn-text-inline' : 'muted'}`}>{x.accessible === false ? '접근 불가' : pctText(x.usedPct)}</span></span>
+                  <span className="vm-ds-bar" aria-hidden="true"><i className={x.accessible === false || (x.usedPct ?? 0) >= 85 ? 'warn' : ''} style={{ width: `${Math.min(100, x.usedPct ?? 0)}%` }} /></span>
+                  <span className="muted small">{x.type || '종류 모름'}{x.capacityGb ? ` · ${n0(Math.round(x.capacityGb))}GB` : ''}{x.freeGb !== null && x.freeGb !== undefined ? ` · 남음 ${n0(Math.round(x.freeGb))}GB` : ''}</span>
+                </div>
+              ))}
+        </section>
+      </div>
+      <section className="card">
+        <h3 style={{ marginTop: 0 }}>같은 역할 VM <span className="muted small">— 이름에서 끝 번호를 뗀 {d.role.stem} 이 같은 VM(같은 법인){d.siblings.length ? ` ${d.siblings.length + d.moreSiblings}대` : ''}</span></h3>
+        {d.siblings.length ? (
+          <Table rows={d.siblings} rowKey={(x) => `${x.vcenterId}|${x.key}`} limit={50} columns={[
+            { key: 'name', title: 'VM', render: (x) => <a href={`#/compute/vm${q({ vc: x.vcenterId, key: x.key })}`}>{x.name}</a> },
+            { key: 'host', title: '호스트', render: (x) => <>{x.host || '—'}{x.sameHost && <span className={`badge ${x.power === 'on' && vm.power === 'on' ? 'bad' : 'warn'}`} style={{ marginLeft: 6 }}>같은 호스트</span>}</> },
+            { key: 'vcenter', title: 'vCenter' },
+            { key: 'power', title: '전원', render: (x) => (x.power ? <span className={`badge ${POWER_TEXT[x.power]?.[1] || ''}`}>{POWER_TEXT[x.power]?.[0] || x.power}</span> : '—') },
+          ]} />
+        ) : <p className="muted small" style={{ margin: 0 }}>같은 역할 VM 이 없습니다 — 이 역할은 이 VM 한 대뿐이라 VM 이나 호스트가 멈추면 역할이 멈춥니다.</p>}
+      </section>
     </>
   );
 }

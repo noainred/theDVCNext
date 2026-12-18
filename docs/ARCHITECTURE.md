@@ -706,6 +706,9 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
 - API(조회 범위 = 법인 조회 규칙, `corpId` 가 범위 밖이면 404, 읽기 전용 API 키 허용): `GET /api/compute/summary` · `GET /api/compute/vcenters` · `GET /api/compute/vcenters/:id`(vCenter 가 아니거나 볼 수 없으면 404) · `GET /api/compute/servers?corpId=&datacenterId=`.
 - VM 칸 배치는 VM 목록(엣지 0.4.0+)의 호스트 이름과 클러스터 보고(0.5.0+)의 호스트 이름을 맞춰 정합니다 — 실 vCenter 에서는 아직 확인하지 않았습니다(합성 데모·테스트만).
 
+- VM 한 대(`compute/vm.js`, `GET /api/compute/vcenters/:id/vms/:key`, 화면 `#/compute/vm?vc=&key=`): 경로(가상화 › vCenter › 클러스터 › 호스트 › VM) · 구성 · 놓인 곳(호스트 상태·하드웨어·유지보수, 클러스터 HA·DRS·N+1, '이 호스트를 빼면?' 은 `#/compute/virtual?vc=&out=호스트`) ·
+  저장소(ds_keys — 엣지 0.9.0 미만은 모름) · 서비스와 역할 · 같은 역할 VM(끝 번호만 다른 VM, 같은 법인 모든 vCenter, 같은 호스트 표시) · 살펴볼 것(같은 역할이 같은 호스트에 켜짐 = 문제 · 호스트 장애/하드웨어/유지보수 · HA 꺼짐 · 데이터스토어 · 경보 · 점검 항목).
+  빠른 찾기·VM 목록·질문 VM 표·서비스 구성원·가상화 옆 패널의 VM 이 이 화면으로 옵니다.
 - 호스트를 빼면?(`compute/whatif.js`, `GET /api/compute/vcenters/:id/whatif?hosts=a,b` — 최대 32대, 조회만): 가상화 탭 호스트 칸의 '빼 보기' 로 고른 호스트가 장애·유지보수로 빠질 때
   옮겨야 할 켜진 VM(vCPU·메모리) · 클러스터별 남는 일하는 호스트로 지금 사용량을 받을 때 사용률(추정, N+1 과 같은 기준 — HA 예약·DRS 규칙 미반영, 남는 호스트 없으면 '옮길 곳 없음') ·
   서비스 역할별 멈춤(켜진 VM 이 모두 고른 호스트 위)/줄어듦 · 서비스 없는 켜진 VM 수 · HA 꺼짐 메모. 소속 판정은 services.js membership 하나.

@@ -6,6 +6,7 @@ import { wrap, intId, notFound, bad } from '../validate.js';
 import { vcenterList, vcenterView, serversView, computeSummary } from './compute.js';
 import { annotateVcenterServices } from '../service/services.js';
 import { whatIf, MAX_WHATIF_HOSTS } from './whatif.js';
+import { vmDetail } from './vm.js';
 
 /** ?corpId= 가 있으면 그 법인 하나(범위 밖 404), 없으면 볼 수 있는 법인 전부. */
 export function scopeCorps(db, user, corpIdRaw) {
@@ -40,6 +41,15 @@ export function computeRouter(db) {
     if (!names.length) throw bad('hosts 에 호스트 이름을 하나 이상 주세요(쉼표로 구분).');
     if (names.length > MAX_WHATIF_HOSTS || names.some((x) => x.length > 255)) throw bad(`호스트는 ${MAX_WHATIF_HOSTS}대까지, 이름은 255자까지입니다.`);
     res.json(whatIf(db, vc, names));
+  }));
+  // VM 한 대 — 키는 vCenter 의 VM moref(예 vm-123). 없으면 404.
+  r.get('/compute/vcenters/:id/vms/:key', wrap((req, res) => {
+    const vc = vcenterOr404(req);
+    const key = String(req.params.key || '');
+    if (!key || key.length > 80) throw notFound('vm');
+    const d = vmDetail(db, vc, key);
+    if (!d) throw notFound('vm');
+    res.json(d);
   }));
   r.get('/compute/vcenters/:id', wrap((req, res) => {
     const vc = vcenterOr404(req);

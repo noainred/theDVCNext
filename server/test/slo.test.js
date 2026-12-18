@@ -64,7 +64,11 @@ test('SLO — 권한(전 법인=중앙 관리자, 법인=법인 관리자), 범�
     // 상세
     const d = (await t.call(s.tok.krview, 'GET', `/api/slos/${g.body.id}?corpId=${s.kr.id}`)).body;
     assert.equal(d.result.contributors[0].name, 'kr-esx-2'); assert.equal(d.result.contributors[0].shareOfErrors, 1);
-    assert.ok(d.result.daily.length >= 30 && d.result.daily.some((x) => x.availability === 90));
+    assert.ok(d.result.daily.length >= 30);
+    // 보고 10번(50분 전부터)이 KST 자정을 넘으면 이틀로 갈린다 — 그때는 '어느 날이 100 미만' 까지만 본다(00시대에 돌리면 깨지던 시각 의존).
+    const kstDay = (ms) => new Date(ms + 9 * 3600000).toISOString().slice(0, 10);
+    if (kstDay(base) === kstDay(base + 9 * 300000)) assert.ok(d.result.daily.some((x) => x.availability === 90));
+    else assert.ok(d.result.daily.some((x) => x.availability !== null && x.availability < 100));
     assert.equal((await t.call(s.tok.krview, 'GET', `/api/slos/${g.body.id}`)).status, 400);
     const ask = (await t.call(s.tok.krview, 'POST', '/api/ask', { q: 'SLO 어때' })).body;
     assert.equal(ask.topic, 'slos'); assert.equal(ask.rows[0].status, 'breached'); assert.equal(ask.total, 2);

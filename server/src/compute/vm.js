@@ -1,0 +1,85 @@
+// VM 한 대 깊게 — 구성 · 놓인 곳(호스트·클러스터) · 저장소 · 서비스와 같은 역할 VM · 살펴볼 것. 조회만(저장 없음).
+//   경로: 컴퓨팅 › 가상화 › vCenter › 클러스터 › 호스트 › VM. 판정은 각 모듈 결과를 그대로 쓴다(서비스 소속 = services.js membership,
+//   클러스터 = clusters.js, 점검 항목 = vms.js flagsOf, 호스트 상태 = compute.js healthOf).
+import { vcenterClusters } from '../cluster/clusters.js';
+import { MAINT_FRESH_MS } from '../hostmaint/hostmaint.js';
+import { membership, roleStem, roleLabel, DS_WARN, TIERS } from '../service/services.js';
+import { vmCell, healthOf } from './compute.js';
+
+const DAY = 86400000;
+const r1 = (v) => Math.round(v * 10) / 10;
+const pct = (used, total) => (typeof used === 'number' && typeof total === 'number' && total > 0 ? r1((used / total) * 100) : null);
+const FLAG_TEXT = { snapshot: '오래된 스냅숏이 남아 있습니다', tools: 'VMware Tools 가 꺼져 있거나 없습니다', toolsOld: 'VMware Tools 업그레이드가 필요합니다', offLong: '오래 꺼져 있습니다(포탈이 본 때부터)' };
+const MAX_SIBLINGS = 50;
+
+/** vc = { id, name, corp_id, corp_code, dc_code }. 없으면 null. */
+export function vmDetail(db, vc, key, at = Date.now()) {
+  const r = db.prepare('SELECT * FROM vms WHERE vcenter_id = ? AND vm_key = ?').get(vc.id, key);
+  if (!r) return null;
+  const vm = { ...vmCell(r, at), toolsVersion: r.tools_version, committedGb: r.committed_gb, firstSeenAt: r.first_seen_at, updatedAt: r.updated_at };
+  const checks = [];
+  const add = (level, text) => checks.push({ level, text });
+
+  // 놓인 곳 — 클러스터 보고의 호스트(이름으로 맞춤) + ESXi 장비 상태·하드웨어·유지보수
+  const clusters = vcenterClusters(db, vc.id);
+  let cluster = null; let host = null;
+  for (const c of clusters) {
+    const h = c.hosts.find((x) => x.name === r.host_name);
+    if (h) { cluster = c; host = h; break; }
+  }
+  const hostDev = r.host_name ? db.prepare("SELECT id, tags FROM devices WHERE corp_id = ? AND type = 'esxi_host' AND name = ? AND status != 'retired'").get(vc.corp_id, r.host_name) : null;
+  let hostOut = null;
+  if (r.host_name) {
+    const state = hostDev ? healthOf(db, [{ id: vc.corp_id }], at)(vc.corp_id, hostDev.id, hostDev.tags).state : null;
+    const hw = hostDev ? db.prepare('SELECT health FROM device_hardware WHERE device_id = ?').get(hostDev.id)?.health ?? null : null;
+    const mm = hostDev ? db.prepare('SELECT since, seen_at FROM host_maintenance WHERE device_id = ?').get(hostDev.id) : null;
+    const maint = host?.maintenance === true || (mm && mm.seen_at >= at - MAINT_FRESH_MS) ? { since: mm?.since ?? null } : null;
+    hostOut = {
+      name: r.host_name, deviceId: hostDev?.id ?? null, state, hwHealth: hw, maint, connection: host?.connection ?? null, cores: host?.cores ?? null,
+      cpuPct: host ? pct(host.cpuUsed, host.cpuTotal) : null, memPct: host ? pct(host.memUsedMb, host.memTotalMb) : null, memTotalMb: host?.memTotalMb ?? null,
+    };
+    if (state === 'down') add('bad', `호스트 ${r.host_name} 장애로 보고됨 — 이 VM 이 HA 로 다른 호스트에서 다시 켜졌는지는 다음 VM 목록(최대 1시간)에 보입니다.`);
+    else if (state === 'stale') add('warn', `호스트 ${r.host_name} 보고 끊김.`);
+    if (hw === 'critical') add('bad', `호스트 ${r.host_name} 하드웨어 위험(Redfish).`);
+    else if (hw === 'warning') add('warn', `호스트 ${r.host_name} 하드웨어 경고(Redfish).`);
+    if (maint && r.power === 'on') add('warn', `호스트 ${r.host_name} 가 유지보수 모드인데 이 VM 이 켜져 있습니다.`);
+  }
+  const clusterOut = cluster ? { key: cluster.key, name: cluster.name, ha: cluster.ha, drs: cluster.drs, drsMode: cluster.drsMode, status: cluster.status, memN1: cluster.memN1, cpuN1: cluster.cpuN1, hostCount: cluster.hostCount, activeCount: cluster.activeCount } : null;
+  if (cluster && cluster.ha === false && r.power === 'on') add('warn', `클러스터 ${cluster.name} 의 HA 가 꺼져 있습니다 — 호스트가 멈추면 이 VM 이 저절로 다시 켜지지 않습니다.`);
+
+  // 저장소 — VM 이 쓰는 데이터스토어(엣지 0.9.0 부터)
+  const dsKeys = r.ds_keys ? r.ds_keys.split(' ').filter(Boolean) : null;
+  const datastores = dsKeys ? db.prepare(`SELECT ds_key, name, type, capacity_gb, free_gb, used_pct, accessible FROM datastores WHERE vcenter_id = ? AND ds_key IN (SELECT value FROM json_each(?)) ORDER BY name`)
+    .all(vc.id, JSON.stringify(dsKeys)).map((d) => ({ key: d.ds_key, name: d.name, type: d.type, capacityGb: d.capacity_gb, freeGb: d.free_gb, usedPct: d.used_pct, accessible: d.accessible === null ? null : d.accessible === 1 })) : null;
+  for (const d of datastores || []) {
+    if (d.accessible === false) add('bad', `데이터스토어 ${d.name} 접근 불가.`);
+    else if (d.usedPct !== null && d.usedPct >= DS_WARN) add('warn', `데이터스토어 ${d.name} ${d.usedPct}% 사용.`);
+  }
+
+  // 서비스 · 같은 역할 VM(끝 번호만 다른 VM — 같은 법인 모든 vCenter)
+  const m = membership(db, [vc.corp_id]);
+  const me = m.vms.find((v) => v.vcenter_id === vc.id && v.vm_key === key);
+  const sid = me?.sid ?? null;
+  const svc = sid !== null ? m.services.get(sid) : null;
+  const stem = roleStem(r.name);
+  const sibRows = m.vms.filter((v) => roleStem(v.name) === stem && !(v.vcenter_id === vc.id && v.vm_key === key));
+  const siblings = sibRows.slice(0, MAX_SIBLINGS).map((v) => ({
+    name: v.name, key: v.vm_key, vcenterId: v.vcenter_id, vcenter: v.vcenter_name, host: v.host_name, power: v.power,
+    sameHost: !!r.host_name && v.vcenter_id === vc.id && v.host_name === r.host_name,
+  }));
+  const together = siblings.filter((x) => x.sameHost && x.power === 'on');
+  if (r.power === 'on' && together.length) add('bad', `같은 역할 VM ${together.map((x) => x.name).slice(0, 3).join(', ')}${together.length > 3 ? ` 외 ${together.length - 3}대` : ''} 가 같은 호스트 ${r.host_name} 에 켜져 있습니다 — 호스트가 멈추면 함께 멈춥니다(DRS 반선호도 규칙 권장).`);
+
+  if (r.status === 'red') add('bad', 'vCenter 경보 빨강.');
+  else if (r.status === 'yellow') add('warn', 'vCenter 경보 노랑.');
+  for (const f of vm.flags) if (FLAG_TEXT[f]) add(f === 'offLong' ? 'info' : 'warn', `${FLAG_TEXT[f]}${f === 'snapshot' && vm.oldestSnapshotAt ? ` — 가장 오래된 것 ${Math.floor((at - vm.oldestSnapshotAt) / DAY)}일` : ''}.`);
+  const rank = { bad: 0, warn: 1, info: 2 };
+  checks.sort((a, b) => rank[a.level] - rank[b.level]);
+
+  return {
+    vm, vcenter: { id: vc.id, name: vc.name, corpId: vc.corp_id, corpCode: vc.corp_code, datacenterCode: vc.dc_code },
+    host: hostOut, cluster: clusterOut, datastores, dsKnown: dsKeys !== null,
+    service: svc ? { id: svc.id, name: svc.name, key: svc.key, tier: svc.tier, tierText: TIERS[svc.tier] || '', pinned: !!me?.pinned } : null,
+    role: { stem, label: roleLabel(stem) }, siblings, moreSiblings: Math.max(0, sibRows.length - MAX_SIBLINGS), checks,
+  };
+}
