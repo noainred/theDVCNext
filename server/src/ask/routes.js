@@ -37,6 +37,7 @@ import { reclaimView } from '../capacity/reclaim.js';
 import { headroomView } from '../capacity/headroom.js';
 import { rightsizeView } from '../capacity/rightsize.js';
 import { listVmChanges, KINDS as VM_CHANGE_KINDS } from '../vms/changes.js';
+import { hostSecurityList } from '../compute/hostSecurity.js';
 
 const SHOW = 200;
 const HW_BAD = new Set(['warning', 'critical']);
@@ -299,8 +300,8 @@ export function josa(word, a, b) {
   return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? a : b;
 }
 
-const NOUN = { devices: '장비', violations: '정책 위반 장비', events: '이벤트', incidents: '사건', anomalies: '평소와 다른 지표', forecasts: '용량 예측', certs: '인증서', lifecycle: '보증·EOL 장비', changes: '구성 변경', baselines: '버전 기준 미달', slos: 'SLO 결과', storage: '스토리지', ports: '스위치', checks: '서비스 점검', vms: '가상 머신', datastores: '데이터스토어', clusters: '클러스터', maint: '유지보수 모드 호스트', vcalarms: 'vCenter 경보', services: '서비스', reclaim: '여유 호스트가 있는 클러스터', vmchanges: 'VM 변경', rightsize: '크기를 맞출 VM', headroom: 'VM 을 놓을 수 있는 클러스터' };
-const UNIT = { devices: '대', violations: '대', events: '건', incidents: '건', anomalies: '건', forecasts: '건', certs: '건', lifecycle: '대', changes: '건', baselines: '건', slos: '건', storage: '대', ports: '대', checks: '개', vms: '대', datastores: '곳', clusters: '곳', maint: '대', vcalarms: '건', services: '개', reclaim: '곳', vmchanges: '건', rightsize: '대', headroom: '곳' };
+const NOUN = { devices: '장비', violations: '정책 위반 장비', events: '이벤트', incidents: '사건', anomalies: '평소와 다른 지표', forecasts: '용량 예측', certs: '인증서', lifecycle: '보증·EOL 장비', changes: '구성 변경', baselines: '버전 기준 미달', slos: 'SLO 결과', storage: '스토리지', ports: '스위치', checks: '서비스 점검', vms: '가상 머신', datastores: '데이터스토어', clusters: '클러스터', maint: '유지보수 모드 호스트', vcalarms: 'vCenter 경보', services: '서비스', reclaim: '여유 호스트가 있는 클러스터', vmchanges: 'VM 변경', rightsize: '크기를 맞출 VM', headroom: 'VM 을 놓을 수 있는 클러스터', hostsec: '보안 구성이 걸린 ESXi 호스트' };
+const UNIT = { devices: '대', violations: '대', events: '건', incidents: '건', anomalies: '건', forecasts: '건', certs: '건', lifecycle: '대', changes: '건', baselines: '건', slos: '건', storage: '대', ports: '대', checks: '개', vms: '대', datastores: '곳', clusters: '곳', maint: '대', vcalarms: '건', services: '개', reclaim: '곳', vmchanges: '건', rightsize: '대', headroom: '곳', hostsec: '대' };
 
 export function answer(db, user, q, at = Date.now()) {
   const scope = scopeOf(db, user);
@@ -343,6 +344,12 @@ export function answer(db, user, q, at = Date.now()) {
     const fits = r.rows.filter((x) => x.fits && inDc(x));
     rows = fits.slice(0, SHOW); total = fits.length;
     extra = { size: r.size, hrCount: r.count, planPct: r.planPct, near: fits.length ? [] : r.rows.filter((x) => inDc(x) && x.slots > 0).slice(0, 5) };
+  } else if (p.topic === 'hostsec') {
+    // 이름 조각('kr-icn1')은 호스트 이름에 들어 있으면 맞음. 구성을 읽은 호스트 수를 함께(엣지 0.13.0 미만이면 0).
+    const code = new Map(corps.map((c) => [c.id, c.code]));
+    const r = hostSecurityList(db, corps.map((c) => c.id), { key: p.secKey, datacenterIds: p.dcIds, names: p.names || [], limit: SHOW }, at);
+    rows = r.rows.map((x) => ({ ...x, corpCode: code.get(x.corpId) || '' })); total = r.total;
+    extra = { secKnown: r.known, secKey: p.secKey };
   } else if (p.topic === 'reclaim') {
     const all = reclaimView(db, corps, at).clusters;
     rows = all.slice(0, SHOW); total = all.length;

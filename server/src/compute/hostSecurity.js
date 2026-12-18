@@ -85,13 +85,9 @@ export function securityChecks(cluster, hosts, drift = null) {
   return out;
 }
 
-/**
- * 법인들의 ESXi 호스트 보안 구성 수(아침 요약·컴퓨팅 요약) — 호스트마다 hostSecurityOf 그대로.
- * → { known(구성을 읽은 호스트), warn(주의 항목이 있는 호스트), info(참고만 있는 호스트), byKey:{ ssh, shell, ntp, ntpd }(그 항목이 걸린 호스트) }
- */
-export function securityCounts(db, corpIds, at = Date.now()) {
-  const out = { known: 0, warn: 0, info: 0, byKey: { ssh: 0, shell: 0, ntp: 0, ntpd: 0 } };
-  if (!corpIds.length) return out;
+/** 법인들의 ESXi 호스트(퇴역 제외)마다 판정 — 구성을 읽은 호스트만. [{ row: { device_id, name, corp_id, datacenter_id, dc_code }, s }] */
+function judgeHosts(db, corpIds, at, datacenterIds = []) {
+  if (!corpIds.length) return [];
   const ids = JSON.stringify(corpIds);
   const changed = new Map();
   for (const r of db.prepare('SELECT device_id, field, MAX(ts) AS ts FROM config_changes WHERE corp_id IN (SELECT value FROM json_each(?)) AND field IN (SELECT value FROM json_each(?)) GROUP BY device_id, field')
@@ -99,12 +95,44 @@ export function securityCounts(db, corpIds, at = Date.now()) {
     if (!changed.has(r.device_id)) changed.set(r.device_id, {});
     changed.get(r.device_id)[r.field] = r.ts;
   }
-  for (const r of db.prepare(`SELECT c.device_id, c.data FROM device_config c JOIN devices d ON d.id = c.device_id
-    WHERE d.type = 'esxi_host' AND d.status != 'retired' AND d.corp_id IN (SELECT value FROM json_each(?))`).all(ids)) {
+  const out = [];
+  for (const r of db.prepare(`SELECT c.device_id, c.data, d.name, d.corp_id, d.datacenter_id, dc.code AS dc_code FROM device_config c JOIN devices d ON d.id = c.device_id
+    JOIN datacenters dc ON dc.id = d.datacenter_id WHERE d.type = 'esxi_host' AND d.status != 'retired' AND d.corp_id IN (SELECT value FROM json_each(?))`).all(ids)) {
+    if (datacenterIds.length && !datacenterIds.includes(r.datacenter_id)) continue;
     let cfg = null;
     try { cfg = JSON.parse(r.data); } catch { cfg = null; }
     const s = hostSecurityOf(cfg, changed.get(r.device_id) || {}, at);
-    if (!s.known) continue;
+    if (s.known) out.push({ row: r, s });
+  }
+  return out;
+}
+
+/**
+ * 보안 구성이 걸린 ESXi 호스트 목록(질문 '보안 구성'·'SSH 켜진 호스트'·'NTP 없는 호스트'). key = ssh|shell|ntp(ntp·ntpd 둘 다)|null(전부).
+ * 주의 먼저, 이름 순. → { rows:[{ corpId, deviceId, name, dc, level, issues }], total, known(구성을 읽은 호스트) }
+ */
+export function hostSecurityList(db, corpIds, { key = null, datacenterIds = [], names = [], limit = 200 } = {}, at = Date.now()) {
+  const judged = judgeHosts(db, corpIds, at, datacenterIds);
+  const want = (i) => !key || i.key === key || (key === 'ntp' && i.key === 'ntpd');
+  const all = [];
+  for (const { row, s } of judged) {
+    if (names.length && !names.some((n) => row.name.toLowerCase().includes(n))) continue;
+    const issues = s.issues.filter(want);
+    if (!issues.length) continue;
+    all.push({ corpId: row.corp_id, deviceId: row.device_id, name: row.name, dc: row.dc_code, level: issues.some((i) => i.level === 'warn') ? 'warn' : 'info',
+      issues: issues.map((i) => ({ key: i.key, level: i.level, text: i.text })) });
+  }
+  all.sort((a, b) => (a.level === b.level ? 0 : a.level === 'warn' ? -1 : 1) || a.name.localeCompare(b.name));
+  return { rows: all.slice(0, limit), total: all.length, known: judged.length };
+}
+
+/**
+ * 법인들의 ESXi 호스트 보안 구성 수(아침 요약·컴퓨팅 요약) — 호스트마다 hostSecurityOf 그대로.
+ * → { known(구성을 읽은 호스트), warn(주의 항목이 있는 호스트), info(참고만 있는 호스트), byKey:{ ssh, shell, ntp, ntpd }(그 항목이 걸린 호스트) }
+ */
+export function securityCounts(db, corpIds, at = Date.now()) {
+  const out = { known: 0, warn: 0, info: 0, byKey: { ssh: 0, shell: 0, ntp: 0, ntpd: 0 } };
+  for (const { s } of judgeHosts(db, corpIds, at)) {
     out.known += 1;
     if (s.issues.some((i) => i.level === 'warn')) out.warn += 1;
     else if (s.issues.length) out.info += 1;

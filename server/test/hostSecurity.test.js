@@ -99,6 +99,14 @@ test('가상화 화면·물리 서버 — 보안 구성 칸·볼 것, SSH 를 �
     assert.deepEqual(sec.map((k) => [k.level, k.host ?? null, k.deviceId ?? null]), [['warn', 'esx-b', ids['esx-b']], ['info', null, null]]);
     assert.ok((await t.call(tok.krview, 'GET', '/api/compute/checks')).body.items.some((k) => k.kind === 'secure' && k.host === 'esx-b'));
     assert.equal((await t.call(tok.krview, 'GET', '/api/compute/summary')).body.secureWarn, 1); // 컴퓨팅 요약·아침 요약 수
+    // 질문 — 'SSH 켜진 호스트' 는 VM 전원·장비 종류로 읽지 않고 보안 구성 주제로
+    const ask = async (tk, q) => (await t.call(tk, 'POST', '/api/ask', { q })).body;
+    let a = await ask(tok.krview, 'SSH 켜진 호스트');
+    assert.deepEqual([a.topic, a.total, a.rows.map((r) => [r.name, r.level, r.corpCode]), a.secKnown, a.unknown], ['hostsec', 1, [['esx-b', 'warn', 'KR']], 3, []]);
+    a = await ask(tok.krview, 'NTP 없는 ESXi 몇 대?');
+    assert.deepEqual([a.topic, a.count, a.total], ['hostsec', true, 0]);
+    assert.equal((await ask(tok.krview, 'esx-a 보안 구성')).total, 0); // 이름 조각
+    assert.equal((await ask(tok.usadmin, 'SSH 켜진 호스트')).total, 0); // 볼 수 없는 법인은 세지 않는다
     // 물리 서버 한 대 — 값과 볼 것
     const d = (await t.call(tok.krview, 'GET', `/api/compute/servers/${ids['esx-b']}`)).body;
     assert.equal(d.host.security.values.sshRunning, '켜짐');
