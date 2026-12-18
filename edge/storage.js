@@ -36,13 +36,13 @@ export function unityHealth(h) {
 }
 
 export class StClient {
-  constructor({ url, username, password, ca, timeoutMs = 20000, headers = {} }) {
+  constructor({ url, username, password, ca, timeoutMs = 20000, headers = {}, pathPrefix = '/api/' }) {
     const u = new URL(url);
     const local = u.hostname === '127.0.0.1' || u.hostname === 'localhost';
     if (!(u.protocol === 'https:' || (u.protocol === 'http:' && local))) throw new StError('스토리지 주소는 https:// 여야 합니다.');
     this.base = u;
     this.headers = { authorization: `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`, accept: 'application/json', ...headers };
-    this.ca = ca; this.timeoutMs = timeoutMs; this.aborted = false; this.current = new Set(); this.cookie = null; this.requests = 0;
+    this.pathPrefix = pathPrefix; this.ca = ca; this.timeoutMs = timeoutMs; this.aborted = false; this.current = new Set(); this.cookie = null; this.requests = 0;
   }
 
   abort() { this.aborted = true; for (const r of this.current) r.destroy(new StError('수집 시한 초과로 중단')); }
@@ -50,15 +50,16 @@ export class StClient {
   /** → { status, headers, body } — 2xx 가 아니면 던진다. 같은 장비 안의 경로만(path 는 '/' 로 시작). */
   request(method, path, body, extra = {}) {
     if (this.aborted) return Promise.reject(new StError('수집 시한 초과로 중단'));
-    if (typeof path !== 'string' || !path.startsWith('/api/')) return Promise.reject(new StError('잘못된 경로'));
+    if (typeof path !== 'string' || !path.startsWith(this.pathPrefix)) return Promise.reject(new StError('잘못된 경로'));
     const url = new URL(path, this.base);
     const isHttps = url.protocol === 'https:';
     const payload = body === undefined ? null : JSON.stringify(body);
+    const ctype = extra['content-type'] || 'application/json';
     this.requests += 1;
     return new Promise((resolve, reject) => {
       const req = (isHttps ? https : http).request(url, {
         method,
-        headers: { ...this.headers, ...extra, ...(this.cookie ? { cookie: this.cookie } : {}), ...(payload ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) } : {}) },
+        headers: { ...this.headers, ...extra, ...(this.cookie ? { cookie: this.cookie } : {}), ...(payload ? { 'content-type': ctype, 'content-length': Buffer.byteLength(payload) } : {}) },
         timeout: this.timeoutMs,
         ...(isHttps && this.ca ? { ca: this.ca } : {}),
       }, (res) => {

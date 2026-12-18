@@ -7,7 +7,7 @@ import { summarize } from '../../edge/vcenter.js';
 
 test('sanitizeInventory — 아는 문자열만, 모두 비면 null', () => {
   assert.deepEqual(sanitizeInventory({ esxiVersion: ' 8.0.2 ', esxiBuild: 22380479, x: 'y' }),
-    { vcVersion: null, vcBuild: null, esxiVersion: '8.0.2', esxiBuild: null, hwVendor: null, hwModel: null, storageVersion: null });
+    { vcVersion: null, vcBuild: null, esxiVersion: '8.0.2', esxiBuild: null, hwVendor: null, hwModel: null, storageVersion: null, netVersion: null });
   assert.equal(sanitizeInventory({ esxiVersion: '' }), null);
   assert.equal(sanitizeInventory('x'), null);
 });

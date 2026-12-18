@@ -26,6 +26,8 @@ CENTRAL_URL=https://dvc.example.com AGENT_TOKEN=dvce_xxx node edge/agent.js
 | `RF_DEADLINE_MS` | 60000 | BMC 1대 수집 전체 시한 |
 | `STORAGE_FILE` | — | 스토리지(Dell Unity · PowerStore) REST 접속 정보 JSON(아래). 있으면 용량·상태를 읽는다 |
 | `ST_DEADLINE_MS` | 60000 | 스토리지 1대 수집 전체 시한 |
+| `NETWORK_FILE` | — | 스위치(Arista eAPI · Cisco NX-API) 접속 정보 JSON(아래). 있으면 포트·오류·환경을 읽는다 |
+| `NET_DEADLINE_MS` | 60000 | 스위치 1대 수집 전체 시한 |
 | `ONCE` | — | `1` 이면 한 번만 돌고 끝 |
 
 ## 하는 일
@@ -100,6 +102,25 @@ vCenter 에 없는 장비는 관리 주소 TCP 도달 여부로 판단합니다.
 - 사용률은 `disk` 로도 보내므로 지표 추이·용량 예측·디스크 임계치가 그대로 적용됩니다. OS 버전은 구성 변경 추적에 들어갑니다.
 - 계정은 읽기 전용(Unity 'Operator', PowerStore 'Operator')이면 충분합니다. 401/403 이면 파일을 고칠 때까지 다시 시도하지 않습니다.
 - 실제 장비로는 아직 시험하지 않았습니다(벤더 API 문서 기준 + 가짜 서버로 시험). 응답 모양이 다르면 '일부 못 읽음' 으로 드러납니다.
+
+## 네트워크 스위치 수집(Arista eAPI · Cisco NX-API)
+
+`NETWORK_FILE` 예:
+
+```json
+[
+  { "device": "kr-leaf-01", "kind": "arista", "url": "https://leaf01.corp.local", "username": "monitor", "passwordEnv": "EAPI_PASSWORD" },
+  { "device": "kr-nx-01", "kind": "nxos", "url": "https://nx01.corp.local", "username": "monitor", "passwordEnv": "NXAPI_PASSWORD", "caFile": "/etc/dvc/nx-ca.pem" }
+]
+```
+
+- 스위치 쪽 설정: Arista `management api http-commands` → `no shutdown`(HTTPS), Cisco `feature nxapi`. 읽기 전용 계정이면 충분합니다(show 명령만 씀).
+- Arista: `show version`(모델·시리얼·OS·메모리) · `show interfaces status`(포트 상태) · `show interfaces counters errors` · `show system environment cooling/power/temperature`.
+  eAPI 는 묶음 안 명령 하나가 실패하면 전체가 실패하므로 명령마다 따로 부르고, 못 읽은 것만 '일부 못 읽음' 으로 남깁니다.
+- Cisco NX-OS: `show version` · `show system resources`(CPU = 100 − idle, 메모리) · `show interface brief` · `show interface counters errors`. 환경(팬·전원)은 아직 읽지 않습니다.
+- 포트는 물리 포트(Ethernet·Management)만 셉니다: up · down(케이블 없음 등) · 관리자 끔 · err-disabled.
+- 오류 카운터는 누적값이라 엣지가 직전 값을 기억해 **직전 수집 이후 증가분**만 보냅니다. 엣지를 다시 켠 첫 회와 카운터가 줄어든 경우(재부팅·clear)는 '모름'.
+- 실제 스위치로는 아직 시험하지 않았습니다(벤더 API 문서 기준 + 가짜 서버로 시험).
 
 ## TLS 인증서 점검
 

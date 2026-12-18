@@ -11,6 +11,7 @@ import { TagChips } from '../../components/Tags.jsx';
 import Hardware from './Hardware.jsx';
 import { CertCard } from '../../components/Certs.jsx';
 import { StorageCard } from '../../components/Storage.jsx';
+import { SwitchCard } from '../../components/Network.jsx';
 import { DeviceConfig } from '../../components/Config.jsx';
 import { AnomalyTable, ForecastTable } from '../../components/Insights.jsx';
 
@@ -140,6 +141,7 @@ export default function DevicePage({ corpId, deviceId }) {
         </Card>
       )}
       <StorageCard storage={d.storage} threshold={d.monitoring?.thresholds?.disk ?? null} />
+      <SwitchCard network={d.network} />
       <Hardware hw={d.hardware} />
       <DeviceConfig config={d.config} changes={d.configChanges} corpId={corp.id} />
       <CertCard tls={d.tls} warnDays={d.monitoring?.thresholds?.certDays ?? 30} />

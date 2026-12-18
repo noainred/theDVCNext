@@ -4,9 +4,9 @@ import Table from './Table.jsx';
 import { Card, ErrorBox } from './ui.jsx';
 import { ago } from './health.jsx';
 
-const FIELD_ORDER = ['vcVersion', 'vcBuild', 'esxiVersion', 'esxiBuild', 'vendor', 'model', 'serial', 'bios', 'bmcFirmware', 'cpuCount', 'memoryGiB', 'certFingerprint'];
+const FIELD_ORDER = ['vcVersion', 'vcBuild', 'esxiVersion', 'esxiBuild', 'storageVersion', 'netVersion', 'vendor', 'model', 'serial', 'bios', 'bmcFirmware', 'cpuCount', 'memoryGiB', 'certFingerprint'];
 const FIELD = {
-  vcVersion: 'vCenter 버전', vcBuild: 'vCenter 빌드', esxiVersion: 'ESXi 버전', esxiBuild: 'ESXi 빌드', bios: 'BIOS', bmcFirmware: 'BMC 펌웨어',
+  vcVersion: 'vCenter 버전', vcBuild: 'vCenter 빌드', esxiVersion: 'ESXi 버전', esxiBuild: 'ESXi 빌드', storageVersion: '스토리지 OS 버전', netVersion: '네트워크 OS 버전', bios: 'BIOS', bmcFirmware: 'BMC 펌웨어',
   vendor: '제조사', model: '모델', serial: '시리얼', cpuCount: 'CPU 수', memoryGiB: '메모리(GiB)', certFingerprint: '인증서(지문)',
 };
 const short = (f, v) => (v == null ? '—' : f === 'certFingerprint' ? `${String(v).slice(0, 17)}…` : v);
