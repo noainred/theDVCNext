@@ -8,6 +8,7 @@ import { tx, now } from '../db.js';
 import { wrap, bad, notFound, reqStr, optStr, oneOf, intId, mapUnique } from '../validate.js';
 import { FORMATS, EVENT_KINDS, urlProblem, channelOut, buildPayload, postWebhook, errorText, sealUrl, openUrl } from './notify.js';
 import { getPortalBase, portalLink, withLink, routes } from './portalLink.js';
+import { routePreview, DEVICE_EVENT_KINDS } from './routePreview.js';
 
 function targetsOf(db, id) {
   return db.prepare('SELECT corp_id FROM notify_targets WHERE channel_id = ? ORDER BY corp_id').all(id).map((r) => r.corp_id);
@@ -69,6 +70,18 @@ function input(db, b, cur) {
 
 export function notifyRouter(db) {
   const r = express.Router();
+
+  /** 알림 경로 미리보기 — ?deviceId=&kind=&phase=open|close. 보내지 않고, 받을 채널과 못 받는 이유를 돌려준다. */
+  r.get('/route-preview', requireCentral, wrap((req, res) => {
+    const deviceId = intId(req.query.deviceId);
+    const kind = String(req.query.kind || '');
+    const phase = req.query.phase === undefined || req.query.phase === '' ? 'open' : String(req.query.phase);
+    if (!DEVICE_EVENT_KINDS.includes(kind)) throw bad(`kind 는 ${DEVICE_EVENT_KINDS.join(', ')} 중 하나입니다.`);
+    if (phase !== 'open' && phase !== 'close') throw bad('phase 는 open 또는 close 입니다.');
+    const device = db.prepare('SELECT d.*, c.code AS corp_code FROM devices d JOIN corporations c ON c.id = d.corp_id WHERE d.id = ?').get(deviceId);
+    if (!device) throw notFound('device');
+    res.json(routePreview(db, device, kind, phase));
+  }));
 
   r.get('/channels', requireCentral, (_req, res) => {
     const at = Date.now();
