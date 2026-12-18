@@ -2,6 +2,7 @@
 //
 //   down         : 엣지가 down 을 보고 → 열림, up 을 보고 → 닫힘. unknown 이면 판단하지 않고 그대로 둔다.
 //   breach:<m>   : 지표가 임계치 이상 → 열림(값 갱신), 미만 → 닫힘. 값이 없으면(null) 그대로 둔다. 임계치가 없어지면 닫힘.
+//   hardware     : 엣지가 보낸 Redfish 전체 상태가 warning·critical → 열림(내용 = 이상 부속), ok → 닫힘. 하드웨어 값이 없으면 그대로.
 //   stale        : 보고가 '수집 주기 × 3' 넘게 없으면 주기 점검(sweepStale)이 연다. 다음 보고가 오면 닫힌다.
 // '판단할 수 없음' 은 열지도 닫지도 않는다 — 못 읽은 값을 정상으로도 장애로도 세지 않는다.
 //
@@ -26,6 +27,10 @@ export function diffConditions(report, thresholds, openKinds) {
   if (report.state === 'down') { if (!has('down')) open.push({ kind: 'down', value: null, threshold: null, detail: report.detail || '' }); }
   else if (report.state === 'up' && has('down')) close.push('down');
   if (has('stale')) close.push('stale');
+  const hw = report.hardware?.health ?? null;
+  if (hw === 'warning' || hw === 'critical') {
+    if (!has('hardware')) open.push({ kind: 'hardware', value: null, threshold: null, detail: hardwareDetail(report.hardware) });
+  } else if (hw === 'ok' && has('hardware')) close.push('hardware');
   for (const m of METRICS) {
     const k = `breach:${m}`;
     const th = thresholds?.[m];
@@ -39,9 +44,17 @@ export function diffConditions(report, thresholds, openKinds) {
 }
 
 /** 조건이 '확실히 아님' 인 종류 — 대기(pending)를 지울 근거. 값이 없거나 상태가 unknown 이면 넣지 않는다. */
+const KIND_KO = { temp: '온도', fan: '팬', psu: '전원공급장치', drive: '디스크', controller: '컨트롤러', cpu: '프로세서', memory: '메모리' };
+export function hardwareDetail(hw) {
+  const bad = (hw.components || []).filter((c) => c.health === 'warning' || c.health === 'critical');
+  const head = hw.health === 'critical' ? '심각' : '경고';
+  return `${head}: ${bad.length ? bad.slice(0, 6).map((c) => `${KIND_KO[c.kind] || c.kind} ${c.name}`).join(', ') + (bad.length > 6 ? ` 외 ${bad.length - 6}` : '') : '시스템 상태'}`;
+}
+
 export function falseKinds(report, thresholds) {
   const out = [];
   if (report.state === 'up') out.push('down');
+  if (report.hardware?.health === 'ok') out.push('hardware');
   for (const m of METRICS) {
     const th = thresholds?.[m];
     const v = report[m];
@@ -149,4 +162,4 @@ export function pruneEvents(db, at = Date.now()) {
     .run(at - EVENT_RETENTION_MS).changes;
 }
 
-export const KIND_LABEL = { down: '장애', stale: '보고 끊김', 'breach:cpu': 'CPU 임계 초과', 'breach:memory': '메모리 임계 초과', 'breach:disk': '디스크 임계 초과' };
+export const KIND_LABEL = { down: '장애', stale: '보고 끊김', 'breach:cpu': 'CPU 임계 초과', 'breach:memory': '메모리 임계 초과', 'breach:disk': '디스크 임계 초과', hardware: '하드웨어 이상' };

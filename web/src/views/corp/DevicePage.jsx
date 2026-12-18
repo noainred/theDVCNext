@@ -8,6 +8,7 @@ import { DeviceForm } from './parts.jsx';
 import EventsTable from '../../components/EventsTable.jsx';
 import { DeviceMetrics } from '../../components/MetricsPanel.jsx';
 import { TagChips } from '../../components/Tags.jsx';
+import Hardware from './Hardware.jsx';
 
 const METRICS = [['cpu', 'CPU'], ['memory', '메모리'], ['disk', '디스크']];
 
@@ -106,6 +107,7 @@ export default function DevicePage({ corpId, deviceId }) {
           </dl>
         </Card>
       </div>
+      <Hardware hw={d.hardware} />
       <Card title="추이">
         <DeviceMetrics corpId={corp.id} deviceId={d.id} />
       </Card>

@@ -11,11 +11,12 @@
 //
 // 장비 데이터는 법인 밖으로 나가지 않고, 중앙에는 상태 요약만 간다. 의존성 없음(Node 22 내장 모듈만).
 //
-// 환경 변수: VCENTERS_FILE · CENTRAL_URL(필수, https 권장) · AGENT_TOKEN(필수, 중앙에서 발급한 dvce_…) · METRICS_FILE · PROBE_PORT(기본 443)
+// 환경 변수: VCENTERS_FILE · REDFISH_FILE · RF_DEADLINE_MS · CENTRAL_URL(필수, https 권장) · AGENT_TOKEN(필수, 중앙에서 발급한 dvce_…) · METRICS_FILE · PROBE_PORT(기본 443)
 //           PROBE_TIMEOUT_MS(기본 3000) · PROBE_CONCURRENCY(기본 32) · ONCE=1(한 번만 돌고 끝)
 import net from 'node:net';
 import fs from 'node:fs';
 import { collectVcenter } from './vcenter.js';
+import { collectRedfish } from './redfish.js';
 
 export const VERSION = '0.1.0';
 
@@ -70,16 +71,51 @@ const metric = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 // 인증 실패한 vCenter — 키: 장비 이름 + 설정 파일 수정 시각. 파일을 고치면 다시 시도한다.
 const authBlocked = new Set();
 
-function readVcenters(file) {
+function readCredFile(file, label = 'VCENTERS_FILE') {
   if (!file) return { list: [], mtime: 0 };
   try {
     const st = fs.statSync(file);
     const j = JSON.parse(fs.readFileSync(file, 'utf8'));
     return { list: Array.isArray(j) ? j.filter((x) => x && typeof x === 'object' && typeof x.device === 'string') : [], mtime: st.mtimeMs };
   } catch (e) {
-    console.warn(`[edge] VCENTERS_FILE 를 읽지 못했습니다: ${e.code || e.name}`); // 내용(비밀번호)은 찍지 않는다
+    console.warn(`[edge] ${label} 를 읽지 못했습니다: ${e.code || e.name}`); // 내용(비밀번호)은 찍지 않는다
     return { list: [], mtime: 0 };
   }
+}
+const readVcenters = (file) => readCredFile(file, 'VCENTERS_FILE');
+
+const HW_LABEL = { warning: '하드웨어 경고', critical: '하드웨어 심각' };
+const KIND_KO = { temp: '온도', fan: '팬', psu: '전원공급장치', drive: '디스크', controller: '스토리지 컨트롤러', cpu: '프로세서', memory: '메모리' };
+
+/** Redfish 수집 → { 장비이름: 보고 항목(hardware 포함) }. 인증 실패는 설정 파일을 고칠 때까지 다시 로그인하지 않는다. */
+export async function collectRedfishAll(config, file, { concurrency = 8, deadlineMs = 60000 } = {}) {
+  const { list, mtime } = readCredFile(file, 'REDFISH_FILE');
+  const known = new Map(config.devices.map((d) => [d.name, d]));
+  const out = {};
+  await pool(list.filter((v) => known.has(v.device)), concurrency, async (v) => {
+    const key = `rf:${v.device}@${mtime}`;
+    if (authBlocked.has(key)) {
+      out[v.device] = { name: v.device, state: 'unknown', detail: 'BMC 인증 실패로 수집 중지 — 설정 파일을 고치면 다시 시도합니다', cpu: null, memory: null, disk: null };
+      return;
+    }
+    try {
+      const hw = await collectRedfish(v, { deadlineMs, readFile: (f) => fs.readFileSync(f) });
+      const bad = hw.components.filter((x) => x.health === 'warning' || x.health === 'critical');
+      const notes = [];
+      if (hw.powerState) notes.push(`전원 ${hw.powerState}`);
+      if (bad.length) notes.push(`${HW_LABEL[hw.health] || '이상'}: ${bad.slice(0, 5).map((x) => `${KIND_KO[x.kind] || x.kind} ${x.name}`).join(', ')}${bad.length > 5 ? ` 외 ${bad.length - 5}` : ''}`);
+      if (hw.partial.length) notes.push(`일부 못 읽음(${hw.partial.join(', ')})`);
+      const { partial, requests, ...hardware } = hw; // eslint-disable-line no-unused-vars
+      out[v.device] = {
+        name: v.device, state: hw.powerState === 'Off' ? 'down' : 'up', detail: notes.join(' · ') || 'BMC 정상 응답',
+        cpu: null, memory: null, disk: null, hardware: { ...hardware, partial: hw.partial.length > 0 },
+      };
+    } catch (e) {
+      if (e.authFailed) authBlocked.add(key);
+      out[v.device] = { name: v.device, state: e.authFailed ? 'unknown' : 'down', detail: `BMC: ${String(e.message).slice(0, 180)}`, cpu: null, memory: null, disk: null };
+    }
+  });
+  return out;
 }
 
 /** vCenter 수집 → { 장비이름: 보고 항목 } (vCenter 장비 + 이름이 맞는 ESXi 호스트 장비). */
@@ -120,7 +156,19 @@ export async function collect(config, opts = {}) {
   const timeout = Number(opts.timeoutMs) || 3000;
   const metrics = opts.metrics || {};
   const fromVc = opts.vcResults || {};
+  const fromRf = opts.rfResults || {};
   return pool(config.devices, Number(opts.concurrency) || 32, async (d) => {
+    const rf = fromRf[d.name];
+    // vCenter 가 상태·사용률을 줬으면 그쪽을 쓰고 하드웨어만 얹는다(ESXi 호스트). 아니면 Redfish 결과 자체가 보고.
+    if (rf && fromVc[d.name]) {
+      const r = { ...fromVc[d.name], hardware: rf.hardware };
+      if (rf.hardware && r.detail) r.detail = `${r.detail} · ${rf.detail}`.slice(0, 200);
+      return r;
+    }
+    if (rf) {
+      const m = metrics[d.name] || {};
+      return { ...rf, cpu: metric(m.cpu), memory: metric(m.memory), disk: metric(m.disk) };
+    }
     if (fromVc[d.name]) {
       // 지표 파일 값은 vCenter 가 못 준 칸(null)만 채운다.
       const r = { ...fromVc[d.name] };
@@ -151,8 +199,9 @@ export async function runOnce(env = process.env) {
   const token = env.AGENT_TOKEN;
   const config = await call(base, token, 'GET', '/api/agent/v1/config');
   const vcResults = await collectVcenters(config, env.VCENTERS_FILE, { deadlineMs: Number(env.VC_DEADLINE_MS) || 120000 });
+  const rfResults = await collectRedfishAll(config, env.REDFISH_FILE, { deadlineMs: Number(env.RF_DEADLINE_MS) || 60000 });
   const devices = await collect(config, {
-    probePort: env.PROBE_PORT, timeoutMs: env.PROBE_TIMEOUT_MS, concurrency: env.PROBE_CONCURRENCY, metrics: readMetrics(env.METRICS_FILE), vcResults,
+    probePort: env.PROBE_PORT, timeoutMs: env.PROBE_TIMEOUT_MS, concurrency: env.PROBE_CONCURRENCY, metrics: readMetrics(env.METRICS_FILE), vcResults, rfResults,
   });
   const summary = await call(base, token, 'POST', '/api/agent/v1/report', { collectedAt: Date.now(), devices });
   console.log(`[edge] ${config.corp.code}: 장비 ${devices.length}대 보고 — 반영 ${summary.accepted} · up ${summary.up} · down ${summary.down} · unknown ${summary.unknown}`);

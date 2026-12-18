@@ -104,7 +104,7 @@ export default function TrendChart({ title, points, valueKey, maxKey, threshold,
       <div ref={ref} className="trend-plot">
         {w > 0 && (
           <svg width={w} height={H} role="img" aria-label={`${title} 추이`} onMouseMove={onMove} onMouseLeave={() => onHover(null)}>
-            {[0, 50, 100].filter((g) => g <= yMax).map((g) => (
+            {[0, yMax / 2, yMax].map((g) => (
               <g key={g}>
                 <line x1={PAD.l} x2={PAD.l + iw} y1={y(g)} y2={y(g)} stroke="#eef1f5" />
                 <text x={PAD.l - 6} y={y(g) + 4} textAnchor="end" className="trend-ax">{g}</text>

@@ -9,7 +9,10 @@ export const RES_1H = 3600;
 export const RETENTION_MS = { [RES_5M]: 3 * 86400000, [RES_1H]: 35 * 86400000 };
 export const RANGES = { '1h': 3600, '6h': 6 * 3600, '24h': 86400, '7d': 7 * 86400, '30d': 30 * 86400 };
 export const METRICS = ['cpu', 'memory', 'disk'];
-const COL = { cpu: 'cpu', memory: 'mem', disk: 'disk' };
+// 하드웨어(Redfish) 지표 — 단위가 % 가 아니라서 법인 상위 장비 기준에는 쓰지 않는다.
+export const HW_METRICS = ['temp', 'power'];
+const ALL = [...METRICS, ...HW_METRICS];
+const COL = { cpu: 'cpu', memory: 'mem', disk: 'disk', temp: 'temp', power: 'power' };
 
 /** 기간 → { res, from, to, buckets }. 시각은 초 단위 버킷 시작. */
 export function rangeSpec(range, nowMs = Date.now()) {
@@ -24,8 +27,9 @@ export function rangeSpec(range, nowMs = Date.now()) {
 /** 한 트랜잭션 안에서 여러 번 부를 준비된 문장. */
 export function rollupWriter(db) {
   const stmt = db.prepare(`
-    INSERT INTO metrics_rollup (device_id, res, bucket, corp_id, cpu_sum, cpu_n, cpu_max, mem_sum, mem_n, mem_max, disk_sum, disk_n, disk_max, up_n, down_n, unknown_n)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO metrics_rollup (device_id, res, bucket, corp_id, cpu_sum, cpu_n, cpu_max, mem_sum, mem_n, mem_max, disk_sum, disk_n, disk_max,
+      up_n, down_n, unknown_n, temp_sum, temp_n, temp_max, power_sum, power_n, power_max)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (device_id, res, bucket) DO UPDATE SET
       cpu_sum = cpu_sum + excluded.cpu_sum, cpu_n = cpu_n + excluded.cpu_n,
       cpu_max = CASE WHEN excluded.cpu_max IS NULL THEN cpu_max WHEN cpu_max IS NULL OR excluded.cpu_max > cpu_max THEN excluded.cpu_max ELSE cpu_max END,
@@ -33,13 +37,18 @@ export function rollupWriter(db) {
       mem_max = CASE WHEN excluded.mem_max IS NULL THEN mem_max WHEN mem_max IS NULL OR excluded.mem_max > mem_max THEN excluded.mem_max ELSE mem_max END,
       disk_sum = disk_sum + excluded.disk_sum, disk_n = disk_n + excluded.disk_n,
       disk_max = CASE WHEN excluded.disk_max IS NULL THEN disk_max WHEN disk_max IS NULL OR excluded.disk_max > disk_max THEN excluded.disk_max ELSE disk_max END,
-      up_n = up_n + excluded.up_n, down_n = down_n + excluded.down_n, unknown_n = unknown_n + excluded.unknown_n`);
+      up_n = up_n + excluded.up_n, down_n = down_n + excluded.down_n, unknown_n = unknown_n + excluded.unknown_n,
+      temp_sum = temp_sum + excluded.temp_sum, temp_n = temp_n + excluded.temp_n,
+      temp_max = CASE WHEN excluded.temp_max IS NULL THEN temp_max WHEN temp_max IS NULL OR excluded.temp_max > temp_max THEN excluded.temp_max ELSE temp_max END,
+      power_sum = power_sum + excluded.power_sum, power_n = power_n + excluded.power_n,
+      power_max = CASE WHEN excluded.power_max IS NULL THEN power_max WHEN power_max IS NULL OR excluded.power_max > power_max THEN excluded.power_max ELSE power_max END`);
   const v = (x) => (x === null || x === undefined ? [0, 0, null] : [x, 1, x]);
   return function add(deviceId, corpId, s, observedAtMs) {
     const sec = Math.floor(observedAtMs / 1000);
     for (const res of [RES_5M, RES_1H]) {
       stmt.run(deviceId, res, Math.floor(sec / res) * res, corpId, ...v(s.cpu), ...v(s.memory), ...v(s.disk),
-        s.state === 'up' ? 1 : 0, s.state === 'down' ? 1 : 0, s.state === 'up' || s.state === 'down' ? 0 : 1);
+        s.state === 'up' ? 1 : 0, s.state === 'down' ? 1 : 0, s.state === 'up' || s.state === 'down' ? 0 : 1,
+        ...v(s.hardware?.maxTempC ?? null), ...v(s.hardware?.powerWatts ?? null));
     }
   };
 }
@@ -62,7 +71,7 @@ export function deviceSeries(db, deviceId, spec) {
   const points = frame(spec).map((b) => {
     const r = byB.get(b);
     const p = { t: b * 1000 };
-    for (const m of METRICS) {
+    for (const m of ALL) {
       const c = COL[m];
       p[m] = r ? avg(r[`${c}_sum`], r[`${c}_n`]) : null;
       p[`${m}Max`] = r ? round1(r[`${c}_max`]) : null;
@@ -116,7 +125,7 @@ function specOut(spec) {
 
 function summarize(rows) {
   const s = {};
-  for (const m of METRICS) {
+  for (const m of ALL) {
     const c = COL[m];
     let sum = 0; let n = 0; let mx = null;
     for (const r of rows) {

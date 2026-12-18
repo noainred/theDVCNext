@@ -22,6 +22,8 @@ CENTRAL_URL=https://dvc.example.com AGENT_TOKEN=dvce_xxx node edge/agent.js
 | `METRICS_FILE` | — | `{ "장비이름": { "cpu": 41, "memory": 63, "disk": 70 } }` 형식 JSON. 다른 수집기 결과를 넘길 때 |
 | `VCENTERS_FILE` | — | vCenter 접속 정보 JSON(아래). 있으면 vSphere API 로 호스트·VM·데이터스토어를 읽는다 |
 | `VC_DEADLINE_MS` | 120000 | vCenter 1대 수집 전체 시한. 넘으면 연결을 끊고 장애로 보고 |
+| `REDFISH_FILE` | — | 서버 BMC(Redfish) 접속 정보 JSON(아래). 있으면 하드웨어 상태를 읽는다 |
+| `RF_DEADLINE_MS` | 60000 | BMC 1대 수집 전체 시한 |
 | `ONCE` | — | `1` 이면 한 번만 돌고 끝 |
 
 ## 하는 일
@@ -53,3 +55,23 @@ CENTRAL_URL=https://dvc.example.com AGENT_TOKEN=dvce_xxx node edge/agent.js
 - 끊긴 호스트의 사용률은 믿지 않고 빼며, 못 읽은 값은 0 이 아니라 빈 값으로 보냅니다.
 
 vCenter 에 없는 장비는 관리 주소 TCP 도달 여부로 판단합니다. 그 밖의 지표는 `METRICS_FILE` 로 넘길 수 있습니다.
+
+## 서버 하드웨어 수집(Redfish)
+
+`REDFISH_FILE` 예(Dell iDRAC · HPE iLO · Lenovo XCC · Supermicro 등 DMTF Redfish 를 지원하는 BMC):
+
+```json
+[
+  { "device": "kr-esx-001", "url": "https://idrac-esx-001.corp.local", "username": "monitor", "passwordEnv": "IDRAC_PASSWORD", "caFile": "/etc/dvc/idrac-ca.pem" }
+]
+```
+
+- 읽는 것: 전체 상태(HealthRollup) · 전원 상태 · 제조사/모델/시리얼/BIOS · BMC 펌웨어 · CPU 소켓 수·메모리 용량 ·
+  온도 센서 · 팬 · 전원공급장치 · 소비 전력 · 스토리지 컨트롤러 · 디스크(최대 64개, 수명 % 가 있으면 함께).
+- 스키마 두 갈래를 모두 읽습니다. DMTF Redfish 2020.4 부터 Chassis 의 `Thermal`·`Power` 가 `ThermalSubsystem`·`PowerSubsystem`(+`EnvironmentMetrics`)으로
+  바뀌었기 때문에, Chassis 에 새 링크가 있으면 새 방식, 없으면 옛 방식으로 읽습니다.
+- 계정은 읽기 전용(iDRAC 'Read Only', iLO 'Login' 권한)이면 충분합니다. Basic 인증을 쓰고, 401/403 이면 계정 잠금을 피하려고 파일을 고칠 때까지 다시 시도하지 않습니다.
+- 응답 안의 링크는 같은 BMC 의 `/redfish/v1` 경로만 따라갑니다. 리다이렉트는 따라가지 않습니다.
+- 부속 하나를 못 읽어도 나머지는 보고하고 '일부 못 읽음' 으로 표시합니다. 전원이 꺼져 있으면(`PowerState: Off`) 장애로 보고합니다.
+- 같은 장비가 vCenter(ESXi 호스트)로도 수집되면 상태·사용률은 vCenter 값을 쓰고 하드웨어 정보만 덧붙입니다.
+- 실제 BMC 로는 아직 시험하지 않았습니다(가짜 BMC 로 두 스키마 방식을 시험).
