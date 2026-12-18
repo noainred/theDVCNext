@@ -13,8 +13,8 @@ export const METRICS = ['cpu', 'memory', 'disk'];
 export const HW_METRICS = ['temp', 'power'];
 // vCenter 성능 카운터 — CPU 준비율(%) · 디스크 최대 지연(ms) · 네트워크(Mbps)
 export const PERF_METRICS = ['ready', 'latency', 'net'];
-const ALL = [...METRICS, ...HW_METRICS, ...PERF_METRICS];
-const COL = { cpu: 'cpu', memory: 'mem', disk: 'disk', temp: 'temp', power: 'power', ready: 'rdy', latency: 'lat', net: 'net' };
+export const ALL = [...METRICS, ...HW_METRICS, ...PERF_METRICS];
+export const COL = { cpu: 'cpu', memory: 'mem', disk: 'disk', temp: 'temp', power: 'power', ready: 'rdy', latency: 'lat', net: 'net' };
 
 /** 기간 → { res, from, to, buckets }. 시각은 초 단위 버킷 시작. */
 export function rangeSpec(range, nowMs = Date.now()) {
@@ -50,16 +50,47 @@ export function rollupWriter(db) {
       lat_max = CASE WHEN excluded.lat_max IS NULL THEN lat_max WHEN lat_max IS NULL OR excluded.lat_max > lat_max THEN excluded.lat_max ELSE lat_max END,
       net_sum = net_sum + excluded.net_sum, net_n = net_n + excluded.net_n,
       net_max = CASE WHEN excluded.net_max IS NULL THEN net_max WHEN net_max IS NULL OR excluded.net_max > net_max THEN excluded.net_max ELSE net_max END`);
+  // 묶음(법인·데이터센터·종류) 롤업 — 같은 값을 같은 규칙으로 더한다(최대는 장비 값 중 최대).
+  const cols = ['cpu', 'mem', 'disk', 'temp', 'power', 'rdy', 'lat', 'net'];
+  const grp = db.prepare(`
+    INSERT INTO metrics_group (res, bucket, corp_id, datacenter_id, type, cpu_sum, cpu_n, cpu_max, mem_sum, mem_n, mem_max, disk_sum, disk_n, disk_max,
+      up_n, down_n, unknown_n, temp_sum, temp_n, temp_max, power_sum, power_n, power_max, rdy_sum, rdy_n, rdy_max, lat_sum, lat_n, lat_max, net_sum, net_n, net_max)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (res, bucket, corp_id, datacenter_id, type) DO UPDATE SET
+      up_n = up_n + excluded.up_n, down_n = down_n + excluded.down_n, unknown_n = unknown_n + excluded.unknown_n,
+      ${cols.map((c) => `${c}_sum = ${c}_sum + excluded.${c}_sum, ${c}_n = ${c}_n + excluded.${c}_n,
+      ${c}_max = CASE WHEN excluded.${c}_max IS NULL THEN ${c}_max WHEN ${c}_max IS NULL OR excluded.${c}_max > ${c}_max THEN excluded.${c}_max ELSE ${c}_max END`).join(',\n      ')}`);
   const v = (x) => (x === null || x === undefined ? [0, 0, null] : [x, 1, x]);
-  return function add(deviceId, corpId, s, observedAtMs) {
+  // 묶음 값은 보고 하나 안에서 메모리로 먼저 합치고 flush() 때 묶음마다 한 번만 쓴다(장비마다 쓰면 보고가 느려진다).
+  // vals 자리: [cpu합,n,최대, mem…, disk…, up, down, unknown, temp…, power…, rdy…, lat…, net…] — 합·개수는 더하고 최대는 큰 값.
+  const MAX_AT = new Set([2, 5, 8, 14, 17, 20, 23, 26]);
+  const pending = new Map();
+  /** meta = { datacenterId, type } 를 주면 묶음 롤업에도 더한다(flush 를 불러야 써진다). */
+  function add(deviceId, corpId, s, observedAtMs, meta = null) {
     const sec = Math.floor(observedAtMs / 1000);
+    const vals = [...v(s.cpu), ...v(s.memory), ...v(s.disk),
+      s.state === 'up' ? 1 : 0, s.state === 'down' ? 1 : 0, s.state === 'up' || s.state === 'down' ? 0 : 1,
+      ...v(s.hardware?.maxTempC ?? null), ...v(s.hardware?.powerWatts ?? null),
+      ...v(s.perf?.cpuReadyPct ?? null), ...v(s.perf?.diskLatencyMs ?? null), ...v(s.perf?.netMbps ?? null)];
     for (const res of [RES_5M, RES_1H]) {
-      stmt.run(deviceId, res, Math.floor(sec / res) * res, corpId, ...v(s.cpu), ...v(s.memory), ...v(s.disk),
-        s.state === 'up' ? 1 : 0, s.state === 'down' ? 1 : 0, s.state === 'up' || s.state === 'down' ? 0 : 1,
-        ...v(s.hardware?.maxTempC ?? null), ...v(s.hardware?.powerWatts ?? null),
-        ...v(s.perf?.cpuReadyPct ?? null), ...v(s.perf?.diskLatencyMs ?? null), ...v(s.perf?.netMbps ?? null));
+      const bucket = Math.floor(sec / res) * res;
+      stmt.run(deviceId, res, bucket, corpId, ...vals);
+      if (!meta) continue;
+      const key = `${res}|${bucket}|${corpId}|${meta.datacenterId}|${meta.type}`;
+      const cur = pending.get(key);
+      if (!cur) { pending.set(key, { head: [res, bucket, corpId, meta.datacenterId, meta.type], vals: [...vals] }); continue; }
+      for (let i = 0; i < vals.length; i += 1) {
+        if (MAX_AT.has(i)) { if (vals[i] !== null && (cur.vals[i] === null || vals[i] > cur.vals[i])) cur.vals[i] = vals[i]; } else cur.vals[i] += vals[i];
+      }
     }
+  }
+  add.flush = () => {
+    for (const p of pending.values()) grp.run(...p.head, ...p.vals);
+    const n = pending.size;
+    pending.clear();
+    return n;
   };
+  return add;
 }
 
 const round1 = (x) => (x === null || x === undefined ? null : Math.round(x * 10) / 10);
@@ -155,6 +186,7 @@ export function pruneMetrics(db, at = Date.now()) {
   for (const res of [RES_5M, RES_1H]) {
     const cutoff = Math.floor((at - RETENTION_MS[res]) / 1000);
     n += db.prepare(`DELETE FROM metrics_rollup WHERE (device_id, res, bucket) IN (SELECT device_id, res, bucket FROM metrics_rollup WHERE res = ? AND bucket < ? LIMIT 5000)`).run(res, cutoff).changes;
+    n += db.prepare('DELETE FROM metrics_group WHERE (res, bucket, corp_id, datacenter_id, type) IN (SELECT res, bucket, corp_id, datacenter_id, type FROM metrics_group WHERE res = ? AND bucket < ? LIMIT 5000)').run(res, cutoff).changes;
   }
   return n;
 }

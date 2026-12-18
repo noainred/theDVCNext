@@ -1,8 +1,9 @@
 // 지표 추이 조회. 범위: readCorpOr404(범위 밖 법인 404) — 조회 전용이라 쓰기 판정은 없다.
 //   GET /api/corps/:corpId/metrics?range=24h&metric=cpu&datacenterId=&tags=   법인(또는 데이터센터·태그) 추이 + 상위 장비
 //   GET /api/corps/:corpId/devices/:id/metrics?range=24h               장비 추이
+//   GET /api/metrics/explore?metric=&by=&range=&agg=&corpId=&datacenterId=&type=&tags=&top=   지표 탐색(볼 수 있는 법인 안에서 묶어 보기)
 import express from 'express';
-import { requireAuth } from '../auth/access.js';
+import { requireAuth, readableCorpIds } from '../auth/access.js';
 import { readCorpOr404 } from './corps.js';
 import { policiesForCorp } from '../policy/store.js';
 import { monitoringFor } from '../policy/engine.js';
@@ -11,6 +12,8 @@ import { deviceBaseline } from '../insight/insights.js';
 import { wrap, bad, notFound, intId } from '../validate.js';
 import { toCsv } from '../csv.js';
 import { parseTagFilter, matchTags, colToTags } from '../tags.js';
+import { explore, parseBy, UNIT, MAX_SERIES } from '../metrics/explore.js';
+import { DEVICE_TYPES } from '../policy/engine.js';
 
 function specOf(q) {
   const range = q.range === undefined ? '24h' : String(q.range);
@@ -32,6 +35,40 @@ function withMonitoring(db, corpId, spec, out, deviceTags = null) {
 export function metricsRouter(db) {
   const r = express.Router();
   r.use(requireAuth);
+
+  /** 지표 탐색 — 법인·데이터센터·종류·태그 값(tag:키)·장비로 묶은 추이와 순위. 범위 밖 법인·데이터센터는 404. */
+  r.get('/metrics/explore', wrap((req, res) => {
+    const q = req.query;
+    const metric = q.metric === undefined || q.metric === '' ? 'cpu' : String(q.metric);
+    if (!UNIT[metric]) throw bad(`metric 은 ${Object.keys(UNIT).join(', ')} 중 하나입니다.`);
+    const by = parseBy(q.by === undefined || q.by === '' ? 'corp' : q.by);
+    if (!by) throw bad('by 는 corp·datacenter·type·device 또는 tag:<키> 입니다.');
+    const range = q.range === undefined || q.range === '' ? '24h' : String(q.range);
+    if (!RANGES[range]) throw bad(`range 는 ${Object.keys(RANGES).join(', ')} 중 하나입니다.`);
+    const agg = q.agg === undefined || q.agg === '' ? 'avg' : String(q.agg);
+    if (!['avg', 'max'].includes(agg)) throw bad('agg 는 avg 또는 max 입니다.');
+    let corpIds = readableCorpIds(req.user);
+    if (q.corpId !== undefined && q.corpId !== '') corpIds = [readCorpOr404(db, req.user, q.corpId).id];
+    let datacenterId = null;
+    if (q.datacenterId !== undefined && q.datacenterId !== '') {
+      datacenterId = intId(q.datacenterId, 'datacenterId');
+      const dc = db.prepare('SELECT corp_id FROM datacenters WHERE id = ?').get(datacenterId);
+      if (!dc || (corpIds !== null && !corpIds.includes(dc.corp_id))) throw notFound();
+      corpIds = [readCorpOr404(db, req.user, dc.corp_id).id];
+    }
+    if (corpIds === null) corpIds = db.prepare('SELECT id FROM corporations').all().map((c) => c.id);
+    let type = null;
+    if (q.type !== undefined && q.type !== '') { type = String(q.type); if (!DEVICE_TYPES.includes(type)) throw bad('type 이 올바르지 않습니다.'); }
+    const tf = parseTagFilter(q.tags);
+    if (tf.error) throw bad(tf.error);
+    const top = q.top === undefined || q.top === '' ? MAX_SERIES : Number(q.top);
+    if (!Number.isInteger(top) || top < 1 || top > MAX_SERIES) throw bad(`top 은 1~${MAX_SERIES} 입니다.`);
+    const out = explore(db, { metric, by, range, agg, corpIds, datacenterId, type, tagTerms: tf.terms, top });
+    if (out.tooWide) {
+      throw bad(`장비 ${out.tooWide.devices}대 × ${out.tooWide.buckets}칸은 한 번에 볼 수 있는 양(${out.tooWide.budget})을 넘습니다 — 법인·데이터센터·종류로 좁히거나 기간을 줄이세요(법인·데이터센터·종류별 보기는 장비 수와 무관합니다).`);
+    }
+    res.json(out);
+  }));
 
   r.get('/corps/:corpId/metrics', wrap((req, res) => {
     const c = readCorpOr404(db, req.user, req.params.corpId);

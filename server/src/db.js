@@ -152,6 +152,25 @@ CREATE TABLE IF NOT EXISTS metrics_rollup (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_metrics_corp ON metrics_rollup(corp_id, res, bucket);
 CREATE INDEX IF NOT EXISTS idx_metrics_prune ON metrics_rollup(res, bucket);
+-- 묶음 지표 롤업 — (법인 · 데이터센터 · 장비 종류) 단위로 미리 합쳐 둔다(지표 탐색의 법인·데이터센터·종류별 보기가 장비 수와 무관하게 빠르게).
+--   보고 때 metrics_rollup 과 같이 쌓는다(그때의 데이터센터·종류 기준 — 장비가 옮겨 가도 과거 칸은 그대로). 이 표를 만들기 전 기록은 없다.
+CREATE TABLE IF NOT EXISTS metrics_group (
+  res INTEGER NOT NULL,
+  bucket INTEGER NOT NULL,
+  corp_id INTEGER NOT NULL,
+  datacenter_id INTEGER NOT NULL,
+  type TEXT NOT NULL,
+  cpu_sum REAL NOT NULL DEFAULT 0, cpu_n INTEGER NOT NULL DEFAULT 0, cpu_max REAL,
+  mem_sum REAL NOT NULL DEFAULT 0, mem_n INTEGER NOT NULL DEFAULT 0, mem_max REAL,
+  disk_sum REAL NOT NULL DEFAULT 0, disk_n INTEGER NOT NULL DEFAULT 0, disk_max REAL,
+  up_n INTEGER NOT NULL DEFAULT 0, down_n INTEGER NOT NULL DEFAULT 0, unknown_n INTEGER NOT NULL DEFAULT 0,
+  temp_sum REAL NOT NULL DEFAULT 0, temp_n INTEGER NOT NULL DEFAULT 0, temp_max REAL,
+  power_sum REAL NOT NULL DEFAULT 0, power_n INTEGER NOT NULL DEFAULT 0, power_max REAL,
+  rdy_sum REAL NOT NULL DEFAULT 0, rdy_n INTEGER NOT NULL DEFAULT 0, rdy_max REAL,
+  lat_sum REAL NOT NULL DEFAULT 0, lat_n INTEGER NOT NULL DEFAULT 0, lat_max REAL,
+  net_sum REAL NOT NULL DEFAULT 0, net_n INTEGER NOT NULL DEFAULT 0, net_max REAL,
+  PRIMARY KEY (res, bucket, corp_id, datacenter_id, type)
+) WITHOUT ROWID;
 -- 서버 하드웨어(Redfish) 최신값 — 장비별 하나. data 는 정제된 JSON(부속 목록 포함).
 CREATE TABLE IF NOT EXISTS device_hardware (
   device_id INTEGER PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,

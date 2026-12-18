@@ -327,3 +327,10 @@ button.chip.on { background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; }
 .cl-hosts h4 { margin: 0 0 6px; font-size: 13px; }
 .sub-h { margin: 12px 0 6px; font-size: 13px; } .card .sub-h:first-child { margin-top: 0; }
 .daily-preview { white-space: pre-wrap; word-break: break-word; background: #f8fafc; border: 1px solid #eef2f6; border-radius: 6px; padding: 10px; font-size: 13px; margin: 0 0 8px; }
+/* 지표 탐색 */
+.explore-bar { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+.explore-bar + .explore-bar { margin-top: 10px; }
+.explore-bar label { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: #475467; }
+.explore-bar .inline-form { display: inline-flex; gap: 6px; align-items: center; min-width: 0; }
+.explore-bar .inline-form input { min-width: 0; }
+.dot-sq { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
