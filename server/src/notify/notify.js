@@ -176,17 +176,24 @@ function tagMatcher(c) {
  */
 function matchingChannels(db, corpId, kind, phase, tags = null) {
   const rows = db.prepare('SELECT * FROM notify_channels WHERE enabled = 1').all();
-  return rows.filter((c) => {
-    const tm = tagMatcher(c);
-    if (tm && (tags === null || !tm(tags))) return false;
-    if (phase === 'open' && !c.on_open) return false;
-    if (phase === 'close' && !c.on_close) return false;
-    let kinds = [];
-    try { kinds = JSON.parse(c.kinds); } catch { kinds = []; }
-    const want = Array.isArray(kind) ? kind : [kind];
-    if (kinds.length && !want.some((k) => kinds.includes(k))) return false;
-    return c.target_all || !!db.prepare('SELECT 1 FROM notify_targets WHERE channel_id = ? AND corp_id = ?').get(c.id, corpId);
-  });
+  return rows.filter((c) => channelMismatch(db, c, corpId, kind, phase, tags) === null);
+}
+
+/**
+ * 채널이 이 알림을 받지 않는 이유(한국어) — 받으면 null. 발송(matchingChannels)과 경로 미리보기가 같은 판정을 쓴다.
+ * 켜짐 여부는 보지 않는다(부르는 쪽이 따로 본다).
+ */
+export function channelMismatch(db, c, corpId, kind, phase, tags = null) {
+  const tm = tagMatcher(c);
+  if (tm && (tags === null || !tm(tags))) return `태그 범위(${c.tag_filter}) 밖`;
+  if (phase === 'open' && !c.on_open) return '발생 알림을 끔';
+  if (phase === 'close' && !c.on_close) return '복구 알림을 끔';
+  let kinds = [];
+  try { kinds = JSON.parse(c.kinds); } catch { kinds = []; }
+  const want = Array.isArray(kind) ? kind : [kind];
+  if (kinds.length && !want.some((k) => kinds.includes(k))) return '이 이벤트 종류를 받지 않음';
+  if (!c.target_all && !db.prepare('SELECT 1 FROM notify_targets WHERE channel_id = ? AND corp_id = ?').get(c.id, corpId)) return '대상 법인이 아님';
+  return null;
 }
 
 /**

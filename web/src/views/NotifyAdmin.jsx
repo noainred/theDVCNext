@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { get, post, put, patch, del, fmtTime } from '../api.js';
 import Table from '../components/Table.jsx';
 import { ErrorBox, Card, Field } from '../components/ui.jsx';
@@ -128,6 +128,7 @@ export default function NotifyAdmin({ corps, canEdit }) {
           ]}
         />
       </Card>
+      <RoutePreview />
       <PortalSettings canEdit={canEdit} />
       <FlapSettings canEdit={canEdit} />
       <Card title="최근 발송" actions={<button onClick={load}>새로고침</button>}>
@@ -179,6 +180,85 @@ function FlapSettings({ canEdit }) {
         </div>
       ) : (
         <p style={{ marginBottom: 0 }}>{v.flapCount ? <>지금: <b>{v.flapWindowMin}분 안에 {v.flapCount}번</b> 열리면 플래핑으로 봅니다.</> : <b>꺼짐</b>}</p>
+      )}
+    </Card>
+  );
+}
+
+const DEVICE_KINDS = KINDS.filter(([k]) => !['slo', 'policy', 'agent'].includes(k));
+
+/** 알림 경로 시험 — 장비·이벤트 종류를 고르면 지금 열릴 때 받을 채널과 못 받는 이유를 보여 준다(보내지 않음). */
+function RoutePreview() {
+  const [q, setQ] = useState('');
+  const [found, setFound] = useState([]);
+  const [dev, setDev] = useState(null);
+  const [kind, setKind] = useState('down');
+  const [phase, setPhase] = useState('open');
+  const [r, setR] = useState(null);
+  const [error, setError] = useState(null);
+  const seq = useRef(0);
+  const run = useRef(0);
+  useEffect(() => {
+    const my = (seq.current += 1);
+    if (q.trim().length < 2) { setFound([]); return undefined; }
+    const h = setTimeout(() => get(`/api/search?q=${encodeURIComponent(q.trim())}`).then((x) => { if (my === seq.current) setFound(x.devices); }, () => {}), 200);
+    return () => clearTimeout(h);
+  }, [q]);
+  useEffect(() => {
+    if (!dev) { setR(null); return; }
+    const my = (run.current += 1);
+    setError(null);
+    get(`/api/notify/route-preview?deviceId=${dev.id}&kind=${encodeURIComponent(kind)}&phase=${phase}`)
+      .then((x) => { if (my === run.current) setR(x); }, (e) => { if (my === run.current) { setR(null); setError(e); } });
+  }, [dev, kind, phase]);
+  const receiving = r ? r.channels.filter((c) => c.receives) : [];
+  return (
+    <Card title="알림 경로 시험">
+      <p className="muted" style={{ marginTop: 0 }}>장비와 이벤트 종류를 고르면, 지금 그 이벤트가 열리거나 닫힐 때 어느 채널이 받는지와 받지 않는 이유를 보여 줍니다. 실제로 보내지는 않습니다.</p>
+      <div className="form">
+        <Field label="장비">
+          {dev ? (
+            <span className="chip saved">{dev.name} <span className="muted">{dev.corpCode}</span>
+              <button type="button" className="linkish" aria-label="장비 다시 고르기" onClick={() => { setDev(null); setQ(''); }}>×</button>
+            </span>
+          ) : <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="장비 이름·주소로 찾기 (2자 이상)" aria-label="장비 찾기" />}
+        </Field>
+        <Field label="이벤트 종류">
+          <select value={kind} onChange={(e) => setKind(e.target.value)}>{DEVICE_KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+        </Field>
+        <Field label="단계">
+          <select value={phase} onChange={(e) => setPhase(e.target.value)}><option value="open">발생</option><option value="close">복구</option></select>
+        </Field>
+      </div>
+      {!dev && found.length > 0 && (
+        <div className="pick-results">
+          {found.map((d) => (
+            <button type="button" key={d.id} onClick={() => { setDev({ id: d.id, name: d.name, corpCode: d.corpCode }); setFound([]); }}>
+              <b className="qs-m">{d.name}</b><span className="qs-s muted">{d.corpCode} · {d.dcCode} · {d.mgmtAddress}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      <ErrorBox error={error} />
+      {r && (
+        <div style={{ marginTop: 10 }}>
+          <p style={{ margin: '0 0 8px' }}>
+            {r.blocked === 'muted' && <><span className="badge">무음</span> 점검 중이라 기록만 하고 보내지 않습니다{r.mute.reason ? ` — ${r.mute.reason}` : ''}{r.mute.until ? ` (${fmtTime(r.mute.until)}까지)` : ''}.</>}
+            {r.blocked === 'suppressed' && <><span className="badge">상위 장애</span> 상위 장비 {r.suppressedBy.deviceName} 가 장애 중이라 기록만 하고 보내지 않습니다.</>}
+            {!r.blocked && (r.sendCount ? <><b>{r.sendCount}개 채널</b>이 받습니다: {receiving.map((c) => c.name).join(', ')}</> : <><span className="badge warn">받는 채널 없음</span> 이 이벤트는 어느 채널로도 가지 않습니다{r.channels.length ? '' : ' — 알림 채널이 아직 없습니다'}.</>)}
+            {r.oncall && <span className="muted"> · 지금 당번 {r.oncall.username}{r.oncall.autoAssign ? '(새 사건이면 담당자로 지정)' : ''}</span>}
+          </p>
+          {r.channels.length > 0 && <Table
+            rows={r.channels}
+            columns={[
+              { key: 'name', title: '채널', render: (c) => <>{c.name} <span className="muted small">{c.format}</span></> },
+              { key: 'receives', title: '받음', sort: (c) => (c.receives ? 0 : 1), render: (c) => (c.receives ? <span className="badge good">받음</span> : <span className="badge">안 받음</span>) },
+              { key: 'reason', title: '이유·참고', render: (c) => (c.receives
+                ? [c.grouped ? '사건으로 묶일 수 있음(첫 알림·확대·복구만)' : '', c.escalateMin ? `확인 없으면 ${c.escalateMin}분 뒤 재알림` : '', c.ratePerMin ? `분당 ${c.ratePerMin}건 넘으면 묶음` : ''].filter(Boolean).join(' · ') || '—'
+                : c.reason) },
+            ]}
+          />}
+        </div>
       )}
     </Card>
   );
