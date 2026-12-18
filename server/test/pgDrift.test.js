@@ -91,6 +91,7 @@ test('가상화 화면·물리 서버·전체 볼 것 — 보고한 포트그룹
     assert.equal(await post('vms', { vcenter: 'kr-vc-01', vms: [
       { key: 'u-1', name: 'app-01', power: 'on', host: 'esx-a', networks: ['App'] },
       { key: 'u-2', name: 'app-02', power: 'on', host: 'esx-b', networks: ['App'] },
+      { key: 'u-3', name: 'db-01', power: 'on', host: 'esx-c', networks: ['Db'] },
     ] }), 200);
     const v = (await t.call(tok.krview, 'GET', `/api/compute/vcenters/${vc}`)).body;
     const c = v.clusters.find((x) => x.name === 'prod');
@@ -99,7 +100,7 @@ test('가상화 화면·물리 서버·전체 볼 것 — 보고한 포트그룹
     assert.deepEqual(v.checks.filter((k) => k.kind === 'pgdrift').map((k) => [k.level, k.host, k.deviceId]), [['warn', 'esx-c', ids['esx-c']]]);
     assert.ok((await t.call(tok.krview, 'GET', '/api/compute/checks')).body.items.some((k) => k.kind === 'pgdrift'));
     // 네트워크 칸 — 표준 포트그룹이면 VLAN
-    assert.deepEqual(v.networks.list.map((x) => [x.name, x.vlans]), [['App', [110]]]);
+    assert.deepEqual(v.networks.list.map((x) => [x.name, x.vlans]), [['App', [110]], ['Db', null]]); // Db 는 호스트 포트그룹에 없음(분산 포트그룹 등) — VLAN 모름
     // 물리 서버 — 이 호스트가 걸린 항목·살펴볼 것, 포트그룹 목록
     const d = (await t.call(tok.krview, 'GET', `/api/compute/servers/${ids['esx-c']}`)).body;
     assert.deepEqual(d.host.netDrift.map((x) => [x.type, x.name, x.level]), [['missing', 'App', 'warn']]);
@@ -107,5 +108,29 @@ test('가상화 화면·물리 서버·전체 볼 것 — 보고한 포트그룹
     assert.deepEqual(d.host.nics.portgroups.map((x) => x.name), ['VM Network']);
     assert.deepEqual((await t.call(tok.krview, 'GET', `/api/compute/servers/${ids['esx-a']}`)).body.host.netDrift, []);
     assert.equal((await t.call(tok.usadmin, 'GET', `/api/compute/servers/${ids['esx-c']}`)).status, 404);
+
+    // 질문 — '네트워크 구성 다른 클러스터'·'포트그룹 빠진 호스트'·'VLAN 다른 호스트'·범위
+    const ask = async (tk, qq) => (await t.call(tk, 'POST', '/api/ask', { q: qq })).body;
+    let a = await ask(tok.krview, '네트워크 구성 다른 클러스터');
+    assert.deepEqual([a.topic, a.total, a.driftType, a.driftClusters, a.driftCounts, a.unknown], ['netdrift', 1, null, 1, { warn: 1, info: 0 }, []]);
+    assert.deepEqual([a.rows[0].cluster, a.rows[0].type, a.rows[0].name, a.rows[0].hosts, a.rows[0].vms, a.rows[0].corpCode], ['prod', 'missing', 'App', ['esx-c'], 2, 'KR']);
+    a = await ask(tok.krview, '포트그룹 빠진 호스트');
+    assert.deepEqual([a.topic, a.driftType, a.total], ['netdrift', 'missing', 1]);
+    assert.deepEqual([(await ask(tok.krview, 'VLAN 다른 호스트')).total, (await ask(tok.krview, '분산 스위치 빠진 호스트')).total], [0, 0]);
+    assert.equal((await ask(tok.krview, '포트그룹 빠진 호스트 esx-a')).total, 0); // 이름 조각 — 어긋난 호스트·클러스터·포트그룹
+    assert.equal((await ask(tok.krview, '포트그룹 빠진 호스트 esx-c')).total, 1);
+    assert.equal((await ask(tok.usadmin, '네트워크 구성 다른 클러스터')).total, 0);
+    // VM 네트워크 — 포트그룹 이름 조각(VM 이름이 아니라), 네트워크 없는 VM
+    a = await ask(tok.krview, '포트그룹 app VM');
+    assert.deepEqual([a.topic, a.vmNet, a.rows.map((r) => r.name).sort(), a.unknown], ['vms', true, ['app-01', 'app-02'], []]);
+    assert.equal((await ask(tok.krview, '포트그룹 app-01')).total, 0); // VM 이름은 네트워크 이름이 아님
+    await post('vms', { vcenter: 'kr-vc-01', vms: [
+      { key: 'u-1', name: 'app-01', power: 'on', host: 'esx-a', networks: ['App'] },
+      { key: 'u-2', name: 'app-02', power: 'on', host: 'esx-b', networks: [] },
+    ] });
+    a = await ask(tok.krview, '네트워크 없는 VM');
+    assert.deepEqual([a.topic, a.vmNoNet, a.rows.map((r) => r.name)], ['vms', true, ['app-02']]);
+    a = await ask(tok.krview, '네트워크 바뀐 VM');
+    assert.deepEqual([a.topic, a.rows.map((r) => [r.name, r.kind])], ['vmchanges', [['app-02', 'network']]]);
   } finally { await t.close(); }
 });

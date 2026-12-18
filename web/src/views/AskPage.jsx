@@ -25,7 +25,7 @@ import { batchBadge, dueText, SvcChips } from '../components/RefreshPlan.jsx';
 
 const EXAMPLES = [
   'CPU 80% 넘는 ESXi 몇 대?', '보고 끊긴 장비', '어제 장애 이벤트', '열린 사건', '메모리 상위 10',
-  '디스크 가득 찰 장비', '평소와 다른 장비', '정책 위반 서버', 'env:prod 장애 장비', '인증서 만료 임박', '보증·EOL 임박 장비', '최근 30일 구성 변경', '버전 기준 미달 ESXi', 'SLO 어때', '스토리지 용량', 'err-disabled 포트', '서비스 점검 실패', '스냅숏 오래된 VM', 'Tools 꺼진 VM', 'N+1 부족 클러스터', '쏠린 클러스터', '여유가 바닥날 클러스터', '가득 찰 데이터스토어', '오래된 유지보수 모드 호스트', '확인 안 된 vCenter 경보', '문제 있는 서비스', '여유 호스트', '서비스 SLO', '어제 옮긴 VM', '과하게 잡힌 VM', '4 vCPU 16GB VM 10대 놓을 곳', 'SSH 켜진 호스트', '지원 끝난 OS VM', 'vCenter 백업', '교체할 서버', '업링크 끊긴 호스트',
+  '디스크 가득 찰 장비', '평소와 다른 장비', '정책 위반 서버', 'env:prod 장애 장비', '인증서 만료 임박', '보증·EOL 임박 장비', '최근 30일 구성 변경', '버전 기준 미달 ESXi', 'SLO 어때', '스토리지 용량', 'err-disabled 포트', '서비스 점검 실패', '스냅숏 오래된 VM', 'Tools 꺼진 VM', 'N+1 부족 클러스터', '쏠린 클러스터', '여유가 바닥날 클러스터', '가득 찰 데이터스토어', '오래된 유지보수 모드 호스트', '확인 안 된 vCenter 경보', '문제 있는 서비스', '여유 호스트', '서비스 SLO', '어제 옮긴 VM', '과하게 잡힌 VM', '4 vCPU 16GB VM 10대 놓을 곳', 'SSH 켜진 호스트', '지원 끝난 OS VM', 'vCenter 백업', '교체할 서버', '업링크 끊긴 호스트', '네트워크 구성 다른 클러스터', '네트워크 없는 VM',
 ];
 const pct = (v) => (v === null || v === undefined ? '—' : `${Math.round(v * 10) / 10}%`);
 const num = (v, u) => (v === null || v === undefined ? '—' : `${Math.round(v)}${u}`);
@@ -74,6 +74,20 @@ function ApplianceRows({ rows }) {
 }
 // ESXi 물리 NIC 업링크(질문 '업링크 끊긴 호스트'·'NIC 속도 다른 호스트') — 나쁜 것 먼저. 호스트를 누르면 물리 서버 화면(물리 NIC · 업링크 카드)
 const NIC_TONE = { bad: ['bad', '문제'], warn: ['warn', '주의'], info: ['', '참고'] };
+// 호스트끼리 다른 네트워크 구성(질문 '네트워크 구성 다른 클러스터'·'포트그룹 빠진 호스트'·'VLAN 다른 호스트') — 주의 먼저. 클러스터를 누르면 그 vCenter 가상화 화면
+const DRIFT_TYPE = { missing: '포트그룹 일부에만', vlan: 'VLAN 다름', dvs: '분산 스위치 빠짐' };
+function DriftRows({ rows }) {
+  return (
+    <Table rows={rows} rowKey={(r) => `${r.vcenterId}|${r.cluster}|${r.type}|${r.name}`} limit={50} empty="조건에 맞는 것이 없습니다." columns={[
+      { key: 'level', title: '수준', sort: (r) => (r.level === 'warn' ? 0 : 1), render: (r) => <span className={`badge ${r.level === 'warn' ? 'warn' : ''}`}>{r.level === 'warn' ? '주의' : '참고'}</span> },
+      { key: 'cluster', title: '클러스터', sort: (r) => `${r.corpCode}${r.cluster}`, render: (r) => <><a href={`#/compute/virtual?vc=${r.vcenterId}`}>{r.cluster}</a><div className="muted small">{r.corpCode} · {r.dc} · {r.vcenter}</div></> },
+      { key: 'type', title: '항목', sort: (r) => DRIFT_TYPE[r.type], render: (r) => <>{DRIFT_TYPE[r.type]} <b>{r.name}</b></> },
+      { key: 'vms', title: '쓰는 켜진 VM', sort: (r) => r.vms, render: (r) => (r.vms === null ? '—' : r.vms) },
+      { key: 'text', title: '내용', render: (r) => <div className="td-wrap">{r.text}</div> },
+    ]} />
+  );
+}
+
 function NicRows({ rows }) {
   return (
     <Table rows={rows} rowKey={(r) => r.deviceId} limit={50} empty="조건에 맞는 호스트가 없습니다." columns={[
@@ -152,7 +166,7 @@ function VmRows({ rows, flags }) {
       { key: 'power', title: '전원', render: (r) => (r.power ? <span className={`badge ${VM_POWER[r.power][1]}`}>{VM_POWER[r.power][0]}</span> : '—') },
       { key: 'host', title: '호스트', render: (r) => (r.hostId ? <a href={`#/corps/${r.corpId}/devices/${r.hostId}`}>{r.host}</a> : r.host || '—') },
       { key: 'vcenterName', title: 'vCenter', render: (r) => <a href={`#/corps/${r.corpId}/devices/${r.vcenterId}`}>{r.vcenterName}</a> },
-      { key: 'ip', title: 'IP', render: (r) => r.ip || '—' },
+      { key: 'ip', title: 'IP · 네트워크', sort: (r) => r.ip || null, render: (r) => <>{r.ip || '—'}{r.networks?.length > 0 && <div className="muted small">{r.networks.join(', ')}</div>}</> },
       { key: 'flags', title: '점검', sort: (r) => r.flags.length || null, render: (r) => (r.flags.length ? r.flags.map((f) => flags[f] || f).join(' · ') : '—') },
     ]} />
   );
@@ -275,7 +289,7 @@ export default function AskPage({ q }) {
   return (
     <>
       <div className="head"><div><h2>질문</h2>
-      <p className="sub muted">포탈 안에서 규칙으로 해석합니다(외부로 보내지 않음). 법인·데이터센터 코드, 장비 종류, 상태(장애·보고 끊김·임계 초과·하드웨어 이상), 지표 조건(CPU 80% 이상), 태그(env:prod), 기간(오늘·어제·지난 3시간), 개수·상위 N, 주제(인증서·보증·EOL·구성 변경·버전 기준 미달·SLO·스토리지 용량·스위치 포트·서비스 점검·가상 머신·데이터스토어·클러스터 N+1·과할당·쏠림·여유가 바닥날 때·유지보수 모드 호스트·vCenter 경보·서비스·서비스 SLO·여유 호스트·VM 변경·VM 크기 맞추기·VM 놓을 곳·ESXi 보안 구성(SSH·Shell·NTP)·지원 끝난 게스트 OS·vCenter 어플라이언스·파일 백업·서버 교체 계획·물리 NIC 업링크)를 알아듣습니다.</p></div></div>
+      <p className="sub muted">포탈 안에서 규칙으로 해석합니다(외부로 보내지 않음). 법인·데이터센터 코드, 장비 종류, 상태(장애·보고 끊김·임계 초과·하드웨어 이상), 지표 조건(CPU 80% 이상), 태그(env:prod), 기간(오늘·어제·지난 3시간), 개수·상위 N, 주제(인증서·보증·EOL·구성 변경·버전 기준 미달·SLO·스토리지 용량·스위치 포트·서비스 점검·가상 머신·데이터스토어·클러스터 N+1·과할당·쏠림·여유가 바닥날 때·유지보수 모드 호스트·vCenter 경보·서비스·서비스 SLO·여유 호스트·VM 변경·VM 크기 맞추기·VM 놓을 곳·ESXi 보안 구성(SSH·Shell·NTP)·지원 끝난 게스트 OS·vCenter 어플라이언스·파일 백업·서버 교체 계획·물리 NIC 업링크·호스트끼리 다른 네트워크 구성·VM 네트워크(포트그룹))를 알아듣습니다.</p></div></div>
       <div className="asklarge"><AskBox initial={q} /></div>
       <div className="chips ask-examples">{EXAMPLES.map((x) => <a key={x} className="chip" href={`#/ask?q=${encodeURIComponent(x)}`}>{x}</a>)}</div>
       <ErrorBox error={error} />
@@ -321,6 +335,16 @@ export default function AskPage({ q }) {
                   <p className="muted small">보안 구성을 읽은 ESXi 호스트 {d.secKnown}대 기준입니다(엣지 0.13.0 이상, 30분마다). SSH·ESXi Shell 을 켠 지 24시간 안이면 작업 중으로 보고 참고로 둡니다.
                     잠금 모드는 점검하지 않고 값만 봅니다(물리 서버 화면). 클러스터 안 NTP 서버 설정이 갈린 것은 <a href="#/compute/virtual">가상화</a> 화면 ‘볼 것’ 에 있습니다.</p>
                 </>
+              )}
+              {d.topic === 'netdrift' && (
+                <>
+                  {d.rows.length > 0 && <DriftRows rows={d.rows} />}
+                  <p className="muted small">같은 클러스터에서 포트그룹을 받은 ESXi 호스트 2대 이상끼리 비교했습니다(클러스터 {d.driftClusters}곳 · 엣지 0.18.0 이상, 10분마다) — 주의 {d.driftCounts.warn} · 참고 {d.driftCounts.info}.
+                    표준 포트그룹이 일부 호스트에만 있거나 VLAN 이 다르면, 그 이름을 쓰는 켜진 VM 이 있을 때 주의(옮기거나 HA 로 다시 켤 때 실패하거나 다른 VLAN 에 붙음), 없으면 참고입니다. 분산 스위치는 연결 여부만 봅니다.</p>
+                </>
+              )}
+              {d.topic === 'vms' && (d.vmNet || d.vmNoNet) && (
+                <p className="muted small">{d.vmNoNet ? '켜져 있는데 붙은 네트워크(vNIC 연결)가 없는 VM 입니다.' : '이름 조각이 붙은 네트워크(포트그룹) 이름에 들어 있는 VM 입니다.'} 네트워크는 엣지 0.17.0 이상이 VM 목록에 함께 보냅니다 — 그 전 VM 은 빠집니다.</p>
               )}
               {d.topic === 'nics' && (
                 <>

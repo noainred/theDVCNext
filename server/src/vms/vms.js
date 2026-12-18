@@ -195,6 +195,9 @@ export function listVms(db, scope, filter, limit, at) {
   }
   // 네트워크(포트그룹) 이름이 정확히 같은 VM — 가상화 화면 네트워크 칸·VM 화면에서
   if (filter.net) { where.push('m.nets IS NOT NULL AND EXISTS (SELECT 1 FROM json_each(m.nets) WHERE value = ?)'); args.push(filter.net); }
+  // 네트워크 이름 조각(질문 '포트그룹 db VM') · 켜졌는데 붙은 네트워크가 없음(질문 '네트워크 없는 VM')
+  if (filter.netLike) { where.push("m.nets IS NOT NULL AND m.nets LIKE ? ESCAPE '\\'"); args.push(`%${filter.netLike.replace(/[\\%_]/g, (c) => `\\${c}`)}%`); }
+  if (filter.noNet) where.push("m.nets = '[]' AND m.power = 'on'");
   if (filter.power) { where.push('m.power = ?'); args.push(filter.power); }
   const FROM = 'FROM vms m JOIN devices v ON v.id = m.vcenter_id JOIN corporations c ON c.id = m.corp_id LEFT JOIN datacenters d ON d.id = v.datacenter_id';
   // 범위 안 게스트 OS 이름(수십 가지)을 한 번 판정 — 수명 항목의 SQL 조건과 요약 수가 같은 판정을 쓴다.
