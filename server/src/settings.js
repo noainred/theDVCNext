@@ -23,16 +23,23 @@ export function getSecurity(db) {
 }
 
 // 플래핑 — 같은 장비·같은 종류의 이벤트가 window 분 안에 count 번 열리면 그 뒤로는 알림을 한 번만 보내고 멈춘다. count 0 = 끔.
-export const DEFAULT_ALERTING = Object.freeze({ flapCount: 4, flapWindowMin: 60 });
+// vCenter 유지보수 모드 — vcMaintMute 면 유지보수 모드인 ESXi 호스트의 알림을 보내지 않는다(이벤트는 남긴다).
+//   maintLongDays 일 넘게 유지보수 모드인 호스트는 '오래됨' 으로 용량 화면·아침 요약에 보인다.
+export const DEFAULT_ALERTING = Object.freeze({ flapCount: 4, flapWindowMin: 60, vcMaintMute: true, maintLongDays: 3 });
+const okFlapCount = (c) => Number.isInteger(c) && (c === 0 || (c >= 3 && c <= 20));
+const okFlapWindow = (w) => Number.isInteger(w) && w >= 10 && w <= 1440;
+const okLongDays = (d) => Number.isInteger(d) && d >= 1 && d <= 90;
 export function getAlerting(db) {
   const row = db.prepare("SELECT value FROM settings WHERE key = 'alerting'").get();
   if (!row) return { ...DEFAULT_ALERTING };
   try {
     const v = JSON.parse(row.value);
-    const c = Number(v.flapCount); const w = Number(v.flapWindowMin);
+    const c = Number(v.flapCount); const w = Number(v.flapWindowMin); const d = Number(v.maintLongDays);
     return {
-      flapCount: Number.isInteger(c) && (c === 0 || (c >= 3 && c <= 20)) ? c : DEFAULT_ALERTING.flapCount,
-      flapWindowMin: Number.isInteger(w) && w >= 10 && w <= 1440 ? w : DEFAULT_ALERTING.flapWindowMin,
+      flapCount: okFlapCount(c) ? c : DEFAULT_ALERTING.flapCount,
+      flapWindowMin: okFlapWindow(w) ? w : DEFAULT_ALERTING.flapWindowMin,
+      vcMaintMute: typeof v.vcMaintMute === 'boolean' ? v.vcMaintMute : DEFAULT_ALERTING.vcMaintMute,
+      maintLongDays: okLongDays(d) ? d : DEFAULT_ALERTING.maintLongDays,
     };
   } catch {
     console.error('[settings] alerting 값을 읽지 못해 기본값을 씁니다.');
@@ -66,11 +73,14 @@ export function settingsRouter(db) {
     res.json(value);
   }));
   r.get('/settings/alerting', requireCentral, (_req, res) => res.json({ ...getAlerting(db), defaults: DEFAULT_ALERTING }));
+  // 보낸 칸만 바꾼다(나머지는 지금 값 유지) — 플래핑 카드와 유지보수 모드 카드가 따로 저장한다.
   r.put('/settings/alerting', requireCentralAdmin, wrap((req, res) => {
-    const c = req.body?.flapCount; const w = req.body?.flapWindowMin;
-    if (!Number.isInteger(c) || !(c === 0 || (c >= 3 && c <= 20))) throw bad('플래핑 횟수는 0(끔) 또는 3~20 입니다.');
-    if (!Number.isInteger(w) || w < 10 || w > 1440) throw bad('플래핑 판정 시간은 10~1440분입니다.');
-    const value = { flapCount: c, flapWindowMin: w };
+    const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    const value = getAlerting(db);
+    if (b.flapCount !== undefined) { if (!okFlapCount(b.flapCount)) throw bad('플래핑 횟수는 0(끔) 또는 3~20 입니다.'); value.flapCount = b.flapCount; }
+    if (b.flapWindowMin !== undefined) { if (!okFlapWindow(b.flapWindowMin)) throw bad('플래핑 판정 시간은 10~1440분입니다.'); value.flapWindowMin = b.flapWindowMin; }
+    if (b.vcMaintMute !== undefined) { if (typeof b.vcMaintMute !== 'boolean') throw bad('vcMaintMute 는 참/거짓입니다.'); value.vcMaintMute = b.vcMaintMute; }
+    if (b.maintLongDays !== undefined) { if (!okLongDays(b.maintLongDays)) throw bad('유지보수 모드 오래됨 기준은 1~90일입니다.'); value.maintLongDays = b.maintLongDays; }
     db.prepare(
       `INSERT INTO settings (key, value, updated_at, updated_by) VALUES ('alerting', ?, ?, ?)
        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,

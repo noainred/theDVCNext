@@ -129,8 +129,8 @@ function CapacityCard() {
   useEffect(() => { get('/api/capacity/summary').then(setD, () => setD(null)); }, []);
   if (!d) return null;
   const t = d.totals;
-  if (!t.clusters.total && !t.datastores.total && !t.storage.total && !t.forecasts.soon) return null;
-  const chips = capacityChips(t, d.soonDays);
+  if (!t.clusters.total && !t.datastores.total && !t.storage.total && !t.forecasts.soon && !t.maint.hosts) return null;
+  const chips = capacityChips(t, d.soonDays, d.maintLongDays);
   const bad = chips.filter(([, v]) => v);
   return (
     <Card title={bad.length ? `용량 — 살펴볼 것 ${bad.reduce((a, [, v]) => a + v, 0)}건` : '용량 — 문제 없음'} actions={<a className="btn" href="#/capacity">용량 보기</a>}>

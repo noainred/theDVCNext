@@ -39,7 +39,8 @@ export function dailyBriefing(db, corps, at = Date.now()) {
     WHERE ended_at IS NULL AND muted = 0 AND suppressed_by IS NULL AND corp_id IN (SELECT value FROM json_each(?)) GROUP BY kind ORDER BY n DESC`).all(ids);
   const opened = db.prepare('SELECT COUNT(*) AS n FROM events WHERE started_at >= ? AND muted = 0 AND corp_id IN (SELECT value FROM json_each(?))').get(at - DAY, ids).n;
   const closed = db.prepare('SELECT COUNT(*) AS n FROM events WHERE ended_at >= ? AND muted = 0 AND corp_id IN (SELECT value FROM json_each(?))').get(at - DAY, ids).n;
-  const cap = capacitySummary(db, corps, at).totals;
+  const capAll = capacitySummary(db, corps, at);
+  const cap = capAll.totals;
   const schedule = { downtime: 0, oncall: 0, cert: 0, lifecycle: 0 };
   const oncall = [];
   for (const c of corps) {
@@ -55,7 +56,8 @@ export function dailyBriefing(db, corps, at = Date.now()) {
     incidents: { open: inc.n, unassigned: inc.unassigned || 0 },
     events: { open: byKind.reduce((a, r) => a + r.n, 0), unacked: byKind.reduce((a, r) => a + (r.unacked || 0), 0), byKind: byKind.map((r) => ({ kind: r.kind, n: r.n })) },
     last24h: { opened, closed },
-    capacity: { clusterOver: cap.clusters.over, clusterTight: cap.clusters.tight, datastoreHot: cap.datastores.hot, datastoreInaccessible: cap.datastores.inaccessible, soon: cap.datastores.soon + cap.forecasts.soon },
+    capacity: { clusterOver: cap.clusters.over, clusterTight: cap.clusters.tight, datastoreHot: cap.datastores.hot, datastoreInaccessible: cap.datastores.inaccessible, soon: cap.datastores.soon + cap.forecasts.soon,
+      maintLong: cap.maint.long, maintLongDays: capAll.maintLongDays },
     schedule, oncall,
   };
 }
@@ -64,7 +66,8 @@ export function dailyBriefing(db, corps, at = Date.now()) {
 export function buildDailyPayload(format, b, date) {
   const kinds = b.events.byKind.slice(0, 5).map((k) => `${KIND_LABEL[k.kind] || k.kind} ${k.n}`).join(' · ');
   const capParts = [b.capacity.clusterOver && `N+1 부족 ${b.capacity.clusterOver}`, b.capacity.clusterTight && `빠듯 ${b.capacity.clusterTight}`,
-    b.capacity.datastoreHot && `데이터스토어 85%+ ${b.capacity.datastoreHot}`, b.capacity.datastoreInaccessible && `접근 불가 ${b.capacity.datastoreInaccessible}`, b.capacity.soon && `30일 안 가득 참 ${b.capacity.soon}`].filter(Boolean);
+    b.capacity.datastoreHot && `데이터스토어 85%+ ${b.capacity.datastoreHot}`, b.capacity.datastoreInaccessible && `접근 불가 ${b.capacity.datastoreInaccessible}`, b.capacity.soon && `30일 안 가득 참 ${b.capacity.soon}`,
+    b.capacity.maintLong && `유지보수 모드 ${b.capacity.maintLongDays}일 넘음 ${b.capacity.maintLong}`].filter(Boolean);
   const sch = [b.schedule.downtime && `점검 ${b.schedule.downtime}`, b.schedule.oncall && `당번 교대 ${b.schedule.oncall}`, b.schedule.cert && `인증서 만료 ${b.schedule.cert}`, b.schedule.lifecycle && `보증·EOL ${b.schedule.lifecycle}`].filter(Boolean);
   const lines = [
     `[아침 요약] ${date} · ${b.corps.length > 6 ? `${b.corps.slice(0, 6).join('·')} 외 ${b.corps.length - 6}` : b.corps.join('·') || '대상 법인 없음'}`,

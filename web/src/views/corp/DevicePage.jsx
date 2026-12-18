@@ -134,6 +134,13 @@ export default function DevicePage({ corpId, deviceId }) {
           무음 — {d.muted.reason || '점검 시간'}{d.muted.until ? ` · ${fmtTime(d.muted.until)} 까지` : ''}. 이 동안 이벤트는 기록만 하고 알림은 보내지 않습니다.
         </div>
       )}
+      {d.vcMaintenance && d.vcMaintenance.fresh && (
+        <div className={`note${d.vcMaintenance.long ? ' warn-note' : ''}`}>
+          vCenter 유지보수 모드 — {d.vcMaintenance.days ? `${d.vcMaintenance.days}일째` : '오늘부터'}(포탈이 처음 본 {fmtTime(d.vcMaintenance.since)} 부터).
+          {d.vcMaintenance.long ? ' 오래 유지보수 모드에 있습니다 — 끝난 작업이면 vCenter 에서 유지보수 모드를 끝내야 클러스터 여유에 다시 들어갑니다.' : ' 이 호스트는 클러스터 여유(N+1) 계산에서 빠집니다.'}
+          {!d.vcMaintenance.muted && ' 알림은 보냅니다(설정에서 무음을 껐음).'}
+        </div>
+      )}
       {form && <DeviceForm corpId={corp.id} form={form} setForm={setForm} dcs={dcs} onSave={save} onCancel={() => setForm(null)} />}
       {!form && <TransferBox corp={corp} device={d} onChange={load} open={moving} setOpen={setMoving} />}
       <div className="grid2">
