@@ -19,6 +19,7 @@ import { sanitizeStorage } from '../storage/storage.js';
 import { sanitizeNetwork } from '../network/network.js';
 import { sanitizeLogs, logWriter } from '../logs/logs.js';
 import { checksForEdge, sanitizeCheckResults, applyCheckResults } from '../checks/checks.js';
+import { sanitizeVms, applyVms, MAX_VMS } from '../vms/vms.js';
 
 export const MAX_REPORT_DEVICES = 20000;
 const HW_HEALTH = new Set(['ok', 'warning', 'critical']);
@@ -232,6 +233,23 @@ export function agentApiRouter(db) {
     // 0건이어도 요약을 남긴다(무음 실패 금지 — 화면에서 '보고는 왔지만 맞는 장비가 없음' 을 볼 수 있게).
     if (!rep.items.size) console.warn(`[agent] ${c.code}/${req.agent.name}: 보고 0건 (모르는 이름 ${rep.unknownNames}, 형식 오류 ${rep.invalid})`);
     res.json(summary);
+  }));
+
+  /** VM 목록 — vCenter 장비 하나의 전체 목록(바뀌었을 때·1시간마다). 이 법인의 vCenter 장비 이름만 받는다. */
+  r.post('/vms', wrap((req, res) => {
+    const c = req.agentCorp;
+    if (c.status !== 'active') throw new HttpError(409, 'conflict', '비활성 법인입니다.');
+    const b = req.body;
+    if (!b || typeof b !== 'object' || Array.isArray(b)) throw bad('본문은 객체여야 합니다.');
+    if (typeof b.vcenter !== 'string' || b.vcenter.length > 128) throw bad('vcenter 는 장비 이름입니다.');
+    if (!Array.isArray(b.vms)) throw bad('vms 는 배열이어야 합니다.');
+    if (b.vms.length > MAX_VMS) throw bad(`vms 는 ${MAX_VMS}개까지입니다.`);
+    const vc = db.prepare("SELECT id FROM devices WHERE corp_id = ? AND name = ? AND type = 'vcenter' AND status != 'retired'").get(c.id, b.vcenter);
+    if (!vc) throw bad('이 법인에 그 이름의 vCenter 장비가 없습니다.');
+    const receivedAt = now();
+    const { items, invalid } = sanitizeVms(b.vms, receivedAt);
+    const r2 = applyVms(db, c.id, vc.id, items, receivedAt);
+    res.json({ ...r2, invalid });
   }));
 
   return r;

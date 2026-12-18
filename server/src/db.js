@@ -188,6 +188,32 @@ CREATE TABLE IF NOT EXISTS incidents (
   notified_count INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_incidents_corp ON incidents(corp_id, closed_at);
+-- 가상 머신 목록 — 엣지가 vCenter 에서 읽어 보낸 VM(바뀌었을 때·1시간마다). vCenter 장비 단위로 통째 바꾼다(없어진 VM 은 지움).
+-- power_since 는 전원 상태가 바뀌는 것을 본 시각(처음 본 VM 은 NULL — '처음 본 때부터' 로 센다).
+CREATE TABLE IF NOT EXISTS vms (
+  vcenter_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  vm_key TEXT NOT NULL,
+  corp_id INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  power TEXT,
+  power_since INTEGER,
+  host_name TEXT,
+  host_id INTEGER,
+  cpu INTEGER, mem_mb INTEGER, guest_os TEXT, ip TEXT, tools TEXT, tools_version TEXT, committed_gb REAL, status TEXT,
+  snapshots INTEGER NOT NULL DEFAULT 0,
+  oldest_snapshot_at INTEGER,
+  first_seen_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (vcenter_id, vm_key)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_vms_corp ON vms(corp_id, name);
+CREATE INDEX IF NOT EXISTS idx_vms_host ON vms(host_id);
+CREATE TABLE IF NOT EXISTS vm_sync (
+  vcenter_id INTEGER PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+  corp_id INTEGER NOT NULL,
+  reported_at INTEGER NOT NULL,
+  count INTEGER NOT NULL
+);
 -- 사건 메모 — 대응 중 남기는 진행 기록(무엇을 봤고 무엇을 하기로 했나). 사건 타임라인과 회고 초안에 실린다.
 CREATE TABLE IF NOT EXISTS incident_notes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

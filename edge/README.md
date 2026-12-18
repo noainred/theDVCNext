@@ -22,6 +22,7 @@ CENTRAL_URL=https://dvc.example.com AGENT_TOKEN=dvce_xxx node edge/agent.js
 | `METRICS_FILE` | — | `{ "장비이름": { "cpu": 41, "memory": 63, "disk": 70 } }` 형식 JSON. 다른 수집기 결과를 넘길 때 |
 | `VCENTERS_FILE` | — | vCenter 접속 정보 JSON(아래). 있으면 vSphere API 로 호스트·VM·데이터스토어를 읽는다 |
 | `VC_DEADLINE_MS` | 120000 | vCenter 1대 수집 전체 시한. 넘으면 연결을 끊고 장애로 보고 |
+| `VM_REFRESH_MIN` | 60 | VM 목록이 그대로여도 이 간격마다 다시 보낸다 |
 | `REDFISH_FILE` | — | 서버 BMC(Redfish) 접속 정보 JSON(아래). 있으면 하드웨어 상태를 읽는다 |
 | `RF_DEADLINE_MS` | 60000 | BMC 1대 수집 전체 시한 |
 | `STORAGE_FILE` | — | 스토리지(Dell Unity · PowerStore) REST 접속 정보 JSON(아래). 있으면 용량·상태를 읽는다 |
@@ -63,6 +64,9 @@ CENTRAL_URL=https://dvc.example.com AGENT_TOKEN=dvce_xxx node edge/agent.js
 - **성능 카운터**: 연결된 호스트마다 실시간(20초) 최신 표본으로 CPU 준비율(근사)·디스크 최대 지연·네트워크·패킷 드롭·벌룬·스왑 인·디스크 처리량을
   함께 보냅니다. 읽기 전용 계정이면 됩니다. 끄려면 항목에 `"perf": false`. 못 읽으면 기본 수집은 그대로 보내고 내용에 이유를 적습니다.
   실제 vCenter 로는 아직 시험하지 않았습니다(가짜 SOAP 응답으로만 확인).
+- **VM 목록**(엣지 0.4.0): VM 마다 이름·전원·호스트·vCPU·메모리·게스트 OS·IP·VMware Tools 상태·디스크 사용량·경보 상태·스냅숏(만든 시각)을 읽어
+  `POST /api/agent/v1/vms` 로 따로 보냅니다. 목록이 바뀌었을 때나 `VM_REFRESH_MIN`(기본 60)분이 지났을 때만 보냅니다(디스크 사용량만 바뀐 것은 다시 보내지 않음).
+  끄려면 항목에 `"vms": false`(그러면 VM 수만 셉니다). 실제 vCenter 로는 아직 시험하지 않았습니다(가짜 SOAP 응답으로만 확인).
 
 vCenter 에 없는 장비는 관리 주소 TCP 도달 여부로 판단합니다. 그 밖의 지표는 `METRICS_FILE` 로 넘길 수 있습니다.
 

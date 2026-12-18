@@ -62,6 +62,7 @@ export default function Home({ me, views = [], onViewsChange = () => {} }) {
       <SloCard />
       <CertSummary />
       <BaselineSummary />
+      <VmHygiene />
       <InfraSummary />
       <Card title="인사이트 — 이상 탐지 · 용량 예측">
         <Insights url="/api/insights" showCorp />
@@ -116,6 +117,26 @@ function BaselineSummary() {
         ))}
       </div>
       <p className="muted small" style={{ margin: '6px 0 0' }}>중앙이 정한 최소 버전·펌웨어보다 낮은 장비(기준선마다 셈 — 한 장비가 두 기준에 미달이면 2건). 법인을 누르면 미달 장비가 보입니다.</p>
+    </Card>
+  );
+}
+
+/** VM 점검 — 볼 수 있는 법인의 VM 중 점검 항목에 걸린 수. VM 목록이 없으면 숨긴다. */
+function VmHygiene() {
+  const [d, setD] = useState(null);
+  useEffect(() => { get('/api/vms?limit=1').then(setD, () => setD(null)); }, []);
+  if (!d?.summary.total) return null;
+  const s = d.summary;
+  return (
+    <Card title={`가상 머신 ${s.total.toLocaleString()}대`} actions={<a className="btn" href="#/vms">VM 목록</a>}>
+      <div className="chips">
+        <span className="badge good">켜짐 {s.on}</span>
+        <span className="badge">꺼짐 {s.off}</span>
+        {Object.entries(d.flags).map(([k, label]) => (
+          <a key={k} className={`badge ${s[k] ? 'warn' : ''}`} href={`#/vms?flag=${k}`}>{label} {s[k]}</a>
+        ))}
+      </div>
+      <p className="muted small" style={{ margin: '6px 0 0' }}>항목을 누르면 해당 VM 목록이 보입니다. 기준: 스냅숏 {d.snapshotDays}일 · 꺼짐 {d.offDays}일(포탈이 본 때부터) · Tools·경보는 vCenter 판정.</p>
     </Card>
   );
 }

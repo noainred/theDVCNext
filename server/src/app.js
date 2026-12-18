@@ -34,6 +34,7 @@ import { scheduleRouter } from './monitor/schedule.js';
 import { inventoryRouter } from './inventory/routes.js';
 import { sloRouter } from './slo/routes.js';
 import { baselinesRouter } from './baseline/baselines.js';
+import { vmsRouter } from './vms/routes.js';
 import { bindKey } from './auth/secretBox.js';
 import { needsOtpEnrollment } from './auth/access.js';
 import { sealLegacyUrls } from './notify/notify.js';
@@ -65,10 +66,10 @@ export function createApp(db, { webDist = null, secureCookie = false, secretKey 
     res.setHeader('Referrer-Policy', 'no-referrer');
     next();
   });
-  // CSV 가져오기만 큰 본문(최대 1만 행)을 받는다. 나머지 API 는 256KB.
+  // CSV 가져오기·엣지 보고·VM 목록만 큰 본문을 받는다. 나머지 API 는 256KB.
   const bigJson = express.json({ limit: '8mb' });
   const smallJson = express.json({ limit: '256kb' });
-  app.use((req, res, next) => (/^\/api\/corps\/\d+\/devices\/import$|^\/api\/agent\/v1\/report$/.test(req.path) ? bigJson : smallJson)(req, res, next));
+  app.use((req, res, next) => (/^\/api\/corps\/\d+\/devices\/import$|^\/api\/agent\/v1\/(report|vms)$/.test(req.path) ? bigJson : smallJson)(req, res, next));
   app.use(sessionMiddleware(db));
   app.use(apiKeyMiddleware(db)); // Bearer dvck_… — 허용된 GET 만
   // OTP 의무 역할인데 아직 등록하지 않은 사용자 — 내 정보·로그아웃·비밀번호·OTP 등록 말고는 403.
@@ -133,6 +134,7 @@ export function createApp(db, { webDist = null, secureCookie = false, secretKey 
   app.use('/api', logsRouter(db));
   app.use('/api', sloRouter(db));
   app.use('/api', baselinesRouter(db));
+  app.use('/api', vmsRouter(db));
   app.use('/api', overviewRouter(db));
   app.use('/api', (_req, res) => res.status(404).json({ error: 'not_found' }));
 

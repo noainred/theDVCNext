@@ -8,7 +8,7 @@ import { openDb } from '../src/db.js';
 import { createApp } from '../src/app.js';
 import { ensureInitialAdmin } from '../src/bootstrap.js';
 import { refreshInsights } from '../src/insight/insights.js';
-import { demoDevices } from './demoData.js';
+import { demoDevices, demoVms } from './demoData.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dbFile = process.env.DB_FILE || path.resolve(here, '../data/dvc.db');
@@ -72,6 +72,10 @@ const STEP = 5 * 60000;
 const end = Date.now() - 60000;
 for (let at = end - 23.5 * 3600000; at <= end; at += STEP) {
   for (const a of agents) await call(a.token, 'POST', '/api/agent/v1/report', { collectedAt: Math.round(at), devices: demoDevices(a.names, a.seed, at, end) }, true);
+}
+// VM 목록(합성) — 엣지가 vCenter 에서 읽어 보내는 것과 같은 모양
+for (const a of agents) {
+  for (const [vcenter, vms] of Object.entries(demoVms(a.names, a.seed, end))) await call(a.token, 'POST', '/api/agent/v1/vms', { vcenter, collectedAt: end, vms }, true);
 }
 // 실시간 보고(npm run demo:live)가 쓸 엣지 토큰 — DB 옆, 소유자만 읽기
 fs.writeFileSync(`${dbFile}.demo-agents.json`, JSON.stringify(agents), { mode: 0o600 });

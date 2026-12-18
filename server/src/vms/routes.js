@@ -1,0 +1,34 @@
+// 가상 머신 목록 API — 조회 범위는 장비와 같다(중앙은 전 법인, 법인 사용자는 소속 법인. 범위 밖 법인을 지정하면 404). 쓰기 없음(엣지만 보낸다).
+import express from 'express';
+import { requireAuth, readableCorpIds } from '../auth/access.js';
+import { readCorpOr404 } from '../routes/corps.js';
+import { wrap, bad, intId } from '../validate.js';
+import { now } from '../db.js';
+import { listVms, FLAGS, SNAPSHOT_DAYS, OFF_DAYS } from './vms.js';
+
+const POWER = ['on', 'off', 'suspended'];
+const optId = (v, field) => (v === undefined || v === '' ? null : intId(v, field));
+
+export function vmsRouter(db) {
+  const r = express.Router();
+  r.use(requireAuth);
+
+  r.get('/vms', wrap((req, res) => {
+    const q = req.query;
+    let corpIds = readableCorpIds(req.user);
+    let corpId = null;
+    if (q.corpId !== undefined && q.corpId !== '') { corpId = readCorpOr404(db, req.user, q.corpId).id; corpIds = null; }
+    const scope = { corpIds, corpId, datacenterId: optId(q.datacenterId, 'datacenterId'), vcenterId: optId(q.vcenterId, 'vcenterId'), hostId: optId(q.hostId, 'hostId') };
+    const filter = {};
+    if (typeof q.q === 'string' && q.q.trim()) filter.q = q.q.trim().slice(0, 64);
+    if (q.power !== undefined && q.power !== '') { if (!POWER.includes(q.power)) throw bad(`power 는 ${POWER.join(', ')} 중 하나입니다.`); filter.power = q.power; }
+    if (q.flag !== undefined && q.flag !== '') { if (!Object.hasOwn(FLAGS, q.flag)) throw bad(`flag 는 ${Object.keys(FLAGS).join(', ')} 중 하나입니다.`); filter.flag = q.flag; }
+    const limit = Math.min(Math.max(Number(q.limit) || 200, 1), 1000);
+    if (scope.corpIds !== null && !scope.corpIds.length) {
+      return res.json({ rows: [], total: 0, summary: { total: 0 }, sync: [], flags: FLAGS, snapshotDays: SNAPSHOT_DAYS, offDays: OFF_DAYS });
+    }
+    res.json({ ...listVms(db, scope, filter, limit, now()), flags: FLAGS, snapshotDays: SNAPSHOT_DAYS, offDays: OFF_DAYS });
+  }));
+
+  return r;
+}
