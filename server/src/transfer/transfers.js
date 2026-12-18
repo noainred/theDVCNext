@@ -14,7 +14,7 @@ import { now, tx } from '../db.js';
 import { wrap, bad, notFound, forbidden, conflict, intId, optStr } from '../validate.js';
 
 const RECENT_MS = 30 * 86400000;
-const LIVE_TABLES = ['device_status', 'device_hardware', 'device_tls', 'device_storage', 'device_network', 'pending_conditions', 'device_anomalies'];
+const LIVE_TABLES = ['device_status', 'device_hardware', 'device_tls', 'device_storage', 'device_network', 'pending_conditions', 'device_anomalies', 'check_status'];
 
 const SELECT = `SELECT t.*, d.name AS device_name, d.type AS device_type, d.serial AS device_serial,
     fc.code AS from_code, fc.name AS from_name, tc.code AS to_code, tc.name AS to_name, ru.username AS requested_by_name, du.username AS decided_by_name

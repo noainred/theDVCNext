@@ -11,6 +11,7 @@ import { pruneSessions } from './auth/session.js';
 import { sweepStale, pruneEvents } from './edge/events.js';
 import { deliverDue, pruneOutbox } from './notify/notify.js';
 import { pruneMetrics } from './metrics/rollup.js';
+import { pruneCheckHourly } from './checks/checks.js';
 import { pruneDowntimes } from './monitor/downtime.js';
 import { refreshInsights } from './insight/insights.js';
 import { pruneConfigChanges } from './inventory/inventory.js';
@@ -39,7 +40,7 @@ setInterval(() => {
     if (tick % 5 === 4) { try { refreshSloStates(db); } catch (e) { console.error('[slo] 계산 실패:', e.message); } }
     // 정책 위반 알림 10분마다 — 새로 위반·해소된 장비를 법인별 한 건으로.
     if (tick % 10 === 5) { try { refreshViolationAlerts(db); } catch (e) { console.error('[policy] 위반 알림 실패:', e.message); } }
-    if ((++tick % 60) === 0) { pruneEvents(db); pruneOutbox(db); pruneMetrics(db); pruneDowntimes(db); pruneConfigChanges(db); }
+    if ((++tick % 60) === 0) { pruneEvents(db); pruneOutbox(db); pruneMetrics(db); pruneDowntimes(db); pruneConfigChanges(db); pruneCheckHourly(db); }
   } catch (e) { console.error('[events] 점검 실패:', e.message); }
 }, 60 * 1000).unref();
 // 알림 발송 5초마다(재진입 가드는 deliverDue 안에).

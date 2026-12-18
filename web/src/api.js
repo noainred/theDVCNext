@@ -36,7 +36,7 @@ export const LABEL = {
 };
 export const label = (k) => LABEL[k] || k;
 /** 이벤트 값의 단위 — 서버 notify.valueUnit 과 같다. */
-export const valueUnit = (kind) => (kind === 'breach:latency' ? 'ms' : kind === 'cert' ? '일' : kind === 'port' ? '개' : kind === 'port_errors' ? '건' : '%');
+export const valueUnit = (kind) => (kind === 'breach:latency' ? 'ms' : kind === 'cert' ? '일' : kind === 'port' || kind === 'check' ? '개' : kind === 'port_errors' ? '건' : '%');
 /** 이벤트 값 표기 — 인증서는 '남은 N일 / 경고 M일'. */
 export function eventValueText(e) {
   if (e.value == null) return '—';
@@ -50,7 +50,7 @@ export const fmtTime = (ms) => (ms ? new Date(ms).toLocaleString('ko-KR') : '—
 const ACTIONS = {
   'auth.login': '로그인', 'auth.login_failed': '로그인 실패', 'auth.password_changed': '비밀번호 변경', 'auth.otp_enabled': 'OTP 등록', 'auth.otp_disabled': 'OTP 해제', 'auth.otp_failed': 'OTP 실패', 'user.otp_reset': 'OTP 초기화', 'settings.security': '보안 설정 변경', 'slo.create': 'SLO 생성', 'slo.update': 'SLO 수정', 'slo.delete': 'SLO 삭제',
   'user.create': '사용자 생성', 'user.update': '사용자 수정', 'user.memberships': '법인 소속 변경', 'user.delete': '사용자 삭제',
-  'corp.create': '법인 등록', 'corp.update': '법인 수정', 'corp.delete': '법인 삭제',
+  'check.create': '서비스 점검 추가', 'check.update': '서비스 점검 수정', 'check.delete': '서비스 점검 삭제', 'corp.create': '법인 등록', 'corp.update': '법인 수정', 'corp.delete': '법인 삭제',
   'datacenter.create': '데이터센터 등록', 'datacenter.update': '데이터센터 수정', 'datacenter.delete': '데이터센터 삭제',
   'device.create': '장비 등록', 'device.update': '장비 수정', 'device.delete': '장비 삭제', 'device.import': 'CSV 가져오기', 'device.fix_applied': '수정 제안 적용',
   'transfer.request': '장비 이관 요청', 'transfer.accept': '장비 이관 수락', 'transfer.reject': '장비 이관 거절', 'transfer.cancel': '장비 이관 취소',

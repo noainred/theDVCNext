@@ -28,6 +28,8 @@ CENTRAL_URL=https://dvc.example.com AGENT_TOKEN=dvce_xxx node edge/agent.js
 | `ST_DEADLINE_MS` | 60000 | 스토리지 1대 수집 전체 시한 |
 | `NETWORK_FILE` | — | 스위치(Arista eAPI · Cisco NX-API) 접속 정보 JSON(아래). 있으면 포트·오류·환경을 읽는다 |
 | `NET_DEADLINE_MS` | 60000 | 스위치 1대 수집 전체 시한 |
+| `HTTP_CHECK` | — | `0` 이면 서비스 점검(HTTP)을 하지 않는다 |
+| `HTTP_CHECK_CONCURRENCY` | 16 | 서비스 점검 동시 개수 |
 | `ONCE` | — | `1` 이면 한 번만 돌고 끝 |
 
 ## 하는 일
@@ -121,6 +123,12 @@ vCenter 에 없는 장비는 관리 주소 TCP 도달 여부로 판단합니다.
 - 포트는 물리 포트(Ethernet·Management)만 셉니다: up · down(케이블 없음 등) · 관리자 끔 · err-disabled.
 - 오류 카운터는 누적값이라 엣지가 직전 값을 기억해 **직전 수집 이후 증가분**만 보냅니다. 엣지를 다시 켠 첫 회와 카운터가 줄어든 경우(재부팅·clear)는 '모름'.
 - 실제 스위치로는 아직 시험하지 않았습니다(벤더 API 문서 기준 + 가짜 서버로 시험).
+
+## 서비스 점검(HTTP)
+
+중앙 설정의 `checks`(장비 상세에서 법인 관리자·운영자가 추가한 URL)를 수집 주기마다 GET 으로 점검해 보고의 `checks` 에 싣습니다 —
+`{ id, status, ms, error, keywordFound }`. 성공·실패 판정(기대 응답 코드·키워드)은 중앙이 합니다.
+리디렉션은 따라가지 않고, 키워드는 본문 앞 256KB 에서만 찾으며, 본문 자체는 보내지 않습니다. 인증서는 기본 검증하고 점검에 `tlsVerify:false` 가 있으면 그 점검만 검증을 끕니다.
 
 ## TLS 인증서 점검
 
