@@ -17,9 +17,9 @@ const STATUS_LABEL = { bad: '문제', warn: '주의', ok: '정상' };
 const TIER_OPTIONS = [[1, '핵심'], [2, '중요'], [3, '일반']];
 const lines = (text) => text.split('\n').map((x) => x.trim()).filter(Boolean);
 
-export default function ServicesTab({ corpId, svcId, onOpen, onBack, onChanged }) {
+export default function ServicesTab({ corpId, svcId, view, onOpen, onView, onBack, onChanged }) {
   // 만들기·지우기 뒤에는 위쪽 탭 숫자(요약)도 다시 읽는다.
-  return svcId ? <ServiceDetail key={svcId} id={svcId} onBack={() => { onChanged(); onBack(); }} />
+  return svcId ? <ServiceDetail key={svcId} id={svcId} view={view} onView={onView} onBack={() => { onChanged(); onBack(); }} />
     : <ServiceGrid corpId={corpId} onOpen={(id, created) => { if (created) onChanged(); onOpen(id); }} />;
 }
 
@@ -631,7 +631,10 @@ function StatusHistory({ id }) {
   );
 }
 
-function ServiceDetail({ id, onBack }) {
+// 서비스 상세 보기 — 구성(기본: 구성원·실행 위치·저장소) · 가용성(SLO·상태 기록·점검) · 자원(크기 추이·사용률) · 변경(VM)
+export const SVC_VIEWS = [['map', '구성'], ['avail', '가용성'], ['res', '자원'], ['chg', '변경']];
+function ServiceDetail({ id, view, onView, onBack }) {
+  const sub = SVC_VIEWS.some(([k]) => k === view) ? view : 'map';
   const [d, err, reload] = useLoad(`/api/services/${id}`);
   const [focus, setFocus] = useState(null); // { kind: 'host'|'ds', key }
   const [editing, setEditing] = useState(false);
@@ -690,15 +693,36 @@ function ServiceDetail({ id, onBack }) {
         )}
         {s.insights.map((x, i) => <div key={i} className={`svc-insight l-${x.level}`}><span className="svc-ins-tag">{x.level === 'bad' ? '문제' : x.level === 'warn' ? '주의' : '참고'}</span><span>{x.text}</span></div>)}
         {!s.insights.length && <div className="svc-insight l-ok"><span className="svc-ins-tag">정상</span><span>쏠림·장애·저장소 모두 이상 없습니다.</span></div>}
-        {d.spread?.length > 0 && <SpreadBox plans={d.spread} corpId={s.corpId} />}
-        {d.maintenance && <MaintBox s={s} m={d.maintenance} canWrite={d.canWrite} onChanged={reload} />}
-        {s.slo ? <SloBox slo={s.slo} /> : d.canWrite && <p className="muted small" style={{ margin: '0 0 8px' }}>가용성 목표가 없습니다 — ‘고치기’ 에서 정하면 상태 기록으로 오류 예산을 셉니다.</p>}
-        <StatusHistory id={s.id} />
-        {d.changes && <ChangesBox c={d.changes} />}
-        <SizeTrend id={s.id} />
-        {d.usage && <UsageBox u={d.usage} />}
-        {focus && <div className="svc-focus small">밝게 보는 중: <b>{focus.kind === 'host' ? s.hosts.find((h) => h.key === focus.key)?.name : s.datastores.find((x) => x.focusKey === focus.key)?.name}</b> <button type="button" className="link-btn" onClick={() => setFocus(null)}>모두 보기</button></div>}
-        <div className="svc-lanes">
+        <div className="tabs svc-views" role="tablist" aria-label="서비스 보기">
+          {SVC_VIEWS.map(([k, t]) => {
+            const note = k === 'avail' ? (s.maint ? '점검 중' : s.slo?.status === 'breached' ? '목표 미달' : s.slo?.status === 'at_risk' ? '예산 위험' : s.slo ? `${s.slo.availability ?? '—'}%` : '')
+              : k === 'res' ? (d.usage ? [d.usage.totals.under && `모자람 ${d.usage.totals.under}`, d.usage.totals.over && `줄일 ${d.usage.totals.over}`].filter(Boolean).join(' · ') : '')
+                : k === 'chg' ? (d.changes?.total ? `${d.changes.total}` : '') : `${n0(memberCount)}`;
+            const hot = (k === 'avail' && (s.slo?.status === 'breached' || s.slo?.status === 'at_risk' || s.maint)) || (k === 'res' && d.usage?.totals.under > 0);
+            return (
+              <button key={k} type="button" role="tab" aria-selected={sub === k} className={sub === k ? 'on' : ''} onClick={() => onView(k === 'map' ? null : k)}>
+                {t}{note && <span className={`count ${hot ? 'hot' : ''}`}>{note}</span>}
+              </button>
+            );
+          })}
+        </div>
+        {sub === 'avail' && (
+          <>
+            {d.maintenance && <MaintBox s={s} m={d.maintenance} canWrite={d.canWrite} onChanged={reload} />}
+            {s.slo ? <SloBox slo={s.slo} /> : <p className="muted small" style={{ margin: '0 0 8px' }}>가용성 목표가 없습니다{d.canWrite ? ' — ‘고치기’ 에서 정하면 상태 기록으로 오류 예산을 셉니다' : ''}.</p>}
+            <StatusHistory id={s.id} />
+          </>
+        )}
+        {sub === 'res' && (
+          <>
+            <SizeTrend id={s.id} />
+            {d.usage ? <UsageBox u={d.usage} /> : <p className="muted small">켜진 구성원 VM 의 사용률 표본이 아직 없습니다(엣지 0.10.0 이상이 보냄).</p>}
+          </>
+        )}
+        {sub === 'chg' && (d.changes ? <ChangesBox c={d.changes} /> : <p className="muted small">VM 변경 기록이 없습니다(VM 목록을 두 번 이상 받아야 비교합니다).</p>)}
+        {sub === 'map' && d.spread?.length > 0 && <SpreadBox plans={d.spread} corpId={s.corpId} />}
+        {sub === 'map' && focus && <div className="svc-focus small">밝게 보는 중: <b>{focus.kind === 'host' ? s.hosts.find((h) => h.key === focus.key)?.name : s.datastores.find((x) => x.focusKey === focus.key)?.name}</b> <button type="button" className="link-btn" onClick={() => setFocus(null)}>모두 보기</button></div>}
+        {sub === 'map' && <div className="svc-lanes">
           <div className="svc-lane">
             <h4>구성원 {n0(memberCount)} <span className="muted">— 역할별</span></h4>
             {s.roles.map((r) => (
@@ -747,16 +771,16 @@ function ServiceDetail({ id, onBack }) {
                 </button>
               ))}
           </div>
-        </div>
+        </div>}
       </section>
-      <section className="card">
+      {sub === 'map' && <section className="card">
         <h3 style={{ marginTop: 0 }}>소속 규칙</h3>
         <dl className="cmp-dl">
           <dt>VM 이름 패턴</dt><dd>{s.patterns.length ? s.patterns.map((p) => <code key={p} className="svc-code">{p}</code>) : <span className="muted">없음</span>}</dd>
           <dt>장비 태그</dt><dd><code className="svc-code">service:{s.key}</code> <span className="muted small">(역할은 role:값)</span></dd>
           <dt>직접 지정</dt><dd>{d.pins.length ? d.pins.map((p) => <span key={p.name} className={`badge ${p.present ? '' : 'warn'}`} title={p.present ? '' : '지금 VM 목록에 없음 — 고치기에서 저장하면 빠집니다'}>{p.name}{!p.present && ' (없음)'}</span>) : <span className="muted">없음</span>}</dd>
         </dl>
-      </section>
+      </section>}
     </>
   );
 }

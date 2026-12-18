@@ -615,3 +615,5 @@ a.badge { text-decoration: none; } a.badge:hover { filter: brightness(.95); }
 .srv-events { list-style: none; margin: 0; padding: 0; }
 .srv-events li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 6px 0; border-bottom: 1px solid #f2f4f7; overflow-wrap: anywhere; }
 .srv-events li:last-child { border-bottom: 0; }
+.svc-views { margin: 12px 0 10px; }
+.svc-views .count.hot { background: #fef0c7; color: #b54708; }

@@ -19,7 +19,7 @@ export function sizeText(cpu, memGb, v) {
 }
 
 const VmLink = ({ r }) => <a href={`#/compute/vm${qs({ vc: r.vcenterId, key: r.key })}`}>{r.name}</a>;
-const SvcCell = ({ r }) => (r.service ? <a href={`#/compute/services${qs({ svc: r.service.id })}`}>{r.service.name}</a> : <span className="muted">—</span>);
+const SvcCell = ({ r }) => (r.service ? <a href={`#/compute/services${qs({ svc: r.service.id, view: 'res' })}`}>{r.service.name}</a> : <span className="muted">—</span>);
 
 /** 과하게 잡힌 VM(mode 'over') · 모자란 VM('under') 표 — 용량 카드·질문이 함께 쓴다. */
 export function RightsizeTable({ rows, mode, high, limit = 15, compact = false }) {

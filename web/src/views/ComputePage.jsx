@@ -92,7 +92,8 @@ export default function ComputePage({ tab, corps, query }) {
           </>
         )
           : tab === 'virtual' ? <VirtualTab key={corpId} corpId={corpId} vcId={query.get('vc') || ''} initialOut={query.get('out') || ''} initialBal={query.get('bal') || ''} onPick={(id) => go('virtual', { vc: id })} />
-            : <ServicesTab corpId={corpId} svcId={/^\d+$/.test(query.get('svc') || '') ? query.get('svc') : null} onOpen={(id) => go('services', { svc: id })} onBack={() => go('services')} onChanged={reloadSum} />}
+            : <ServicesTab corpId={corpId} svcId={/^\d+$/.test(query.get('svc') || '') ? query.get('svc') : null} view={query.get('view') || 'map'} onOpen={(id) => go('services', { svc: id })}
+              onView={(v) => go('services', { svc: query.get('svc'), view: v })} onBack={() => go('services')} onChanged={reloadSum} />}
     </>
   );
 }
