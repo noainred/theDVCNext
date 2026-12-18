@@ -36,6 +36,7 @@ import { buildServices, summarize, byBadness } from '../service/services.js';
 import { serviceSlos } from '../service/slo.js';
 import { reclaimView } from '../capacity/reclaim.js';
 import { headroomView } from '../capacity/headroom.js';
+import { refreshPlan } from '../compute/refresh.js';
 import { rightsizeView } from '../capacity/rightsize.js';
 import { listVmChanges, KINDS as VM_CHANGE_KINDS } from '../vms/changes.js';
 import { hostSecurityList } from '../compute/hostSecurity.js';
@@ -208,6 +209,40 @@ function askLifecycle(db, p, corps, at, q) {
   return rows.sort((a, b) => a.sortDays - b.sortDays || a.name.localeCompare(b.name));
 }
 
+/**
+ * 서버 교체 계획(compute/refresh.js — 물리 서버 › 교체 계획과 같은 계산)을 서버 한 줄씩 펼친다. 기한 이른 순(이미 지난 것 먼저).
+ * 데이터센터 하나면 그 DC 로 좁혀 계산(클러스터 판정은 클러스터 전체 호스트로 — 계산 함수가 그렇게 한다), 여럿이면 계산 뒤 거른다.
+ * 상태 낱말: '하드웨어 이상' = 하드웨어 경고·위험, 그 밖(장애·보고 끊김 등) = 장비 상태. 이름 조각은 서버 이름에 들어 있으면 맞음.
+ */
+function askRefresh(db, p, corps, at) {
+  const r = refreshPlan(db, corps, { months: p.rfMonths || 12, datacenterId: p.dcIds.length === 1 ? p.dcIds[0] : null }, at);
+  const names = (p.names || []).map((n) => n.toLowerCase());
+  const hw = p.states.includes('hardware');
+  const states = p.states.filter((x) => x !== 'hardware');
+  const rows = [];
+  const blocked = new Set();
+  const svcs = new Set();
+  for (const b of r.buckets) {
+    if (p.rfPast && b.key !== 'past') continue;
+    for (const s of b.servers) {
+      if (p.dcIds.length && !p.dcIds.includes(s.datacenterId)) continue;
+      if (p.rfType && s.type !== p.rfType) continue;
+      if (hw && !s.hwIssue) continue;
+      if (states.length && !states.includes(s.state)) continue;
+      if (names.length && !names.some((n) => s.name.toLowerCase().includes(n))) continue;
+      const c = s.role?.cluster ? b.clusters.find((x) => x.vcenterId === s.role.vcenterId && x.cluster === s.role.cluster) : null;
+      if (c?.status === 'none') blocked.add(`${b.key}|${c.vcenterId}|${c.cluster}`);
+      for (const x of s.services) if (!x.via) svcs.add(x.id);
+      rows.push({
+        id: s.id, corpId: s.corpId, corpCode: s.corpCode, datacenterCode: s.datacenterCode, name: s.name, type: s.type, vendor: s.vendor, model: s.model,
+        state: s.state, hwIssue: s.hwIssue, due: s.due, bucket: b.key, bucketLabel: b.label, services: s.services, vmsOn: s.vmsOn,
+        cluster: c ? { vcenterId: c.vcenterId, vcenter: c.vcenter, cluster: c.cluster, status: c.status, batch: c.batch, rounds: c.rounds, dueWorking: c.dueWorking } : null,
+      });
+    }
+  }
+  return { rows, extra: { rfMonths: r.months, rfUntil: r.until, rfPast: p.rfPast, rfUnknown: r.totals.unknown, rfBlocked: blocked.size, rfServices: svcs.size, rfTightPct: r.tightPct } };
+}
+
 /** 구성 변경 — 기간을 말하지 않으면 최근 7일. */
 function askChanges(db, p, corps, at) {
   const match = deviceFilter(p);
@@ -301,8 +336,8 @@ export function josa(word, a, b) {
   return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? a : b;
 }
 
-const NOUN = { devices: '장비', violations: '정책 위반 장비', events: '이벤트', incidents: '사건', anomalies: '평소와 다른 지표', forecasts: '용량 예측', certs: '인증서', lifecycle: '보증·EOL 장비', changes: '구성 변경', baselines: '버전 기준 미달', slos: 'SLO 결과', storage: '스토리지', ports: '스위치', checks: '서비스 점검', vms: '가상 머신', datastores: '데이터스토어', clusters: '클러스터', maint: '유지보수 모드 호스트', vcalarms: 'vCenter 경보', services: '서비스', reclaim: '여유 호스트가 있는 클러스터', vmchanges: 'VM 변경', rightsize: '크기를 맞출 VM', headroom: 'VM 을 놓을 수 있는 클러스터', hostsec: '보안 구성이 걸린 ESXi 호스트', appliance: 'vCenter 어플라이언스' };
-const UNIT = { devices: '대', violations: '대', events: '건', incidents: '건', anomalies: '건', forecasts: '건', certs: '건', lifecycle: '대', changes: '건', baselines: '건', slos: '건', storage: '대', ports: '대', checks: '개', vms: '대', datastores: '곳', clusters: '곳', maint: '대', vcalarms: '건', services: '개', reclaim: '곳', vmchanges: '건', rightsize: '대', headroom: '곳', hostsec: '대', appliance: '곳' };
+const NOUN = { devices: '장비', violations: '정책 위반 장비', events: '이벤트', incidents: '사건', anomalies: '평소와 다른 지표', forecasts: '용량 예측', certs: '인증서', lifecycle: '보증·EOL 장비', changes: '구성 변경', baselines: '버전 기준 미달', slos: 'SLO 결과', storage: '스토리지', ports: '스위치', checks: '서비스 점검', vms: '가상 머신', datastores: '데이터스토어', clusters: '클러스터', maint: '유지보수 모드 호스트', vcalarms: 'vCenter 경보', services: '서비스', reclaim: '여유 호스트가 있는 클러스터', vmchanges: 'VM 변경', rightsize: '크기를 맞출 VM', headroom: 'VM 을 놓을 수 있는 클러스터', hostsec: '보안 구성이 걸린 ESXi 호스트', appliance: 'vCenter 어플라이언스', refresh: '교체 대상 물리 서버' };
+const UNIT = { devices: '대', violations: '대', events: '건', incidents: '건', anomalies: '건', forecasts: '건', certs: '건', lifecycle: '대', changes: '건', baselines: '건', slos: '건', storage: '대', ports: '대', checks: '개', vms: '대', datastores: '곳', clusters: '곳', maint: '대', vcalarms: '건', services: '개', reclaim: '곳', vmchanges: '건', rightsize: '대', headroom: '곳', hostsec: '대', appliance: '곳', refresh: '대' };
 
 export function answer(db, user, q, at = Date.now()) {
   const scope = scopeOf(db, user);
@@ -357,6 +392,10 @@ export function answer(db, user, q, at = Date.now()) {
     const r = applianceList(db, corps.map((c) => c.id), { kind: p.apKind, onlyIssues: p.apIssues, datacenterIds: p.dcIds, names: p.names || [], limit: SHOW }, at);
     rows = r.rows.map((x) => ({ ...x, corpCode: code.get(x.corpId) || '' })); total = r.total;
     extra = { apKnown: r.known, apKind: p.apKind, apIssues: p.apIssues };
+  } else if (p.topic === 'refresh') {
+    const r = askRefresh(db, p, corps, at);
+    rows = r.rows; total = r.rows.length;
+    extra = r.extra;
   } else if (p.topic === 'reclaim') {
     const all = reclaimView(db, corps, at).clusters;
     rows = all.slice(0, SHOW); total = all.length;

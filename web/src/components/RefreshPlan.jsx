@@ -12,7 +12,7 @@ const pct = (v) => (v === null || v === undefined ? '—' : `${v}%`);
 const shortLabel = (key) => (key === 'past' ? '지남' : `${key.slice(2, 4)}년 ${key.slice(-1)}분기`);
 
 /** 한 번에 뺄 수 있는 대수 — 배지 색과 글. */
-function batchBadge(c) {
+export function batchBadge(c) {
   if (c.status === 'all') return <span className="badge good">한 번에 다({c.dueWorking}대)</span>;
   if (c.status === 'some') return <span className="badge warn">한 번에 {c.batch}대씩 · {c.rounds}번</span>;
   if (c.status === 'none') return <span className="badge bad">한 대도 못 뺌</span>;
@@ -20,7 +20,7 @@ function batchBadge(c) {
   return <span className="muted small">값을 못 읽어 판단 안 함</span>;
 }
 
-function dueText(due) {
+export function dueText(due) {
   const cls = due.days < 0 ? 'bad-text' : due.days <= 90 ? 'warn-text-inline' : '';
   return (
     <span className="rf-due">
@@ -30,7 +30,7 @@ function dueText(due) {
   );
 }
 
-function SvcChips({ list }) {
+export function SvcChips({ list }) {
   if (!list.length) return <span className="muted">—</span>;
   return (
     <span className="chips rf-svcs">
