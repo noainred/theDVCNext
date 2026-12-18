@@ -8,12 +8,12 @@ const TYPES = ['vcenter', 'esxi_host', 'server', 'storage', 'network', 'san_swit
 const STATUS = { breached: ['목표 미달', 'bad'], at_risk: ['위험', 'warn'], ok: ['정상', 'good'], no_data: ['자료 없음', ''] };
 const ORDER = { breached: 0, at_risk: 1, ok: 2, no_data: 3 };
 export const SloBadge = ({ s }) => <span className={`badge ${STATUS[s][1]}`}>{STATUS[s][0]}</span>;
-const pctText = (v, d = 3) => (v == null ? '—' : `${Number(v.toFixed(d))}%`);
-const budgetText = (b) => (b == null ? '—' : b < 0 ? `초과 ${Math.round(-b * 100)}%` : `${Math.round(b * 100)}% 남음`);
-const burnText = (b) => (b == null ? '—' : `${b}×`);
+export const pctText = (v, d = 3) => (v == null ? '—' : `${Number(v.toFixed(d))}%`);
+export const budgetText = (b) => (b == null ? '—' : b < 0 ? `초과 ${Math.round(-b * 100)}%` : `${Math.round(b * 100)}% 남음`);
+export const burnText = (b) => (b == null ? '—' : `${b}×`);
 const scopeText = (s) => [s.deviceTypes.length ? s.deviceTypes.map(label).join(', ') : '모든 종류', s.tagFilter && `태그 ${s.tagFilter}`].filter(Boolean).join(' · ');
 
-function Budget({ b }) {
+export function Budget({ b }) {
   if (b == null) return '—';
   const w = Math.max(0, Math.min(1, b)) * 100;
   return (
@@ -33,14 +33,14 @@ export function SloResults({ rows, showSlo = false, showCorp = true }) {
       empty="SLO 가 없습니다."
       columns={[
         { key: 'status', title: '상태', sort: (r) => ORDER[r.status], render: (r) => <SloBadge s={r.status} /> },
-        ...(showSlo ? [{ key: 'sloName', title: 'SLO', render: (r) => <a href={`#/slos/${r.sloId}?corpId=${r.corpId}`}>{r.sloName}</a> }] : []),
-        ...(showCorp ? [{ key: 'corpCode', title: '법인', render: (r) => (showSlo ? r.corpCode : <a href={`#/slos/${r.sloId}?corpId=${r.corpId}`}>{r.corpCode} · {r.corpName}</a>) }] : []),
+        ...(showSlo ? [{ key: 'sloName', title: 'SLO', render: (r) => <a href={r.href || `#/slos/${r.sloId}?corpId=${r.corpId}`}>{r.sloName}</a> }] : []),
+        ...(showCorp ? [{ key: 'corpCode', title: '법인', render: (r) => (showSlo ? r.corpCode : <a href={r.href || `#/slos/${r.sloId}?corpId=${r.corpId}`}>{r.corpCode} · {r.corpName}</a>) }] : []),
         { key: 'availability', title: '가용성', render: (r) => <b>{pctText(r.availability)}</b> },
         { key: 'target', title: '목표', render: (r) => `${r.target}% / ${r.windowDays}일` },
         { key: 'budgetRemaining', title: '오류 예산', render: (r) => <Budget b={r.budgetRemaining} /> },
         { key: 'burn1h', title: '소진 1h', render: (r) => burnText(r.burn1h) },
         { key: 'burn6h', title: '소진 6h', render: (r) => burnText(r.burn6h) },
-        { key: 'devices', title: '대상 장비' },
+        { key: 'devices', title: '대상', sort: (r) => (r.kind === 'service' ? -1 : r.devices), render: (r) => (r.kind === 'service' ? <span className="muted">서비스 · 기록 {Math.round(r.coverage * 100)}%</span> : `장비 ${r.devices}대`) },
       ]}
     />
   );
@@ -48,11 +48,18 @@ export function SloResults({ rows, showSlo = false, showCorp = true }) {
 
 /** SLO 목록 → 법인별 결과를 한 줄씩 편 배열 */
 export const flatten = (slos) => slos.flatMap((s) => s.results.map((r) => ({ ...r, sloId: s.id, sloName: s.name, target: s.target, windowDays: s.windowDays })));
+/** 서비스 SLO(/api/services/slos) → 같은 표에 넣을 줄 */
+export const flattenServices = (list) => list.map((x) => ({ ...x, kind: 'service', sloId: `s${x.id}`, sloName: `서비스 ${x.name}`, windowDays: x.days, href: `#/compute/services?svc=${x.id}` }));
 
 /** 현황·법인 개요의 SLO 카드 — SLO 가 하나도 없으면 그리지 않는다. */
 export function SloCard({ corpId = null, title = 'SLO' }) {
   const [rows, setRows] = useState(null);
-  useEffect(() => { get(`/api/slos${corpId ? `?corpId=${corpId}` : ''}`).then((s) => setRows(flatten(s)), () => setRows([])); }, [corpId]);
+  useEffect(() => {
+    const qs = corpId ? `?corpId=${corpId}` : '';
+    // 장비 SLO · 서비스 SLO 를 한 표에 — 한쪽을 못 읽어도 다른 쪽은 보인다.
+    Promise.all([get(`/api/slos${qs}`).then(flatten, () => []), get(`/api/services/slos${qs}`).then((r) => flattenServices(r.services), () => [])])
+      .then(([a, b]) => setRows([...a, ...b]));
+  }, [corpId]);
   if (!rows || !rows.length) return null;
   const bad = rows.filter((r) => r.status === 'breached').length;
   const risk = rows.filter((r) => r.status === 'at_risk').length;
@@ -108,9 +115,11 @@ function SloForm({ init, corps, onDone, onCancel }) {
 /** SLO 목록·관리 */
 export default function SloPage({ me }) {
   const [slos, setSlos] = useState(null);
+  const [svcSlos, setSvcSlos] = useState(null);
   const [form, setForm] = useState(null);
   const [error, setError] = useState(null);
   const load = useCallback(() => get('/api/slos').then(setSlos, setError), []);
+  useEffect(() => { get('/api/services/slos').then((r) => setSvcSlos(flattenServices(r.services)), setError); }, []);
   useEffect(() => { load(); }, [load]);
   const scopes = [
     ...(me.globalRole === 'central_admin' ? [['', '전 법인(법인마다 따로 계산)']] : []),
@@ -132,7 +141,7 @@ export default function SloPage({ me }) {
       </div>
       <ErrorBox error={error} />
       {form && <SloForm init={form} corps={scopes} onDone={() => { setForm(null); load(); }} onCancel={() => setForm(null)} />}
-      {slos && slos.length === 0 && <Card><p className="muted">아직 SLO 가 없습니다.{scopes.length ? ' ‘새 SLO’ 로 만드세요.' : ' 중앙 관리자나 법인 관리자가 만들 수 있습니다.'}</p></Card>}
+      {slos && slos.length === 0 && <Card><p className="muted">아직 장비 SLO 가 없습니다.{scopes.length ? ' ‘새 SLO’ 로 만드세요.' : ' 중앙 관리자나 법인 관리자가 만들 수 있습니다.'}</p></Card>}
       {slos && slos.map((s) => (
         <Card key={s.id} title={<>{s.name} <span className="muted small">{s.corpId ? `${s.corpCode} 법인` : '전 법인'} · 목표 {s.target}% / {s.windowDays}일 · {scopeText(s)}</span></>}
           actions={s.canEdit && <>
@@ -142,6 +151,14 @@ export default function SloPage({ me }) {
           <SloResults rows={flatten([s])} />
         </Card>
       ))}
+      {svcSlos && (
+        <Card title={<>서비스 SLO <span className="muted small">— 서비스 상태 기록으로 계산 · 정상·주의 = 가용, 문제 = 불가</span></>}>
+          {svcSlos.length ? <SloResults rows={svcSlos} showSlo /> : null}
+          <p className="muted small" style={{ margin: svcSlos.length ? '8px 0 0' : 0 }}>
+            {svcSlos.length ? '' : '가용성 목표를 정한 서비스가 없습니다. '}목표는 <a href="#/compute/services">컴퓨팅 › 서비스</a> 에서 서비스를 고칠 때 정합니다(법인 관리자·운영자). ‘기록’ 은 기간 중 상태 기록이 있는 시간의 비율입니다.
+          </p>
+        </Card>
+      )}
     </>
   );
 }

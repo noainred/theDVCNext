@@ -537,3 +537,11 @@ a.badge { text-decoration: none; } a.badge:hover { filter: brightness(.95); }
 .vm-ds { display: grid; gap: 3px; padding: 6px 0; border-bottom: 1px solid #f2f4f7; }
 .vm-ds-bar { height: 6px; background: #f2f4f7; border-radius: 3px; overflow: hidden; }
 .vm-ds-bar i { display: block; height: 100%; background: #257de0; border-radius: 3px; } .vm-ds-bar i.warn { background: #f79009; }
+/* 서비스 SLO — 카드 한 줄 · 상세 상자 */
+.svc-slo { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #344054; }
+.svc-slo i { width: 8px; height: 8px; border-radius: 50%; background: #d0d5dd; flex: none; }
+.svc-slo.t-ok i { background: #17b26a; } .svc-slo.t-warn i { background: #f79009; } .svc-slo.t-bad i { background: #d92d20; }
+.svc-slo.t-bad { color: #b42318; } .svc-slo.t-warn { color: #b54708; } .svc-slo.t-none { color: #667085; }
+.svc-slo-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px 16px; margin-bottom: 8px; }
+.svc-slo-kpis > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.svc-slo-kpis b { font-size: 15px; }

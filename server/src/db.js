@@ -863,6 +863,9 @@ function migrate(db) {
   // 서비스 알림 — off · bad(문제일 때) · warn(주의부터). alert_open_at = 알림을 연 시각(닫으면 null — 재시작해도 다시 열지 않게).
   if (!has('services', 'alert_level')) db.exec("ALTER TABLE services ADD COLUMN alert_level TEXT NOT NULL DEFAULT 'off'");
   if (!has('services', 'alert_open_at')) db.exec('ALTER TABLE services ADD COLUMN alert_open_at INTEGER');
+  // 서비스 SLO — 가용성 목표(%, null = 없음)·기간(7·14·30일). 계산은 상태 기록(service_status_seg)으로 조회 때 한다.
+  if (!has('services', 'slo_target')) db.exec('ALTER TABLE services ADD COLUMN slo_target REAL');
+  if (!has('services', 'slo_days')) db.exec('ALTER TABLE services ADD COLUMN slo_days INTEGER NOT NULL DEFAULT 30');
   if (!has('events', 'muted')) db.exec('ALTER TABLE events ADD COLUMN muted INTEGER NOT NULL DEFAULT 0');
   if (!has('events', 'incident_id')) db.exec('ALTER TABLE events ADD COLUMN incident_id INTEGER');
   if (!has('events', 'flapping')) db.exec('ALTER TABLE events ADD COLUMN flapping INTEGER NOT NULL DEFAULT 0');

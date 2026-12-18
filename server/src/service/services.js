@@ -347,6 +347,7 @@ function expand(s, vmRows, devRows, ctx) {
   const where = [...new Set([...vms.map((v) => v.dc), ...devices.map((d) => d.dc)])].sort();
   return {
     id: s.id, corpId: s.corp_id, corpCode: ctx.corpCode.get(s.corp_id) || '', key: s.key, name: s.name, tier: s.tier, tierText: TIERS[s.tier] || '', owner: s.owner, note: s.note, alertLevel: s.alert_level || 'off', alertOpen: s.alert_open_at ?? null,
+    sloTarget: s.slo_target ?? null, sloDays: s.slo_days || 30,
     patterns: s.patterns, status, insights, where,
     counts: { vms: vms.length, vmsOn: on.length, devices: devices.length, hosts: hosts.length, pinned: vms.filter((v) => v.pinned).length },
     resources: { vcpuOn: on.reduce((a, v) => a + (v.cpu || 0), 0), memGbOn: Math.round(on.reduce((a, v) => a + (v.memMb || 0), 0) / 1024) },
