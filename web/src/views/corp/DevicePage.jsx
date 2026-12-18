@@ -195,7 +195,7 @@ export default function DevicePage({ corpId, deviceId }) {
       <StorageCard storage={d.storage} threshold={d.monitoring?.thresholds?.disk ?? null} />
       <SwitchCard network={d.network} />
       <Hardware hw={d.hardware} />
-      <DeviceConfig config={d.config} changes={d.configChanges} corpId={corp.id} />
+      <DeviceConfig config={d.config} changes={d.configChanges} corpId={corp.id} baselines={d.baselines || []} />
       <CertCard tls={d.tls} warnDays={d.monitoring?.thresholds?.certDays ?? 30} />
       <DeviceLogs corpId={corp.id} deviceId={d.id} />
       <ConnTest corpId={corp.id} deviceId={d.id} canManage={d.canManage} />

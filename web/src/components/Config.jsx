@@ -29,7 +29,7 @@ function ChangesTable({ rows, showDevice, corpId }) {
 }
 
 /** 장비 상세 — 마지막으로 읽은 구성과 변경 이력. 구성을 읽은 적이 없으면 그리지 않는다. */
-export function DeviceConfig({ config, changes, corpId }) {
+export function DeviceConfig({ config, changes, corpId, baselines = [] }) {
   if (!config) return null;
   const keys = FIELD_ORDER.filter((k) => config.values[k] != null);
   return (
@@ -38,6 +38,18 @@ export function DeviceConfig({ config, changes, corpId }) {
         {keys.map((k) => <React.Fragment key={k}><dt>{FIELD[k]}</dt><dd className="wrap">{config.values[k]}</dd></React.Fragment>)}
         <dt>마지막 반영</dt><dd title={fmtTime(config.updatedAt)}>{ago(config.updatedAt)}</dd>
       </dl>
+      {baselines.length > 0 && (
+        <>
+          <h4 className="subh">버전 기준</h4>
+          <div className="chips">
+            {baselines.map((b) => (
+              <span key={b.id} className={`badge ${b.status === 'below' ? 'warn' : b.status === 'ok' ? 'good' : ''}`} title={`${b.fieldLabel} ${b.value ?? '값 없음'} · 기준 ${b.minimum} 이상${b.note ? `\n${b.note}` : ''}`}>
+                {b.name}: {b.status === 'below' ? `미달(${b.value} < ${b.minimum})` : b.status === 'ok' ? '충족' : `확인 필요(${b.reason})`}
+              </span>
+            ))}
+          </div>
+        </>
+      )}
       {changes.length > 0 && <><h4 className="subh">변경 이력</h4><ChangesTable rows={changes} corpId={corpId} /></>}
     </Card>
   );

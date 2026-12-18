@@ -111,6 +111,22 @@ export function corpRows(db, corpId) {
   });
 }
 
+/** 장비 상세용 — 이 장비가 범위에 드는 기준선마다 { status: ok·below·unknown, value }. 기준선이 없으면 장비를 읽지 않는다. */
+export function deviceBaselines(db, deviceId) {
+  const bs = db.prepare('SELECT * FROM version_baselines WHERE enabled = 1 ORDER BY name').all().map(out);
+  if (!bs.length) return [];
+  const x = db.prepare('SELECT d.id, d.name, d.type, d.tags, g.data FROM devices d LEFT JOIN device_config g ON g.device_id = d.id WHERE d.id = ?').get(deviceId);
+  if (!x) return [];
+  let data = {};
+  try { data = x.data ? JSON.parse(x.data) : {}; } catch { data = {}; }
+  const row = { deviceId: x.id, name: x.name, type: x.type, tags: colToTags(x.tags), data };
+  return bs.map(forEval).filter((b) => inScope(b, row)).map((b) => {
+    const e = evaluateBaseline(b, [row]);
+    const status = e.belowCount ? 'below' : e.unknownCount ? 'unknown' : 'ok';
+    return { id: b.id, name: b.name, field: b.field, fieldLabel: b.fieldLabel, minimum: b.minimum, note: b.note, value: data[b.field] ?? null, status, reason: e.unknown[0]?.reason || null };
+  });
+}
+
 /** 질문 칸용 — 볼 수 있는 법인들의 기준 미달 장비(한 장비가 여러 기준에 미달이면 줄마다). */
 export function belowRows(db, corps, match = () => true) {
   const bs = db.prepare('SELECT * FROM version_baselines WHERE enabled = 1 ORDER BY name').all().map(out).map(forEval);

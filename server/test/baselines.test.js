@@ -105,3 +105,11 @@ test('질문 칸 — 버전 기준 미달', async () => {
   const tagged = (await t.call(s.tok.cview, 'POST', '/api/ask', { q: '구버전 env:prod' })).body;
   assert.deepEqual(tagged.rows.map((r) => r.deviceName), ['kr-esx-1']);
 });
+
+test('장비 상세 — 범위에 드는 기준선과 결과', async () => {
+  const dev = (name) => t.db.prepare('SELECT id FROM devices WHERE name = ?').get(name).id;
+  const d1 = (await t.call(s.tok.krview, 'GET', `/api/corps/${s.kr.id}/devices/${dev('kr-esx-1')}`)).body;
+  assert.deepEqual(d1.baselines.map((b) => [b.name, b.status, b.value]), [['ESXi 빌드 기준', 'below', '22380479']]);
+  const d3 = (await t.call(s.tok.krview, 'GET', `/api/corps/${s.kr.id}/devices/${dev('kr-esx-3')}`)).body;
+  assert.deepEqual(d3.baselines.map((b) => [b.status, b.reason]), [['unknown', '값 없음']]);
+});
