@@ -1,4 +1,4 @@
-// 전사 설정 — 중앙 관리자만 바꾼다. 지금은 보안 설정(OTP 의무 역할) 하나.
+// 전사 설정 — 중앙 관리자만 바꾼다. 보안(OTP 의무 역할) · 알림(플래핑 억제).
 import express from 'express';
 import { requireCentral, requireCentralAdmin, OTP_ROLES } from './auth/access.js';
 import { audit } from './audit.js';
@@ -17,6 +17,24 @@ export function getSecurity(db) {
   } catch {
     console.error('[settings] security 값을 읽지 못해 기본값을 씁니다.');
     return { ...DEFAULT_SECURITY };
+  }
+}
+
+// 플래핑 — 같은 장비·같은 종류의 이벤트가 window 분 안에 count 번 열리면 그 뒤로는 알림을 한 번만 보내고 멈춘다. count 0 = 끔.
+export const DEFAULT_ALERTING = Object.freeze({ flapCount: 4, flapWindowMin: 60 });
+export function getAlerting(db) {
+  const row = db.prepare("SELECT value FROM settings WHERE key = 'alerting'").get();
+  if (!row) return { ...DEFAULT_ALERTING };
+  try {
+    const v = JSON.parse(row.value);
+    const c = Number(v.flapCount); const w = Number(v.flapWindowMin);
+    return {
+      flapCount: Number.isInteger(c) && (c === 0 || (c >= 3 && c <= 20)) ? c : DEFAULT_ALERTING.flapCount,
+      flapWindowMin: Number.isInteger(w) && w >= 10 && w <= 1440 ? w : DEFAULT_ALERTING.flapWindowMin,
+    };
+  } catch {
+    console.error('[settings] alerting 값을 읽지 못해 기본값을 씁니다.');
+    return { ...DEFAULT_ALERTING };
   }
 }
 
@@ -43,6 +61,19 @@ export function settingsRouter(db) {
        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
     ).run(JSON.stringify(value), now(), req.user.id);
     audit(db, req.user, 'settings.security', { detail: value });
+    res.json(value);
+  }));
+  r.get('/settings/alerting', requireCentral, (_req, res) => res.json({ ...getAlerting(db), defaults: DEFAULT_ALERTING }));
+  r.put('/settings/alerting', requireCentralAdmin, wrap((req, res) => {
+    const c = req.body?.flapCount; const w = req.body?.flapWindowMin;
+    if (!Number.isInteger(c) || !(c === 0 || (c >= 3 && c <= 20))) throw bad('플래핑 횟수는 0(끔) 또는 3~20 입니다.');
+    if (!Number.isInteger(w) || w < 10 || w > 1440) throw bad('플래핑 판정 시간은 10~1440분입니다.');
+    const value = { flapCount: c, flapWindowMin: w };
+    db.prepare(
+      `INSERT INTO settings (key, value, updated_at, updated_by) VALUES ('alerting', ?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+    ).run(JSON.stringify(value), now(), req.user.id);
+    audit(db, req.user, 'settings.alerting', { detail: value });
     res.json(value);
   }));
   return r;

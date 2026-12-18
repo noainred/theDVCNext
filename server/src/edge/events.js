@@ -21,6 +21,7 @@ import { effectiveMonitoring } from '../policy/engine.js';
 import { enqueueEvents } from '../notify/notify.js';
 import { mutedMap } from '../monitor/downtime.js';
 import { assignIncident, closeIncidentIfDone } from '../incident/incidents.js';
+import { getAlerting } from '../settings.js';
 
 export const EVENT_RETENTION_MS = 90 * 24 * 3600 * 1000;
 
@@ -113,11 +114,26 @@ export function falseKinds(report, thresholds) {
 }
 
 /**
+ * 플래핑 판정기 — 새로 여는 이벤트가 '같은 장비·같은 종류가 최근 window 분 안에 count 번째(이상) 열림' 이면
+ * { first: 이번이 딱 count 번째, count, windowMin } 를, 아니면 null 을 돌려준다. 설정 count 0 이면 늘 null.
+ * 플래핑 이벤트는 기록·사건 묶기는 그대로 하고, 알림은 첫 판정 때 한 번만 보낸다(notify.enqueueEvents).
+ */
+export function flapChecker(db, at) {
+  const { flapCount, flapWindowMin } = getAlerting(db);
+  if (!flapCount) return () => null;
+  const q = db.prepare('SELECT COUNT(*) AS n FROM events WHERE device_id = ? AND kind = ? AND started_at >= ?');
+  return (deviceId, kind) => {
+    const n = q.get(deviceId, kind, at - flapWindowMin * 60000).n + 1; // 이번 것 포함
+    return n >= flapCount ? { first: n === flapCount, count: n, windowMin: flapWindowMin } : null;
+  };
+}
+
+/**
  * 보고 반영 — 호출 쪽 트랜잭션 안에서 부른다.
  * items: Map(name → 정제된 보고) · devices: Map(name → { id, tags[], status }) · resolve: (tags) → 감시 설정
  */
 export function applyEvents(db, corpId, items, devices, resolve, at) {
-  const openRows = db.prepare('SELECT id, device_id, kind, muted, incident_id FROM events WHERE corp_id = ? AND ended_at IS NULL').all(corpId);
+  const openRows = db.prepare('SELECT id, device_id, kind, muted, incident_id, flapping FROM events WHERE corp_id = ? AND ended_at IS NULL').all(corpId);
   const byDevice = new Map();
   for (const r of openRows) {
     if (!byDevice.has(r.device_id)) byDevice.set(r.device_id, new Map());
@@ -126,7 +142,8 @@ export function applyEvents(db, corpId, items, devices, resolve, at) {
   const pendingRows = db.prepare('SELECT p.* FROM pending_conditions p JOIN devices d ON d.id = p.device_id WHERE d.corp_id = ?').all(corpId);
   const pending = new Map(pendingRows.map((p) => [`${p.device_id}|${p.kind}`, p]));
   const muted = mutedMap(db, corpId, at);
-  const ins = db.prepare('INSERT INTO events (corp_id, device_id, kind, started_at, value, threshold, detail, muted) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+  const ins = db.prepare('INSERT INTO events (corp_id, device_id, kind, started_at, value, threshold, detail, muted, flapping) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+  const flap = flapChecker(db, at);
   const end = db.prepare('UPDATE events SET ended_at = ? WHERE id = ?');
   const upd = db.prepare('UPDATE events SET value = MAX(COALESCE(value, ?), ?) WHERE id = ?');
   const updSet = db.prepare('UPDATE events SET value = ? WHERE id = ?');
@@ -160,16 +177,17 @@ export function applyEvents(db, corpId, items, devices, resolve, at) {
         startedAt = p.since;
         value = v;
       }
-      const info = ins.run(corpId, deviceId, o.kind, startedAt, value, o.threshold, String(o.detail).slice(0, 200), isMuted ? 1 : 0);
+      const f = o.kind === 'cert' ? null : flap(deviceId, o.kind);
+      const info = ins.run(corpId, deviceId, o.kind, startedAt, value, o.threshold, String(o.detail).slice(0, 200), isMuted ? 1 : 0, f ? 1 : 0);
       const eventId = Number(info.lastInsertRowid);
       // 인증서 만료는 장애 묶음(사건)에 넣지 않는다 — 몇 주씩 열려 있는 예고성 이벤트라 같은 시각 장애와 상관이 없다.
-      changes.push({ eventId, phase: 'open', muted: isMuted, incident: o.kind === 'cert' ? null : assignIncident(db, eventId, corpId, deviceId, at) });
+      changes.push({ eventId, phase: 'open', muted: isMuted, flap: f, incident: o.kind === 'cert' ? null : assignIncident(db, eventId, corpId, deviceId, at) });
       opened += 1;
     }
     for (const k of d.close) {
       const e = cur.get(k);
       end.run(at, e.id);
-      changes.push({ eventId: e.id, phase: 'close', muted: isMuted || !!e.muted, incidentClosed: closeIncidentIfDone(db, e.incident_id, at) });
+      changes.push({ eventId: e.id, phase: 'close', muted: isMuted || !!e.muted, flap: e.flapping ? { first: false } : null, incidentClosed: closeIncidentIfDone(db, e.incident_id, at) });
       closed += 1;
     }
     for (const u of d.update) {
@@ -185,7 +203,8 @@ export function applyEvents(db, corpId, items, devices, resolve, at) {
 export function sweepStale(db, at = Date.now()) {
   const all = listPolicies(db);
   const corps = db.prepare('SELECT DISTINCT corp_id FROM device_status').all().map((r) => r.corp_id);
-  const ins = db.prepare("INSERT INTO events (corp_id, device_id, kind, started_at, detail, muted) VALUES (?, ?, 'stale', ?, ?, ?)");
+  const ins = db.prepare("INSERT INTO events (corp_id, device_id, kind, started_at, detail, muted, flapping) VALUES (?, ?, 'stale', ?, ?, ?, ?)");
+  const flap = flapChecker(db, at);
   let opened = 0;
   db.exec('BEGIN');
   try {
@@ -201,8 +220,9 @@ export function sweepStale(db, at = Date.now()) {
       const changes = [];
       for (const r of rows) {
         const m = muted.has(r.device_id);
-        const eventId = Number(ins.run(corpId, r.device_id, r.observed_at, '엣지 보고가 끊김', m ? 1 : 0).lastInsertRowid);
-        changes.push({ eventId, phase: 'open', muted: m, incident: assignIncident(db, eventId, corpId, r.device_id, at) });
+        const f = flap(r.device_id, 'stale');
+        const eventId = Number(ins.run(corpId, r.device_id, r.observed_at, '엣지 보고가 끊김', m ? 1 : 0, f ? 1 : 0).lastInsertRowid);
+        changes.push({ eventId, phase: 'open', muted: m, flap: f, incident: assignIncident(db, eventId, corpId, r.device_id, at) });
         opened += 1;
       }
       enqueueEvents(db, changes.filter((c) => !c.muted), at);
