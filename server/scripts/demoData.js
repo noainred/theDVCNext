@@ -192,7 +192,7 @@ export function demoDevices(names, seed, at, end = at, { outage = true } = {}) {
     if (name === maintHost) {
       // 유지보수 모드 — VM 이 다 빠져 사용률이 거의 없다
       return { name, state: 'up', detail: 'vCenter · connected · 유지보수 모드', cpu: 1 + Math.round(rnd(k) * 2), memory: 3 + Math.round(rnd(k + 1) * 2), disk: null,
-        inventory: inventoryOf(name, seed, i, at), hardware: hardwareOf(name, seed, i, at), vcMaintenance: true };
+        inventory: inventoryOf(name, seed, i, at), hardware: hardwareOf(name, seed, i, at), vcMaintenance: true, nics: nicsOf(name, seed, i, at) };
     }
     // ESXi 는 클러스터 보고와 같은 사용 비율에 하루 주기를 조금 얹는다(쏠린 호스트는 평평하게) — 두 출처가 어긋나지 않게
     const fr = name.includes('-esx-') ? esxFrac(name, seed, names, at) : null;

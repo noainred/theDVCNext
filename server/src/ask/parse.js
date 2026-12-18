@@ -100,6 +100,14 @@ const RF_TYPE = [
   [/베어\s*메탈|일반\s*서버|(?<![a-z])bare\s*-?\s*metal(?![a-z])/, 'server', '서버(ESXi 아님)'],
 ];
 export const RF_MONTH_STEPS = [6, 12, 24];
+// ESXi 물리 NIC 업링크(hostnet/nics.js) — '업링크 끊긴 호스트'·'NIC 속도 다른 호스트'·'이중화 끊긴'. '다운·끊긴' 을 장비 장애로, '호스트' 를 종류로 읽지 않게 먼저 뗀다.
+const NIC_TOPIC = /업링크|(?<![a-z])(?:uplinks?|pnics?|vmnic\d{0,3}|nics?)(?![a-z])|네트워크\s*(?:카드|어댑터)|랜\s*카드|(?<![a-z])link\s*down(?![a-z])|링크\s*(?:다운|끊김|끊긴|끊어진)|이중화\s*(?:가\s*)?(?:끊[가-힣]{0,2}|깨[가-힣]{0,2}|없[가-힣]{0,2}|안\s*된)/;
+const NIC_KEY = [
+  [/하나뿐|단일\s*업링크|이중화\s*(?:가\s*)?(?:없는|안\s*된|구성\s*안)|(?<![a-z])single(?![a-z])/, 'single', '업링크 하나뿐'],
+  [/속도|느린|협상|(?<![a-z])(?:speed|1g)(?![a-z])/, 'speed', '업링크 속도 다름'],
+  [/끊|다운|죽은|깨진|하나만\s*남|(?<![a-z])down(?![a-z])/, 'down', '끊김(모두·이중화·일부)'],
+];
+const NIC_WORDS = /끊긴|끊김|끊어진|끊겼|끊|다운|죽은|깨진|하나뿐인?|문제|이상|하나만\s*남은|하나만|단일|속도\s*(?:가\s*)?(?:다른|다름|낮은|느린)?|느린|협상된?|이중화(?:가)?|없는|안\s*된|구성\s*안\s*된|(?<![a-z])(?:down|speed|single|1g)(?![a-z])/g;
 const AL_TOPIC = /(?:vcenter|브이센터|v센터)\s*(?:의\s*)?(?:경보|알람|(?<![a-z])alarms?(?![a-z]))/;
 const AL_RED = /빨간|빨강|위험|심각|(?<![a-z])(?:red|critical)(?![a-z])/;
 const AL_YELLOW = /노란|노랑|(?<![a-z])(?:yellow|warning)(?![a-z])/;
@@ -160,7 +168,7 @@ function kstMidnight(t) { return Math.floor((t + KST) / DAY) * DAY - KST; }
  */
 export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now()) {
   let q = ` ${String(qRaw || '').slice(0, MAX_LEN).toLowerCase().replace(/[?？!.,，、]/g, ' ').replace(/\s+/g, ' ').trim()} `;
-  const out = { topic: null, rfMonths: null, rfPast: false, rfType: null, secKey: null, apKind: null, apIssues: false, vmFlag: null, vmPower: null, infraMode: null, haOff: false, maintLong: false, alarmStatus: null, alarmUnacked: false, svcStatus: null, sloService: false, vmChangeKind: null, count: false, corpIds: [], dcIds: [], types: [], states: [], conds: [], top: null, tags: [], since: null, until: null, open: false, interpretation: [], unknown: [] };
+  const out = { topic: null, nicKey: null, rfMonths: null, rfPast: false, rfType: null, secKey: null, apKind: null, apIssues: false, vmFlag: null, vmPower: null, infraMode: null, haOff: false, maintLong: false, alarmStatus: null, alarmUnacked: false, svcStatus: null, sloService: false, vmChangeKind: null, count: false, corpIds: [], dcIds: [], types: [], states: [], conds: [], top: null, tags: [], since: null, until: null, open: false, interpretation: [], unknown: [] };
   const say = (k, v) => out.interpretation.push({ k, v });
   const cut = (re) => { q = q.replace(re, ' '); };
 
@@ -199,6 +207,14 @@ export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now(
     if (out.apIssues) say('보기', '문제·주의만');
     cut(new RegExp(AP_TOPIC.source, 'g')); cut(new RegExp(AP_ISSUE.source, 'g'));
     cut(/(?:vcenter|브이센터|v센터)|백업|상태|(?<![가-힣])(?:것|한|된|있는|난|어때|어떤가요?)(?![가-힣])/g);
+  }
+
+  if (!out.topic && NIC_TOPIC.test(q)) {
+    out.topic = 'nics'; say('대상', 'ESXi 물리 NIC 업링크');
+    for (const [re, key, label] of NIC_KEY) if (!out.nicKey && re.test(q)) { out.nicKey = key; say('항목', label); }
+    if (!out.nicKey) say('항목', '끊김·속도 다름(문제·주의)');
+    cut(new RegExp(NIC_TOPIC.source, 'g')); cut(NIC_WORDS);
+    cut(/esxi|호스트|(?<![a-z])hosts?(?![a-z])|서버(?!\s*실)|네트워크|물리|링크|(?<![a-z])(?:link|vswitch|dvs)(?![a-z])|(?<![가-힣])(?:된|난|있는|걸린|것)(?![가-힣])/g);
   }
 
   if (!out.topic && RF_TOPIC.test(q)) {

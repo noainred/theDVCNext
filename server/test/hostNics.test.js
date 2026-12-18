@@ -115,6 +115,15 @@ test('가상화 화면·물리 서버·볼 것 — 보고한 NIC 로 판정, 끊
     assert.deepEqual(ch.map((x) => [x.old_value, x.new_value]), [['vmnic0 25G · vmnic1 25G', 'vmnic0 25G · vmnic1 끊김']]);
     // ESXi 가 아닌 장비에 실린 NIC 는 저장하지 않는다
     assert.equal(t.db.prepare('SELECT COUNT(*) AS n FROM host_nics WHERE device_id = ?').get(srv).n, 0);
+    // 요약 수 · 질문 '업링크 끊긴 호스트'(장비 장애·종류로 읽지 않음) · 속도 다름은 없음
+    assert.equal((await t.call(tok.krview, 'GET', '/api/compute/summary')).body.nicIssues, 1);
+    const ask = async (tk, qq) => (await t.call(tk, 'POST', '/api/ask', { q: qq })).body;
+    let a = await ask(tok.krview, '업링크 끊긴 호스트');
+    assert.deepEqual([a.topic, a.total, a.rows.map((r) => [r.name, r.tone, r.up, r.total, r.corpCode]), a.nicKnown, a.nicKey, a.unknown], ['nics', 1, [['esx-b', 'warn', 1, 2, 'KR']], 2, 'down', []]);
+    a = await ask(tok.krview, 'NIC 속도 다른 ESXi 몇 대?');
+    assert.deepEqual([a.topic, a.count, a.total, a.nicKey], ['nics', true, 0, 'speed']);
+    assert.equal((await ask(tok.krview, '이중화 끊긴 호스트 esx-a')).total, 0);
+    assert.equal((await ask(tok.usadmin, '업링크 끊긴 호스트')).total, 0);
     // 범위 — 다른 법인 사람은 이 서버를 못 본다
     assert.equal((await t.call(tok.usadmin, 'GET', `/api/compute/servers/${ids['esx-b']}`)).status, 404);
   } finally { await t.close(); }
