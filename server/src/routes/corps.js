@@ -33,12 +33,24 @@ const CORP_STATUS = ['active', 'inactive'];
 const DEVICE_STATUS = ['active', 'maintenance', 'retired'];
 export const MAX_IMPORT_ROWS = 10000;
 export const MAX_BULK = 1000;
-const CSV_COLUMNS = ['datacenter', 'type', 'name', 'mgmtAddress', 'vendor', 'model', 'serial', 'owner', 'status', 'tags', 'notes'];
+const CSV_COLUMNS = ['datacenter', 'type', 'name', 'mgmtAddress', 'vendor', 'model', 'serial', 'owner', 'status', 'tags', 'notes', 'warrantyUntil', 'eolDate'];
 const CSV_ALIASES = {
   ...Object.fromEntries(CSV_COLUMNS.flatMap((k) => [[k, k], [k.toLowerCase(), k]])),
   데이터센터: 'datacenter', 종류: 'type', 이름: 'name', 관리주소: 'mgmtAddress', '관리 주소': 'mgmtAddress',
   제조사: 'vendor', 모델: 'model', 시리얼: 'serial', 담당자: 'owner', 상태: 'status', 태그: 'tags', 메모: 'notes',
+  '보증 만료': 'warrantyUntil', 보증만료: 'warrantyUntil', EOL: 'eolDate', 'EOL 날짜': 'eolDate', 단종: 'eolDate',
 };
+
+/** 'YYYY-MM-DD'(실제 있는 날짜) 또는 '' — 그 밖은 400. */
+function dateOrEmpty(v, field) {
+  if (v === null || v === '') return '';
+  if (typeof v !== 'string') throw bad(`${field} 는 YYYY-MM-DD 날짜입니다.`);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v.trim());
+  if (!m) throw bad(`${field} 는 YYYY-MM-DD 날짜입니다.`);
+  const t = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  if (t.getUTCMonth() !== Number(m[2]) - 1 || t.getUTCDate() !== Number(m[3]) || Number(m[1]) < 1990 || Number(m[1]) > 2100) throw bad(`${field}: 없는 날짜입니다.`);
+  return v.trim();
+}
 
 export const corpOut = (c) => ({
   id: c.id, code: c.code, name: c.name, country: c.country, region: c.region, status: c.status,
@@ -51,7 +63,7 @@ const MAX_XLSX_B64 = 8 * 1024 * 1024 - 4096; // 본문 상한(8MB) 안 — 파�
 
 export const deviceOut = (d) => ({
   id: d.id, corpId: d.corp_id, datacenterId: d.datacenter_id, type: d.type, name: d.name, mgmtAddress: d.mgmt_address,
-  vendor: d.vendor, model: d.model, serial: d.serial, owner: d.owner, status: d.status, notes: d.notes, tags: colToTags(d.tags),
+  vendor: d.vendor, model: d.model, serial: d.serial, owner: d.owner, status: d.status, notes: d.notes, tags: colToTags(d.tags), warrantyUntil: d.warranty_until || '', eolDate: d.eol_date || '',
   createdAt: d.created_at, updatedAt: d.updated_at,
 });
 
@@ -292,6 +304,8 @@ export function corpsRouter(db) {
       owner: pick('owner', 100),
       status: b.status === undefined ? (cur ? cur.status : 'active') : oneOf(b.status, DEVICE_STATUS, 'status'),
       notes: optStr(b.notes, 2000, 'notes') ?? (cur ? cur.notes : ''),
+      warrantyUntil: b.warrantyUntil === undefined ? (cur ? cur.warrantyUntil : '') : dateOrEmpty(b.warrantyUntil, 'warrantyUntil'),
+      eolDate: b.eolDate === undefined ? (cur ? cur.eolDate : '') : dateOrEmpty(b.eolDate, 'eolDate'),
       tags: cur ? cur.tags : [],
     };
     if (b.tags !== undefined) {
@@ -329,9 +343,9 @@ export function corpsRouter(db) {
     try {
       info = db.prepare(
         `INSERT INTO devices (corp_id, datacenter_id, type, name, mgmt_address, vendor, model, serial, owner, status, notes, tags,
-                              created_by, updated_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                              created_by, updated_by, created_at, updated_at, warranty_until, eol_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).run(c.id, d.datacenterId, d.type, d.name, d.mgmtAddress, d.vendor, d.model, d.serial, d.owner, d.status, d.notes, tagsToCol(d.tags),
-        req.user.id, req.user.id, t, t);
+        req.user.id, req.user.id, t, t, d.warrantyUntil, d.eolDate);
     } catch (e) { mapUnique(e, '이 법인에 같은 이름의 장비가 있습니다.'); }
     audit(db, req.user, 'device.create', { corpId: c.id, target: d.name, detail: { type: d.type, datacenterId: d.datacenterId } });
     res.status(201).json({ ...deviceOut(db.prepare('SELECT * FROM devices WHERE id = ?').get(info.lastInsertRowid)), violations: warnings });
@@ -352,8 +366,8 @@ export function corpsRouter(db) {
     try {
       db.prepare(
         `UPDATE devices SET datacenter_id = ?, type = ?, name = ?, mgmt_address = ?, vendor = ?, model = ?, serial = ?, owner = ?,
-                            status = ?, notes = ?, tags = ?, updated_by = ?, updated_at = ? WHERE id = ?`,
-      ).run(d.datacenterId, d.type, d.name, d.mgmtAddress, d.vendor, d.model, d.serial, d.owner, d.status, d.notes, tagsToCol(d.tags), req.user.id, now(), cur.id);
+                            status = ?, notes = ?, tags = ?, warranty_until = ?, eol_date = ?, updated_by = ?, updated_at = ? WHERE id = ?`,
+      ).run(d.datacenterId, d.type, d.name, d.mgmtAddress, d.vendor, d.model, d.serial, d.owner, d.status, d.notes, tagsToCol(d.tags), d.warrantyUntil, d.eolDate, req.user.id, now(), cur.id);
     } catch (e) { mapUnique(e, '이 법인에 같은 이름의 장비가 있습니다.'); }
     audit(db, req.user, 'device.update', { corpId: c.id, target: d.name });
     res.json({ ...deviceOut(db.prepare('SELECT * FROM devices WHERE id = ?').get(cur.id)), violations: warnings });
@@ -443,7 +457,7 @@ export function corpsRouter(db) {
     const rows = db.prepare(
       `SELECT v.*, d.code AS dc_code FROM devices v JOIN datacenters d ON d.id = v.datacenter_id WHERE v.corp_id = ? ORDER BY v.name`,
     ).all(c.id);
-    const body = toCsv(CSV_COLUMNS, rows.map((d) => [d.dc_code, d.type, d.name, d.mgmt_address, d.vendor, d.model, d.serial, d.owner, d.status, d.tags, d.notes]));
+    const body = toCsv(CSV_COLUMNS, rows.map((d) => [d.dc_code, d.type, d.name, d.mgmt_address, d.vendor, d.model, d.serial, d.owner, d.status, d.tags, d.notes, d.warranty_until, d.eol_date]));
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="devices-${c.code}.csv"`);
     res.send(body);
@@ -503,6 +517,10 @@ export function corpsRouter(db) {
         delete input.datacenter;
         if (input.type === undefined && !cur) throw bad('새 장비는 type 열이 필요합니다.');
         if (input.status === '') delete input.status;
+        // Excel 날짜 칸은 일련번호(1899-12-30 기준 일수)로 올 수 있다 — 날짜 열만 바꾼다.
+        for (const k of ['warrantyUntil', 'eolDate']) {
+          if (/^\d{5}$/.test(input[k] || '')) input[k] = new Date(Date.UTC(1899, 11, 30) + Number(input[k]) * 86400000).toISOString().slice(0, 10);
+        }
         if (input.type === '' && cur) delete input.type;
         const d = deviceInput(c, input, cur);
         const v = evaluateDevice(d, policies);
@@ -526,18 +544,18 @@ export function corpsRouter(db) {
     const t = now();
     const ins = db.prepare(
       `INSERT INTO devices (corp_id, datacenter_id, type, name, mgmt_address, vendor, model, serial, owner, status, notes, tags,
-                            created_by, updated_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                            created_by, updated_by, created_at, updated_at, warranty_until, eol_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const upd = db.prepare(
       `UPDATE devices SET datacenter_id = ?, type = ?, mgmt_address = ?, vendor = ?, model = ?, serial = ?, owner = ?,
-                          status = ?, notes = ?, tags = ?, updated_by = ?, updated_at = ? WHERE id = ? AND corp_id = ?`,
+                          status = ?, notes = ?, tags = ?, warranty_until = ?, eol_date = ?, updated_by = ?, updated_at = ? WHERE id = ? AND corp_id = ?`,
     );
     // 장비마다 변경 기록을 남긴다(장비 상세의 '변경 기록' 이 CSV 로 들어온 장비에도 보이게). 같은 트랜잭션 안에서.
     const log = db.prepare("INSERT INTO audit_log (ts, user_id, username, corp_id, action, target, detail) VALUES (?, ?, ?, ?, ?, ?, '{\"via\":\"csv\"}')");
     tx(db, () => {
       for (const { cur, d } of plan) {
-        if (cur) upd.run(d.datacenterId, d.type, d.mgmtAddress, d.vendor, d.model, d.serial, d.owner, d.status, d.notes, tagsToCol(d.tags), req.user.id, t, cur.id, c.id);
-        else ins.run(c.id, d.datacenterId, d.type, d.name, d.mgmtAddress, d.vendor, d.model, d.serial, d.owner, d.status, d.notes, tagsToCol(d.tags), req.user.id, req.user.id, t, t);
+        if (cur) upd.run(d.datacenterId, d.type, d.mgmtAddress, d.vendor, d.model, d.serial, d.owner, d.status, d.notes, tagsToCol(d.tags), d.warrantyUntil, d.eolDate, req.user.id, t, cur.id, c.id);
+        else ins.run(c.id, d.datacenterId, d.type, d.name, d.mgmtAddress, d.vendor, d.model, d.serial, d.owner, d.status, d.notes, tagsToCol(d.tags), req.user.id, req.user.id, t, t, d.warrantyUntil, d.eolDate);
         log.run(t, req.user.id, req.user.username, c.id, cur ? 'device.update' : 'device.create', d.name);
       }
     });

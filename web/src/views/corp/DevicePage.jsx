@@ -19,6 +19,15 @@ import { DeviceTimeline } from '../../components/Timeline.jsx';
 
 const METRICS = [['cpu', 'CPU'], ['memory', '메모리'], ['disk', '디스크']];
 
+/** 수명 주기 날짜 — 지났으면 빨강, 90일 안이면 주황. 모르면 '—'. */
+function LifeDate({ v }) {
+  if (!v) return <span className="muted">—</span>;
+  const days = Math.floor((Date.parse(`${v}T23:59:59`) - Date.now()) / 86400000);
+  if (days < 0) return <span className="badge bad" title={`${-days}일 지남`}>{v} 지남</span>;
+  if (days <= 90) return <span className="badge warn" title={`${days}일 남음`}>{v} · {days}일</span>;
+  return <span>{v}</span>;
+}
+
 /** 장비 상세 — 등록 정보 · 최신 상태(엣지 보고) · 정책 위반 · 활동 타임라인. */
 // vCenter 성능 카운터(실시간 20초 최신 표본) — 값이 있는 것만 보인다.
 const PERF = [
@@ -132,6 +141,7 @@ export default function DevicePage({ corpId, deviceId }) {
             <dt>제조사 · 모델</dt><dd>{[d.vendor, d.model].filter(Boolean).join(' · ') || '—'}</dd>
             <dt>시리얼</dt><dd>{d.serial || '—'}</dd>
             <dt>담당자</dt><dd>{d.owner || '—'}</dd>
+            <dt>보증 만료 · EOL</dt><dd><LifeDate v={d.warrantyUntil} /> · <LifeDate v={d.eolDate} /></dd>
             <dt>태그</dt><dd><TagChips tags={d.tags} corpId={corp.id} /></dd>
             <dt>메모</dt><dd>{d.notes || '—'}</dd>
             <dt>등록 · 수정</dt><dd>{fmtTime(d.createdAt)} · {fmtTime(d.updatedAt)}</dd>

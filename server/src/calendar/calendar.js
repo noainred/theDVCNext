@@ -1,5 +1,6 @@
 // 운영 일정 — 앞으로 N일(기본 14, 최대 31) 동안 법인에 '예정된 일' 을 한 목록으로:
-//   점검 시간(1회) · 반복 점검 창(현지 시간대로 펼침) · 당번 교대 · 인증서 만료 · 용량 예측 임계 도달(추정).
+//   점검 시간(1회) · 반복 점검 창(현지 시간대로 펼침) · 당번 교대 · 인증서 만료 · 용량 예측 임계 도달(추정) · 보증 만료·EOL(장비 수명 주기).
+// 날짜만 있는 항목(보증·EOL)은 그날 12:00 UTC 로 둔다 — 대부분 시간대에서 같은 날짜로 보이게.
 // 모두 이미 있는 표를 읽어 펼치기만 한다(새 저장 없음). 시각은 UTC ms 로 돌려주고 화면이 브라우저 시간대로 보인다.
 import express from 'express';
 import { requireAuth } from '../auth/access.js';
@@ -88,9 +89,30 @@ export function corpCalendar(db, corpId, { from = now(), days = 14 } = {}) {
     if (at < from || at >= to) continue;
     items.push({ at, type: 'forecast', title: `${METRIC_KO[f.metric] || f.metric} ${f.threshold}% 도달 예상 — ${devName.get(f.device_id) || f.device_id}`, detail: '30일 추세 직선 추정', deviceId: f.device_id });
   }
+  const fromDay = new Date(from).toISOString().slice(0, 10);
+  const toDay = new Date(to).toISOString().slice(0, 10);
+  for (const d of db.prepare("SELECT id, name, warranty_until, eol_date FROM devices WHERE corp_id = ? AND (warranty_until BETWEEN ? AND ? OR eol_date BETWEEN ? AND ?)").all(corpId, fromDay, toDay, fromDay, toDay)) {
+    const noon = (s) => Date.parse(`${s}T12:00:00Z`);
+    if (d.warranty_until && d.warranty_until >= fromDay && d.warranty_until <= toDay) items.push({ at: noon(d.warranty_until), type: 'lifecycle', title: `보증 만료 — ${d.name}`, detail: d.warranty_until, deviceId: d.id, dateOnly: true });
+    if (d.eol_date && d.eol_date >= fromDay && d.eol_date <= toDay) items.push({ at: noon(d.eol_date), type: 'lifecycle', title: `EOL(지원 종료) — ${d.name}`, detail: d.eol_date, deviceId: d.id, dateOnly: true });
+  }
   for (const it of items) if (it.deviceId) it.deviceName = devName.get(it.deviceId) || null;
   items.sort((a, b) => a.at - b.at);
   return { items: items.slice(0, MAX_ITEMS), truncated: items.length > MAX_ITEMS };
+}
+
+/** 수명 주기 요약 — 보증 만료(지남·90일 안) · EOL(지남·180일 안) 장비 수. 날짜를 모르는 장비는 따로 센다. */
+export function lifecycleSummary(db, corpId, at = now()) {
+  const today = new Date(at).toISOString().slice(0, 10);
+  const plus = (days) => new Date(at + days * DAY).toISOString().slice(0, 10);
+  const q = (sql, ...a) => db.prepare(`SELECT COUNT(*) AS n FROM devices WHERE corp_id = ? AND ${sql}`).get(corpId, ...a).n;
+  return {
+    warrantyExpired: q("warranty_until != '' AND warranty_until < ?", today),
+    warrantySoon: q("warranty_until >= ? AND warranty_until <= ?", today, plus(90)),
+    warrantyUnknown: q("warranty_until = ''"),
+    eolPassed: q("eol_date != '' AND eol_date < ?", today),
+    eolSoon: q("eol_date >= ? AND eol_date <= ?", today, plus(180)),
+  };
 }
 
 export function calendarRouter(db) {
@@ -100,7 +122,7 @@ export function calendarRouter(db) {
     const c = readCorpOr404(db, req.user, req.params.corpId);
     const days = Math.min(Math.max(Math.trunc(Number(req.query.days)) || 14, 1), 31);
     const t = now();
-    res.json({ from: t, days, ...corpCalendar(db, c.id, { from: t, days }) });
+    res.json({ from: t, days, ...corpCalendar(db, c.id, { from: t, days }), lifecycle: lifecycleSummary(db, c.id, t) });
   }));
   return r;
 }
