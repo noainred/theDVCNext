@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { get, post, patch, del, fmtTime } from '../api.js';
+import { get, post, put, patch, del, fmtTime } from '../api.js';
 import Table from '../components/Table.jsx';
 import { ErrorBox, Card, Field } from '../components/ui.jsx';
 
@@ -127,6 +127,7 @@ export default function NotifyAdmin({ corps, canEdit }) {
           ]}
         />
       </Card>
+      <FlapSettings canEdit={canEdit} />
       <Card title="최근 발송" actions={<button onClick={load}>새로고침</button>}>
         <Table
           rows={outbox}
@@ -143,5 +144,40 @@ export default function NotifyAdmin({ corps, canEdit }) {
         />
       </Card>
     </>
+  );
+}
+
+/** 플래핑 억제(전사) — 같은 장비·같은 종류가 짧은 시간에 반복해 열리면 알림을 한 번만 보내고 멈춘다. 중앙 역할만 보이고, 바꾸기는 중앙 관리자. */
+function FlapSettings({ canEdit }) {
+  const [v, setV] = useState(null);
+  const [form, setForm] = useState(null);
+  const [error, setError] = useState(null);
+  useEffect(() => { get('/api/settings/alerting').then(setV, () => setV(false)); }, []);
+  if (!v) return null; // 중앙 역할이 아니면(403) 보이지 않는다
+  const save = async () => {
+    try { setV({ ...v, ...(await put('/api/settings/alerting', { flapCount: Number(form.flapCount), flapWindowMin: Number(form.flapWindowMin) })) }); setForm(null); setError(null); } catch (e) { setError(e); }
+  };
+  return (
+    <Card title="플래핑 억제" actions={canEdit && !form && <button onClick={() => setForm({ flapCount: v.flapCount, flapWindowMin: v.flapWindowMin })}>수정</button>}>
+      <ErrorBox error={error} />
+      <p className="muted">
+        같은 장비의 같은 이벤트가 짧은 시간에 여러 번 열렸다 닫히면(플래핑) 알림이 쏟아집니다. 정한 횟수에 이르면 ‘플래핑’ 알림을 한 번 보내고,
+        잦아들 때까지 그 장비·종류의 발생·복구 알림을 멈춥니다. 이벤트 기록과 사건 묶기는 그대로이고, 오래 열린 채 확인되지 않으면 미확인 재알림은 갑니다.
+      </p>
+      {form ? (
+        <div className="subform">
+          <div className="form">
+            <Field label="판정 횟수(0 = 끔, 3~20)"><input type="number" min="0" max="20" value={form.flapCount} onChange={(e) => setForm({ ...form, flapCount: e.target.value })} /></Field>
+            <Field label="판정 시간(분, 10~1440)"><input type="number" min="10" max="1440" value={form.flapWindowMin} onChange={(e) => setForm({ ...form, flapWindowMin: e.target.value })} /></Field>
+          </div>
+          <div className="actions" style={{ marginTop: 10 }}>
+            <button className="primary" onClick={save}>저장</button>
+            <button onClick={() => setForm(null)}>취소</button>
+          </div>
+        </div>
+      ) : (
+        <p style={{ marginBottom: 0 }}>{v.flapCount ? <>지금: <b>{v.flapWindowMin}분 안에 {v.flapCount}번</b> 열리면 플래핑으로 봅니다.</> : <b>꺼짐</b>}</p>
+      )}
+    </Card>
   );
 }

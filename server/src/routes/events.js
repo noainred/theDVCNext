@@ -13,7 +13,7 @@ const SELECT = `SELECT e.*, d.name AS device_name, d.type AS device_type, c.code
 export const eventOut = (e) => ({
   id: e.id, corpId: e.corp_id, corpCode: e.corp_code, deviceId: e.device_id, deviceName: e.device_name, deviceType: e.device_type,
   kind: e.kind, kindLabel: KIND_LABEL[e.kind] || e.kind, startedAt: e.started_at, endedAt: e.ended_at, open: e.ended_at === null,
-  value: e.value, threshold: e.threshold, detail: e.detail, ackedAt: e.acked_at, ackedBy: e.acked_by_name || null, muted: !!e.muted, incidentId: e.incident_id ?? null,
+  value: e.value, threshold: e.threshold, detail: e.detail, ackedAt: e.acked_at, ackedBy: e.acked_by_name || null, muted: !!e.muted, flapping: !!e.flapping, incidentId: e.incident_id ?? null,
 });
 
 const limitOf = (q) => Math.min(Math.max(Number(q) || 200, 1), 1000);

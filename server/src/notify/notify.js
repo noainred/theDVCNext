@@ -78,15 +78,16 @@ export function buildPayload(format, phase, ev) {
   const val = ev.value == null ? ''
     : ev.kind === 'cert' ? ` 남은 ${ev.value}일${ev.threshold != null ? `(경고 ${ev.threshold}일)` : ''}`
       : ` ${ev.value}${u}${ev.threshold != null ? `(임계 ${ev.threshold}${u})` : ''}`;
-  const tag = phase === 'escalate' ? `미확인 ${ev.unackedMin}분` : phase === 'open' ? '발생' : '복구';
+  const tag = phase === 'escalate' ? `미확인 ${ev.unackedMin}분` : phase === 'open' ? (ev.flap ? '플래핑' : '발생') : '복구';
+  const flapNote = ev.flap ? ` · ${ev.flap.windowMin}분 동안 ${ev.flap.count}번 열림 — 잦아들 때까지 이 장비의 같은 알림을 멈춥니다` : '';
   const head = phase === 'test' ? '[시험] The DVC Next 알림 채널 시험 발송입니다.'
-    : `[${tag}] ${ev.corpCode} ${ev.deviceName} — ${what}${val}${ev.detail ? ` · ${ev.detail}` : ''}${ev.assignee && phase !== 'close' ? ` · 담당 ${ev.assignee}` : ''}`;
+    : `[${tag}] ${ev.corpCode} ${ev.deviceName} — ${what}${val}${ev.detail ? ` · ${ev.detail}` : ''}${ev.assignee && phase !== 'close' ? ` · 담당 ${ev.assignee}` : ''}${flapNote}`;
   if (format === 'slack' || format === 'teams') return { text: head };
   return {
     text: head, phase,
     event: phase === 'test' ? null : {
       id: ev.id, kind: ev.kind, corp: ev.corpCode, device: ev.deviceName, deviceType: ev.deviceType,
-      startedAt: ev.startedAt, endedAt: ev.endedAt ?? null, value: ev.value ?? null, threshold: ev.threshold ?? null, detail: ev.detail || '', assignee: ev.assignee ?? null,
+      startedAt: ev.startedAt, endedAt: ev.endedAt ?? null, value: ev.value ?? null, threshold: ev.threshold ?? null, detail: ev.detail || '', assignee: ev.assignee ?? null, flapping: ev.flap || null,
     },
   };
 }
@@ -183,6 +184,8 @@ export function enqueueEvents(db, changes, at = Date.now()) {
   const incRow = db.prepare('SELECT * FROM incidents WHERE id = ?');
   let n = 0;
   for (const ch of changes) {
+    // 플래핑 — 첫 판정(open, first)만 이벤트 단위로 한 번 알리고, 그 뒤 열림·닫힘은 보내지 않는다(기록·사건은 그대로).
+    if (ch.flap && !(ch.phase === 'open' && ch.flap.first)) continue;
     const e = get.get(ch.eventId);
     if (!e) continue;
     const ev = {
@@ -191,6 +194,14 @@ export function enqueueEvents(db, changes, at = Date.now()) {
     };
     const inc = e.incident_id ? incRow.get(e.incident_id) : null;
     if (ch.phase === 'open' && inc) ev.assignee = assigneeOf(db, inc.id);
+    if (ch.flap) {
+      ev.flap = { count: ch.flap.count, windowMin: ch.flap.windowMin };
+      for (const c of matchingChannels(db, e.corp_id, e.kind, 'open', colToTags(e.device_tags))) {
+        ins.run(c.id, e.id, 'open', JSON.stringify(buildPayload(c.format, 'open', ev)), at, at);
+        n += 1;
+      }
+      continue;
+    }
     let incFirst = false;
     if (inc && ch.phase === 'open') {
       incFirst = inc.notified_count === 0;
