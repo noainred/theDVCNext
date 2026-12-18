@@ -181,7 +181,7 @@ export class VcClient {
   }
 }
 
-const HOST_PATHS = ['name', 'runtime.connectionState', 'runtime.inMaintenanceMode', 'summary.hardware.cpuMhz', 'summary.hardware.numCpuCores', 'summary.hardware.memorySize', 'summary.quickStats.overallCpuUsage', 'summary.quickStats.overallMemoryUsage',
+const HOST_PATHS = ['name', 'parent', 'runtime.connectionState', 'runtime.inMaintenanceMode', 'summary.hardware.cpuMhz', 'summary.hardware.numCpuCores', 'summary.hardware.memorySize', 'summary.quickStats.overallCpuUsage', 'summary.quickStats.overallMemoryUsage',
   'summary.config.product.version', 'summary.config.product.build', 'summary.hardware.vendor', 'summary.hardware.model'];
 // VM 목록(conf.vms !== false) — 이름·전원·호스트·크기·게스트·Tools·디스크·경보 상태·스냅숏(만든 시각). 수치 사용률(quickStats)은 싣지 않는다.
 const VM_PATHS = ['name', 'runtime.powerState', 'runtime.host', 'summary.config.template', 'summary.config.numCpu', 'summary.config.memorySizeMB',
@@ -209,6 +209,36 @@ export function datastoreOf(o) {
 }
 const POWER = { poweredOn: 'on', poweredOff: 'off', suspended: 'suspended' };
 const s128 = (v) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 128) : null);
+
+// 클러스터(N+1 여유 판단용) — 이름·HA·DRS 설정과 소속 호스트의 용량·사용량. 설정은 자주 바뀌지 않아 따로(30분마다) 읽는다.
+// 'configuration' 은 API 2.5 부터 사용 중단 표시가 붙었지만 vSphere 8 API 에도 남아 있다. 읽지 못해도 기본 수집은 그대로 보고한다(clusterError).
+export const CLUSTER_PATHS = ['name', 'configuration.dasConfig.enabled', 'configuration.dasConfig.admissionControlEnabled', 'configuration.drsConfig.enabled', 'configuration.drsConfig.defaultVmBehavior'];
+export const MAX_CLUSTERS = 500;
+const MAX_CLUSTER_HOSTS = 128; // vSphere 8 클러스터 최대 호스트 수(96)보다 넉넉히
+const bool = (v) => (v === 'true' ? true : v === 'false' ? false : null);
+
+/** 클러스터 개체 + 호스트 요약 → 보고용 목록(순수 함수). 호스트가 하나도 없는 클러스터도 싣는다(빈 클러스터). */
+export function clustersOf(clusterObjs, hosts) {
+  const byParent = new Map();
+  for (const h of hosts) {
+    if (!h.parent) continue;
+    if (!byParent.has(h.parent)) byParent.set(h.parent, []);
+    byParent.get(h.parent).push(h);
+  }
+  const r0 = (v) => (v === null ? null : Math.round(v));
+  return clusterObjs.filter((o) => o.type === 'ClusterComputeResource').slice(0, MAX_CLUSTERS).map((o) => {
+    const p = o.props;
+    return {
+      key: o.ref, name: s128(p.name) || o.ref,
+      ha: bool(p['configuration.dasConfig.enabled']), admission: bool(p['configuration.dasConfig.admissionControlEnabled']),
+      drs: bool(p['configuration.drsConfig.enabled']), drsMode: s128(p['configuration.drsConfig.defaultVmBehavior']),
+      hosts: (byParent.get(o.ref) || []).slice(0, MAX_CLUSTER_HOSTS).map((h) => ({
+        name: h.name, connection: h.connection, maintenance: h.maintenance,
+        cpuTotal: r0(h.cpuTotal), cpuUsed: r0(h.cpuUsed), memTotalMb: r0(h.memTotalMb), memUsedMb: r0(h.memUsed),
+      })),
+    };
+  }).sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+}
 
 /** VM 개체 → 보고용 한 줄(순수 함수). hostName 은 runtime.host 를 호스트 이름으로 바꾼 값. */
 export function vmOf(o, hostName) {
@@ -252,7 +282,7 @@ export function summarize(objects) {
       const cpuTotal = mhz !== null && cores !== null ? mhz * cores : null;
       const memTotalMb = memBytes !== null ? memBytes / 1048576 : null;
       hosts.push({
-        ref: o.ref, cores, name: p.name || o.ref, connection: conn, maintenance: p['runtime.inMaintenanceMode'] === 'true',
+        ref: o.ref, parent: p.parent || null, cores, name: p.name || o.ref, connection: conn, maintenance: p['runtime.inMaintenanceMode'] === 'true',
         cpuUsed, cpuTotal, memUsed, memTotalMb,
         cpu: ratio(cpuUsed, cpuTotal), memory: ratio(memUsed, memTotalMb),
         // 구성(버전·하드웨어) — 변경 추적용. 못 읽으면 null.
@@ -307,6 +337,9 @@ export const PERF_COUNTERS = {
 const REALTIME_SEC = 20;
 const PERF_BATCH = 50;
 const counterCache = new Map(); // vCenter url → { 이름: id }
+const CLUSTER_REFRESH_MS = 30 * 60000;
+const clusterCache = new Map(); // vCenter url → { at, parents(호스트 parent 집합 문자열), objs }
+export const _resetClusterCache = () => clusterCache.clear();
 
 /** RetrievePropertiesEx(perfCounter) 응답 → { 'group.name.rollup': key } */
 export function parsePerfCounters(xml) {
@@ -419,7 +452,24 @@ export async function collectVcenter(conf, { deadlineMs = 120000 } = {}) {
     return await Promise.race([(async () => {
       await c.login();
       try {
-        const sum = { version: c.sc.version, build: c.sc.build, ...summarize(await c.retrieve(specsFor({ vms: conf.vms !== false }))), perf: null, perfError: null };
+        const sum = { version: c.sc.version, build: c.sc.build, ...summarize(await c.retrieve(specsFor({ vms: conf.vms !== false }))), perf: null, perfError: null, clusterList: null, clusterError: null };
+        if (conf.clusters !== false) {
+          try {
+            const parents = [...new Set(sum.hosts.map((h) => h.parent).filter(Boolean))].sort().join(',');
+            let cached = clusterCache.get(conf.url);
+            // 30분이 지났거나 호스트 소속(parent)이 바뀌었으면(클러스터 추가·호스트 이동) 다시 읽는다.
+            if (!cached || Date.now() - cached.at > CLUSTER_REFRESH_MS || cached.parents !== parents) {
+              cached = { at: Date.now(), parents, objs: await c.retrieve([{ type: 'ClusterComputeResource', paths: CLUSTER_PATHS }]) };
+              clusterCache.set(conf.url, cached);
+            }
+            sum.clusterList = clustersOf(cached.objs, sum.hosts);
+          } catch (e) {
+            if (c.aborted) throw e;
+            clusterCache.delete(conf.url);
+            sum.clusterList = null;
+            sum.clusterError = String(e.message).slice(0, 120);
+          }
+        }
         if (conf.perf !== false) {
           try {
             const per = await queryHostPerf(c, conf.url, sum.hosts.filter((h) => h.connection === 'connected'));

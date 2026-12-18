@@ -11,6 +11,7 @@ import IncidentsTable from '../components/IncidentsTable.jsx';
 import Insights from '../components/Insights.jsx';
 import { SavedViewStrip } from '../components/SavedViews.jsx';
 import { HotDatastores } from '../components/Datastores.jsx';
+import { HotClusters } from '../components/Clusters.jsx';
 
 const n = (v, tone) => (v ? <span className={`badge ${tone}`}>{v}</span> : <span className="muted">0</span>);
 
@@ -63,6 +64,7 @@ export default function Home({ me, views = [], onViewsChange = () => {} }) {
       <SloCard />
       <CertSummary />
       <BaselineSummary />
+      <HotClusters />
       <HotDatastores />
       <VmHygiene />
       <InfraSummary />

@@ -3,7 +3,7 @@
 // 정책 종류(type)
 //   naming          : rules = { pattern: '^KR-[A-Z0-9-]+$', deviceTypes?: [...] }  장비 이름 규칙
 //   required_fields : rules = { fields: ['serial','model',...], tagKeys?: ['env',...], deviceTypes?: [...] } 필수 입력 항목·필수 태그 키
-//   monitoring      : rules = { pollIntervalSec, thresholds: { cpu, memory, disk, ready(%), latency(ms), certDays(일), fullDays(일), datastore(%), portErrors(건/수집 1회) }, forMinutes?, tagFilter? }  법인에 배포하는 감시 설정
+//   monitoring      : rules = { pollIntervalSec, thresholds: { cpu, memory, disk, ready(%), latency(ms), certDays(일), fullDays(일), datastore(%), clusterN1(%), portErrors(건/수집 1회) }, forMinutes?, tagFilter? }  법인에 배포하는 감시 설정
 //                     forMinutes: 조건이 그만큼 이어져야 이벤트를 연다(깜빡임 억제). tagFilter: 그 태그 장비에만 적용(임계치·지속 시간만 — 주기는 법인 단위)
 //
 // enforcement
@@ -96,6 +96,12 @@ export function normalizeRules(type, rules) {
       const v = Number(th.datastore);
       if (!Number.isInteger(v) || v < 0 || v > 100) return { error: '데이터스토어 사용률 경고(datastore)는 0~100 정수(%)입니다(0 = 끔).' };
       thresholds.datastore = v;
+    }
+    // 클러스터 N+1 메모리 경고(%) — 호스트 1대 장애 시 메모리 사용률. 0~200 정수, 0 = 끔(지정하지 않으면 100).
+    if (th.clusterN1 !== undefined && th.clusterN1 !== null && th.clusterN1 !== '') {
+      const v = Number(th.clusterN1);
+      if (!Number.isInteger(v) || v < 0 || v > 200) return { error: '클러스터 N+1 경고(clusterN1)는 0~200 정수(%)입니다(0 = 끔).' };
+      thresholds.clusterN1 = v;
     }
     // 스위치 포트 오류 증가(직전 수집 이후 합계) — 1~1e9 정수. 지정하지 않으면 오류 증가로는 이벤트를 열지 않는다.
     if (th.portErrors !== undefined && th.portErrors !== null && th.portErrors !== '') {

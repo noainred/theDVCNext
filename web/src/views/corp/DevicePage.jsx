@@ -12,6 +12,7 @@ import { TagChips } from '../../components/Tags.jsx';
 import Hardware from './Hardware.jsx';
 import VmList from '../../components/VmList.jsx';
 import { VcenterDatastores } from '../../components/Datastores.jsx';
+import { VcenterClusters } from '../../components/Clusters.jsx';
 import { CertCard } from '../../components/Certs.jsx';
 import { StorageCard } from '../../components/Storage.jsx';
 import { SwitchCard } from '../../components/Network.jsx';
@@ -197,6 +198,7 @@ export default function DevicePage({ corpId, deviceId }) {
       <StorageCard storage={d.storage} threshold={d.monitoring?.thresholds?.disk ?? null} />
       <SwitchCard network={d.network} />
       <Hardware hw={d.hardware} />
+      {d.type === 'vcenter' && <VcenterClusters rows={d.clusters} warn={d.monitoring?.thresholds?.clusterN1 ?? 100} />}
       {d.type === 'vcenter' && <VcenterDatastores rows={d.datastores} warn={d.monitoring?.thresholds?.datastore ?? 85} />}
       {d.type === 'vcenter' && <VmList corpId={corp.id} vcenterId={d.id} title="이 vCenter 의 VM" hideEmpty />}
       {d.type === 'esxi_host' && <VmList corpId={corp.id} hostId={d.id} title="이 호스트에서 도는 VM" hideEmpty />}

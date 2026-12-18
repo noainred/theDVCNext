@@ -88,7 +88,7 @@ const min1 = (ms) => (ms === null ? null : Math.round(ms / 6000) / 10); // 분, 
  * 원시 표본(_ack·_res)은 전체 합계를 위해 돌려주고, 응답에서는 지운다.
  */
 export function responseStats(db, corpId, from, to) {
-  const rows = db.prepare("SELECT started_at, acked_at, ended_at FROM events WHERE corp_id = ? AND started_at >= ? AND started_at < ? AND muted = 0 AND suppressed_by IS NULL AND kind NOT IN ('cert', 'forecast', 'datastore')").all(corpId, from, to);
+  const rows = db.prepare("SELECT started_at, acked_at, ended_at FROM events WHERE corp_id = ? AND started_at >= ? AND started_at < ? AND muted = 0 AND suppressed_by IS NULL AND kind NOT IN ('cert', 'forecast', 'datastore', 'cluster')").all(corpId, from, to);
   const ack = []; const res = [];
   let openUnacked = 0;
   for (const e of rows) {
