@@ -25,7 +25,7 @@ test('용량 요약·곧 가득 찰 것 — 범위 안에서만', async () => {
 
     const sum = (await t.call(tok.admin, 'GET', '/api/capacity/summary')).body;
     const k = sum.corps.find((c) => c.code === 'KR');
-    assert.deepEqual(k.clusters, { total: 2, over: 1, tight: 0, single: 0, haOff: 1 }); // prod: 2대 × 60% → 120%
+    assert.deepEqual(k.clusters, { total: 2, over: 1, tight: 0, single: 0, haOff: 1, overcommit: 0 }); // prod: 2대 × 60% → 120%
     assert.deepEqual(k.datastores, { total: 3, hot: 1, inaccessible: 1, soon: 1 });
     assert.deepEqual(k.forecasts, { soon: 1 }); // 50일 남은 것·은퇴 장비는 빼고
     assert.equal(sum.totals.clusters.over, 1);

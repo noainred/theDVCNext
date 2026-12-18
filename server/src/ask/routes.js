@@ -305,8 +305,8 @@ export function answer(db, user, q, at = Date.now()) {
     const r = findDatastores(db, corps.map((c) => c.id), { mode: p.infraMode || 'hot', datacenterIds: p.dcIds, name: p.names?.[0], limit: SHOW });
     rows = r.rows; total = r.total;
   } else if (p.topic === 'clusters') {
-    const status = p.infraMode === 'all' || p.haOff ? null : ['over', 'tight', 'single'];
-    const r = listClusters(db, corps.map((c) => c.id), { status, haOff: p.haOff, datacenterIds: p.dcIds, name: p.names?.[0], limit: SHOW });
+    const status = p.infraMode === 'all' || p.infraMode === 'overcommit' || p.haOff ? null : ['over', 'tight', 'single'];
+    const r = listClusters(db, corps.map((c) => c.id), { status, haOff: p.haOff, overcommit: p.infraMode === 'overcommit', datacenterIds: p.dcIds, name: p.names?.[0], limit: SHOW });
     rows = r.rows; total = r.matched;
   }
   else if (p.topic === 'maint') {

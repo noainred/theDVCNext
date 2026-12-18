@@ -131,3 +131,17 @@ export function HotClusters({ corpId = '' }) {
     </Card>
   );
 }
+
+/** 용량 화면 — 과할당이 참고 기준(vCPU 4:1 · 메모리 100%)을 넘은 클러스터, 큰 순. 없으면 숨긴다. */
+export function OvercommitClusters({ corpId = '' }) {
+  const [d, setD] = useState(null);
+  useEffect(() => { get(`/api/clusters?overcommit=1&limit=10${corpId ? `&corpId=${corpId}` : ''}`).then(setD, () => setD(null)); }, [corpId]);
+  if (!d?.rows.length) return null;
+  return (
+    <Card title={`과할당 많은 클러스터 ${d.matched}곳`} actions={<span className="muted small">참고 기준 vCPU {VCPU_WARN}:1 · 메모리 {VRAM_WARN}%</span>}>
+      <ClusterTable rows={d.rows} showVcenter />
+      {d.matched > d.rows.length && <p className="muted small">큰 순 {d.rows.length}곳만 보입니다.</p>}
+      <p className="muted small" style={{ marginBottom: 0 }}>켜진 VM 의 vCPU·메모리 합을 일하는 호스트의 물리 코어·메모리와 견줍니다(VM 목록 기준). 기준을 넘었다고 바로 문제는 아니며, CPU 준비율·메모리 회수가 함께 오르면 VM 을 옮기거나 호스트를 늘릴 때입니다.</p>
+    </Card>
+  );
+}

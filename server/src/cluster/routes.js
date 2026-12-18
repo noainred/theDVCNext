@@ -10,7 +10,7 @@ const STATUSES = new Set(['over', 'tight', 'ok', 'single', 'unknown', 'empty']);
 export function clustersRouter(db) {
   const r = express.Router();
   r.use(requireAuth);
-  /** 클러스터 N+1 — ?corpId= ?status=over,tight(쉼표) ?limit=(최대 500, 기본 50). 요약 수는 범위 전체. */
+  /** 클러스터 N+1 — ?corpId= ?status=over,tight(쉼표) ?overcommit=1(과할당 많은 것만, 큰 순) ?limit=(최대 500, 기본 50). 요약 수는 범위 전체. */
   r.get('/clusters', wrap((req, res) => {
     let corpIds = readableCorpIds(req.user);
     if (req.query.corpId !== undefined && req.query.corpId !== '') corpIds = [readCorpOr404(db, req.user, req.query.corpId).id];
@@ -21,7 +21,8 @@ export function clustersRouter(db) {
     }
     const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 500);
     if (corpIds !== null && !corpIds.length) return res.json({ summary: { total: 0, over: 0, tight: 0, ok: 0, single: 0, unknown: 0, empty: 0, haOff: 0 }, rows: [] });
-    res.json(listClusters(db, corpIds, { status, limit }));
+    const overcommit = req.query.overcommit === '1' || req.query.overcommit === 'true';
+    res.json(listClusters(db, corpIds, { status, overcommit, limit }));
   }));
   return r;
 }

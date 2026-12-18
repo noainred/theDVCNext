@@ -1,5 +1,5 @@
 // 용량 한눈에 — 법인마다 클러스터 N+1 · 데이터스토어(기준 이상·접근 불가·곧 가득 참) · 장비 용량 예측(곧 가득 참) · 스토리지(기준 넘음)를 센다.
-// 새로 판정하지 않는다 — 각 모듈이 이미 계산해 둔 결과(clusters · datastores · datastore_forecasts · device_forecasts · device_storage ·
+// 새로 판정하지 않는다(과할당만 VM 목록에서 그때 계산 — cluster/clusters.js) — 각 모듈이 이미 계산해 둔 결과(clusters · datastores · datastore_forecasts · device_forecasts · device_storage ·
 // host_maintenance)를 모은다. 유지보수 모드 호스트는 클러스터 여유에서 빠지므로 여기서 같이 센다.
 import { DEFAULT_DATASTORE_PCT } from '../datastore/datastores.js';
 import { corpStorage } from '../storage/storage.js';
@@ -7,11 +7,12 @@ import { policiesForCorp, listPolicies } from '../policy/store.js';
 import { F, F_ORDER, fOut } from '../insight/routes.js';
 import { maintCountsByCorp } from '../hostmaint/hostmaint.js';
 import { getAlerting } from '../settings.js';
+import { overcommitCounts } from '../cluster/clusters.js';
 
 export const SOON_DAYS = 30;
 
 const emptyCorp = () => ({
-  clusters: { total: 0, over: 0, tight: 0, single: 0, haOff: 0 },
+  clusters: { total: 0, over: 0, tight: 0, single: 0, haOff: 0, overcommit: 0 },
   datastores: { total: 0, hot: 0, inaccessible: 0, soon: 0 },
   forecasts: { soon: 0 },
   storage: { total: 0, over: 0 },
@@ -28,6 +29,7 @@ export function capacitySummary(db, corps, at = Date.now()) {
     x.total += r.n; x.haOff += r.ha_off || 0;
     if (r.status in x) x[r.status] += r.n;
   }
+  for (const [corpId, n] of overcommitCounts(db, corps.map((c) => c.id))) by.get(corpId).clusters.overcommit = n;
   for (const r of db.prepare(`SELECT s.corp_id, COUNT(*) AS n,
       SUM(s.accessible IS NOT 0 AND s.used_pct >= ?) AS hot,
       SUM(s.accessible = 0 AND COALESCE(s.maintenance, '') != 'inMaintenance') AS bad,
