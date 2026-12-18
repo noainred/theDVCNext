@@ -1,0 +1,69 @@
+// 글로벌 현황 — 법인별 데이터센터·vCenter·장비 수, 정책 위반, 미확인 정책.
+// 중앙 역할은 전 법인, 법인 사용자는 소속 법인만 받는다.
+// 장비 8,000대 × 정책 수십 개 수준을 가정한 O(장비 × 정책) 한 번 계산. 정규식은 엔진이 캐시한다.
+import express from 'express';
+import { requireAuth, readableCorpIds, requireCentralAdmin } from '../auth/access.js';
+import { evaluateDevice } from '../policy/engine.js';
+import { listPolicies, policiesForCorp } from '../policy/store.js';
+import { corpOut, deviceOut } from './corps.js';
+import { DEVICE_TYPES } from '../policy/engine.js';
+
+export function buildOverview(db, user) {
+  const ids = readableCorpIds(user);
+  const corps = db.prepare('SELECT * FROM corporations ORDER BY code').all().filter((c) => ids === null || ids.includes(c.id));
+  const allPolicies = listPolicies(db);
+  const dcCount = new Map(db.prepare('SELECT corp_id, COUNT(*) AS n FROM datacenters GROUP BY corp_id').all().map((r) => [r.corp_id, r.n]));
+  const acks = db.prepare('SELECT policy_id, corp_id, version FROM policy_acks').all();
+  const ackMap = new Map(acks.map((a) => [`${a.policy_id}:${a.corp_id}`, a.version]));
+
+  const devStmt = db.prepare('SELECT * FROM devices WHERE corp_id = ?');
+  const rows = corps.map((c) => {
+    const policies = policiesForCorp(db, c.id, allPolicies);
+    const devices = devStmt.all(c.id).map(deviceOut);
+    const byType = Object.fromEntries(DEVICE_TYPES.map((t) => [t, 0]));
+    let violating = 0;
+    let blocking = 0;
+    for (const d of devices) {
+      byType[d.type] = (byType[d.type] || 0) + 1;
+      const v = evaluateDevice(d, policies);
+      if (v.length) violating += 1;
+      if (v.some((x) => x.enforcement === 'enforce')) blocking += 1;
+    }
+    const pendingAcks = policies.filter((p) => p.enabled && (ackMap.get(`${p.id}:${c.id}`) ?? 0) < p.version).length;
+    return {
+      ...corpOut(c),
+      datacenters: dcCount.get(c.id) || 0,
+      devices: devices.length,
+      byType,
+      violatingDevices: violating,
+      // enforce 정책이 생기기 전에 등록된 장비 등 — 지금 수정하면 거부될 장비 수
+      enforceViolatingDevices: blocking,
+      appliedPolicies: policies.filter((p) => p.enabled).length,
+      pendingAcks,
+    };
+  });
+  const sum = (k) => rows.reduce((a, r) => a + r[k], 0);
+  return {
+    corporations: rows,
+    totals: {
+      corporations: rows.length,
+      datacenters: sum('datacenters'),
+      devices: sum('devices'),
+      vcenters: rows.reduce((a, r) => a + r.byType.vcenter, 0),
+      violatingDevices: sum('violatingDevices'),
+      pendingAcks: sum('pendingAcks'),
+    },
+    generatedAt: Date.now(),
+  };
+}
+
+export function overviewRouter(db) {
+  const r = express.Router();
+  r.get('/overview', requireAuth, (req, res) => res.json(buildOverview(db, req.user)));
+  r.get('/audit', requireCentralAdmin, (req, res) => {
+    const limit = Math.min(Math.max(Number(req.query.limit) || 200, 1), 1000);
+    res.json(db.prepare('SELECT * FROM audit_log ORDER BY id DESC LIMIT ?').all(limit));
+  });
+  r.get('/meta', requireAuth, (_req, res) => res.json({ deviceTypes: DEVICE_TYPES }));
+  return r;
+}

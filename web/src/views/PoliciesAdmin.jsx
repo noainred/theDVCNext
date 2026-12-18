@@ -1,0 +1,170 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { get, post, patch, del, label, fmtTime } from '../api.js';
+import Table from '../components/Table.jsx';
+import { ErrorBox, Card, Field } from '../components/ui.jsx';
+
+const TYPES = ['naming', 'required_fields', 'monitoring'];
+const DEVICE_TYPES = ['vcenter', 'esxi_host', 'server', 'storage', 'network', 'san_switch', 'other'];
+const FIELDS = { mgmtAddress: '관리 주소', vendor: '제조사', model: '모델', serial: '시리얼', owner: '담당자' };
+const EMPTY = {
+  name: '', type: 'naming', enforcement: 'audit', description: '', targetAll: true, targetCorpIds: [], enabled: true,
+  rules: { pattern: '', fields: [], deviceTypes: [], pollIntervalSec: '', thresholds: { cpu: '', memory: '', disk: '' } },
+};
+
+function toggleIn(list, v) { return list.includes(v) ? list.filter((x) => x !== v) : [...list, v]; }
+
+function rulesBody(f) {
+  const r = f.rules;
+  if (f.type === 'naming') return { pattern: r.pattern, deviceTypes: r.deviceTypes };
+  if (f.type === 'required_fields') return { fields: r.fields, deviceTypes: r.deviceTypes };
+  const th = Object.fromEntries(Object.entries(r.thresholds || {}).filter(([, v]) => v !== '' && v != null).map(([k, v]) => [k, Number(v)]));
+  return { ...(r.pollIntervalSec !== '' && r.pollIntervalSec != null ? { pollIntervalSec: Number(r.pollIntervalSec) } : {}), thresholds: th };
+}
+
+function describeRules(p) {
+  const r = p.rules;
+  const types = r.deviceTypes?.length ? ` (${r.deviceTypes.map(label).join(', ')})` : '';
+  if (p.type === 'naming') return `${r.pattern}${types}`;
+  if (p.type === 'required_fields') return `${r.fields.map((f) => FIELDS[f] || f).join(', ')}${types}`;
+  const th = r.thresholds || {};
+  return [r.pollIntervalSec != null && `주기 ${r.pollIntervalSec}초`, th.cpu != null && `CPU ${th.cpu}%`, th.memory != null && `메모리 ${th.memory}%`, th.disk != null && `디스크 ${th.disk}%`]
+    .filter(Boolean).join(' · ');
+}
+
+export default function PoliciesAdmin({ corps, canEdit }) {
+  const [rows, setRows] = useState([]);
+  const [form, setForm] = useState(null);
+  const [error, setError] = useState(null);
+  const [msg, setMsg] = useState(null);
+  const load = useCallback(() => get('/api/policies').then(setRows, setError), []);
+  useEffect(() => { load(); }, [load]);
+  const corpCode = (id) => corps.find((c) => c.id === id)?.code || `#${id}`;
+
+  const save = async () => {
+    setError(null); setMsg(null);
+    const body = {
+      name: form.name, description: form.description, enforcement: form.enforcement, enabled: form.enabled,
+      targetAll: form.targetAll, targetCorpIds: form.targetAll ? [] : form.targetCorpIds, rules: rulesBody(form),
+    };
+    try {
+      if (form.id) await patch(`/api/policies/${form.id}`, body);
+      else await post('/api/policies', { ...body, type: form.type });
+      setMsg(form.id ? '정책을 고쳤습니다. 버전이 올라가 대상 법인이 다시 확인해야 합니다.' : '정책을 내렸습니다.');
+      setForm(null);
+      load();
+    } catch (e) { setError(e); }
+  };
+  const remove = async (p) => {
+    if (!window.confirm(`${p.name} 정책을 삭제할까요?`)) return;
+    try { await del(`/api/policies/${p.id}`); load(); } catch (e) { setError(e); }
+  };
+  const editRow = (p) => setForm({
+    ...EMPTY, ...p,
+    rules: {
+      ...EMPTY.rules, ...p.rules,
+      pollIntervalSec: p.rules.pollIntervalSec ?? '',
+      thresholds: { ...EMPTY.rules.thresholds, ...(p.rules.thresholds || {}) },
+    },
+  });
+  const setRule = (k, v) => setForm({ ...form, rules: { ...form.rules, [k]: v } });
+
+  return (
+    <>
+      <h2>정책 관리</h2>
+      <p className="sub">중앙이 법인에 내리는 정책입니다. 강제 정책은 위반 장비의 등록·수정을 거부하고, 감사 정책은 위반을 집계만 합니다.</p>
+      <ErrorBox error={error} />
+      {msg && <div className="ok">{msg}</div>}
+      {form && (
+        <Card title={form.id ? `정책 수정 — ${form.name} (현재 v${form.version})` : '새 정책'}>
+          <div className="form">
+            <Field label="이름 *"><input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
+            <Field label="종류">
+              <select value={form.type} disabled={!!form.id} onChange={(e) => setForm({ ...form, type: e.target.value })}>
+                {TYPES.map((t) => <option key={t} value={t}>{label(t)}</option>)}
+              </select>
+            </Field>
+            {form.type !== 'monitoring' && (
+              <Field label="방식">
+                <select value={form.enforcement} onChange={(e) => setForm({ ...form, enforcement: e.target.value })}>
+                  {['audit', 'enforce'].map((t) => <option key={t} value={t}>{label(t)}</option>)}
+                </select>
+              </Field>
+            )}
+            <Field label="설명"><input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></Field>
+          </div>
+
+          <div style={{ marginTop: 12 }}>
+            {form.type === 'naming' && (
+              <Field label="이름 규칙(정규식) — 예: ^KR-[A-Z0-9-]+$">
+                <input value={form.rules.pattern} onChange={(e) => setRule('pattern', e.target.value)} />
+              </Field>
+            )}
+            {form.type === 'required_fields' && (
+              <Field label="필수 항목">
+                <div className="checks">
+                  {Object.entries(FIELDS).map(([k, t]) => (
+                    <label key={k}><input type="checkbox" checked={form.rules.fields.includes(k)} onChange={() => setRule('fields', toggleIn(form.rules.fields, k))} />{t}</label>
+                  ))}
+                </div>
+              </Field>
+            )}
+            {form.type !== 'monitoring' && (
+              <Field label="적용 장비 종류(비우면 전체)">
+                <div className="checks">
+                  {DEVICE_TYPES.map((k) => (
+                    <label key={k}><input type="checkbox" checked={form.rules.deviceTypes.includes(k)} onChange={() => setRule('deviceTypes', toggleIn(form.rules.deviceTypes, k))} />{label(k)}</label>
+                  ))}
+                </div>
+              </Field>
+            )}
+            {form.type === 'monitoring' && (
+              <div className="form">
+                <Field label="수집 주기(초, 30~86400)"><input value={form.rules.pollIntervalSec} onChange={(e) => setRule('pollIntervalSec', e.target.value)} /></Field>
+                {['cpu', 'memory', 'disk'].map((k) => (
+                  <Field key={k} label={`${{ cpu: 'CPU', memory: '메모리', disk: '디스크' }[k]} 임계치(%)`}>
+                    <input value={form.rules.thresholds[k]} onChange={(e) => setRule('thresholds', { ...form.rules.thresholds, [k]: e.target.value })} />
+                  </Field>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div style={{ marginTop: 12 }}>
+            <Field label="대상 법인">
+              <div className="checks">
+                <label><input type="checkbox" checked={form.targetAll} onChange={() => setForm({ ...form, targetAll: !form.targetAll })} />전 법인</label>
+                {!form.targetAll && corps.map((c) => (
+                  <label key={c.id}><input type="checkbox" checked={form.targetCorpIds.includes(c.id)} onChange={() => setForm({ ...form, targetCorpIds: toggleIn(form.targetCorpIds, c.id) })} />{c.code}</label>
+                ))}
+              </div>
+            </Field>
+            <label className="checks" style={{ marginTop: 8 }}><input type="checkbox" checked={form.enabled} onChange={() => setForm({ ...form, enabled: !form.enabled })} />사용</label>
+          </div>
+          <div className="actions" style={{ marginTop: 12 }}>
+            <button className="primary" onClick={save} disabled={!form.name}>{form.id ? '고쳐서 다시 내리기' : '정책 내리기'}</button>
+            <button onClick={() => setForm(null)}>취소</button>
+          </div>
+        </Card>
+      )}
+      <Card title={`정책 ${rows.length}건`} actions={canEdit && !form && <button className="primary" onClick={() => setForm(EMPTY)}>새 정책</button>}>
+        <Table
+          rows={rows}
+          columns={[
+            { key: 'name', title: '정책' },
+            { key: 'type', title: '종류', render: (p) => label(p.type) },
+            { key: 'enforcement', title: '방식', render: (p) => (p.type === 'monitoring' ? '설정 배포' : label(p.enforcement)) },
+            { key: 'rules', title: '규칙', sort: (p) => describeRules(p), render: (p) => describeRules(p) },
+            { key: 'target', title: '대상', sort: (p) => (p.targetAll ? '' : p.targetCorpIds.map(corpCode).join(',')), render: (p) => (p.targetAll ? '전 법인' : p.targetCorpIds.map(corpCode).join(', ')) },
+            { key: 'enabled', title: '상태', render: (p) => (p.enabled ? <span className="badge good">사용</span> : <span className="badge">중지</span>) },
+            { key: 'version', title: '버전' },
+            { key: 'updatedAt', title: '수정', render: (p) => fmtTime(p.updatedAt) },
+            ...(canEdit ? [{
+              key: 'act', title: '', nosort: true,
+              render: (p) => <div className="actions"><button onClick={() => editRow(p)}>수정</button><button className="danger" onClick={() => remove(p)}>삭제</button></div>,
+            }] : []),
+          ]}
+        />
+      </Card>
+    </>
+  );
+}

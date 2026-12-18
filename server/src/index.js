@@ -1,0 +1,23 @@
+// 서버 진입점.
+//   PORT(기본 8080) · DB_FILE(기본 ./data/dvc.db) · WEB_DIST(기본 ../web/dist) · SECURE_COOKIE=1(HTTPS 뒤에서)
+//   INIT_ADMIN_PASSWORD(첫 기동 때만)
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { openDb } from './db.js';
+import { createApp } from './app.js';
+import { ensureInitialAdmin } from './bootstrap.js';
+import { pruneSessions } from './auth/session.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const dbFile = process.env.DB_FILE || path.resolve(here, '../data/dvc.db');
+const db = openDb(dbFile);
+ensureInitialAdmin(db);
+
+const app = createApp(db, {
+  webDist: process.env.WEB_DIST || path.resolve(here, '../../web/dist'),
+  secureCookie: process.env.SECURE_COOKIE === '1',
+});
+setInterval(() => pruneSessions(db), 10 * 60 * 1000).unref();
+
+const port = Number(process.env.PORT) || 8080;
+app.listen(port, () => console.log(`[server] http://localhost:${port}  (db: ${dbFile})`));

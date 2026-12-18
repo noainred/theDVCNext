@@ -1,0 +1,324 @@
+// 법인 · 데이터센터 · 장비 · 법인에 적용된 정책.
+//
+//   법인 등록/수정/삭제          : central_admin
+//   데이터센터 등록/수정/삭제     : 그 법인의 corp_admin
+//   장비 등록/수정/삭제          : 그 법인의 corp_admin·corp_operator (중앙 역할만으로는 불가 — 읽기만)
+//   조회                         : 중앙(central_*) 또는 그 법인 소속
+//   조회 범위 밖 법인은 404, 조회는 되나 쓰기 불가는 403.
+import express from 'express';
+import {
+  requireAuth, requireCentralAdmin, canReadCorp, canManageDevices, canManageCorp, readableCorpIds, isCentralAdmin, corpRole,
+} from '../auth/access.js';
+import { DEVICE_TYPES, evaluateDevice, effectiveMonitoring } from '../policy/engine.js';
+import { policiesForCorp } from '../policy/store.js';
+import { audit } from '../audit.js';
+import { now } from '../db.js';
+import {
+  wrap, bad, notFound, forbidden, conflict, reqStr, optStr, oneOf, intId, mapUnique, HttpError,
+} from '../validate.js';
+
+const CORP_STATUS = ['active', 'inactive'];
+const DEVICE_STATUS = ['active', 'maintenance', 'retired'];
+
+export const corpOut = (c) => ({
+  id: c.id, code: c.code, name: c.name, country: c.country, region: c.region, status: c.status,
+  createdAt: c.created_at, updatedAt: c.updated_at,
+});
+const dcOut = (d) => ({
+  id: d.id, corpId: d.corp_id, code: d.code, name: d.name, location: d.location, createdAt: d.created_at, updatedAt: d.updated_at,
+});
+export const deviceOut = (d) => ({
+  id: d.id, corpId: d.corp_id, datacenterId: d.datacenter_id, type: d.type, name: d.name, mgmtAddress: d.mgmt_address,
+  vendor: d.vendor, model: d.model, serial: d.serial, owner: d.owner, status: d.status, notes: d.notes,
+  createdAt: d.created_at, updatedAt: d.updated_at,
+});
+
+export function corpsRouter(db) {
+  const r = express.Router();
+  r.use(requireAuth);
+
+  /** 조회 가능한 법인을 읽는다. 범위 밖·없음 모두 404. */
+  function readCorp(req) {
+    const id = intId(req.params.corpId, 'corpId');
+    if (!canReadCorp(req.user, id)) throw notFound('corporation');
+    const c = db.prepare('SELECT * FROM corporations WHERE id = ?').get(id);
+    if (!c) throw notFound('corporation');
+    return c;
+  }
+  const needDevices = (req, c) => {
+    if (!canManageDevices(req.user, c.id)) throw forbidden('법인 소속 관리자·운영자만 이 법인의 장비를 관리할 수 있습니다.');
+  };
+  const needCorpAdmin = (req, c) => {
+    if (!canManageCorp(req.user, c.id)) throw forbidden('법인 관리자(corp_admin)만 할 수 있습니다.');
+  };
+
+  // ── 법인 ──────────────────────────────────────────────────────
+  r.get('/', (req, res) => {
+    const ids = readableCorpIds(req.user);
+    const all = db.prepare('SELECT * FROM corporations ORDER BY code').all();
+    const list = ids === null ? all : all.filter((c) => ids.includes(c.id));
+    res.json(list.map((c) => ({ ...corpOut(c), myRole: corpRole(req.user, c.id) })));
+  });
+
+  r.post('/', requireCentralAdmin, wrap((req, res) => {
+    const b = req.body || {};
+    const code = reqStr(b.code, 32, 'code').toUpperCase();
+    if (!/^[A-Z0-9_-]{2,32}$/.test(code)) throw bad('법인 코드는 영문 대문자·숫자·_ - 2~32자입니다.');
+    const t = now();
+    let info;
+    try {
+      info = db.prepare('INSERT INTO corporations (code, name, country, region, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(code, reqStr(b.name, 100, 'name'), optStr(b.country, 64, 'country') || '', optStr(b.region, 64, 'region') || '',
+          oneOf(b.status, CORP_STATUS, 'status', 'active'), t, t);
+    } catch (e) { mapUnique(e, '이미 있는 법인 코드입니다.'); }
+    const c = db.prepare('SELECT * FROM corporations WHERE id = ?').get(info.lastInsertRowid);
+    audit(db, req.user, 'corp.create', { corpId: c.id, target: code });
+    res.status(201).json(corpOut(c));
+  }));
+
+  r.get('/:corpId', wrap((req, res) => {
+    const c = readCorp(req);
+    res.json({ ...corpOut(c), myRole: corpRole(req.user, c.id), canManageDevices: canManageDevices(req.user, c.id), canManageCorp: canManageCorp(req.user, c.id) });
+  }));
+
+  r.patch('/:corpId', requireCentralAdmin, wrap((req, res) => {
+    const c = readCorp(req);
+    const b = req.body || {};
+    const name = b.name === undefined ? c.name : reqStr(b.name, 100, 'name');
+    const country = optStr(b.country, 64, 'country') ?? c.country;
+    const region = optStr(b.region, 64, 'region') ?? c.region;
+    const status = b.status === undefined ? c.status : oneOf(b.status, CORP_STATUS, 'status');
+    db.prepare('UPDATE corporations SET name = ?, country = ?, region = ?, status = ?, updated_at = ? WHERE id = ?')
+      .run(name, country, region, status, now(), c.id);
+    audit(db, req.user, 'corp.update', { corpId: c.id, target: c.code, detail: { name, country, region, status } });
+    res.json(corpOut(db.prepare('SELECT * FROM corporations WHERE id = ?').get(c.id)));
+  }));
+
+  r.delete('/:corpId', requireCentralAdmin, wrap((req, res) => {
+    const c = readCorp(req);
+    const n = db.prepare('SELECT COUNT(*) AS n FROM datacenters WHERE corp_id = ?').get(c.id).n;
+    if (n) throw conflict('데이터센터가 남아 있는 법인은 삭제할 수 없습니다. 비활성(inactive)으로 바꾸세요.');
+    db.prepare('DELETE FROM corporations WHERE id = ?').run(c.id);
+    audit(db, req.user, 'corp.delete', { target: c.code });
+    res.json({ ok: true });
+  }));
+
+  /** 법인 소속 사용자 목록(조회 전용 — 소속 변경은 중앙 사용자 관리에서만). */
+  r.get('/:corpId/members', wrap((req, res) => {
+    const c = readCorp(req);
+    const rows = db.prepare(
+      `SELECT u.id, u.username, u.display_name, u.disabled, m.role FROM memberships m JOIN users u ON u.id = m.user_id
+        WHERE m.corp_id = ? ORDER BY u.username`,
+    ).all(c.id);
+    res.json(rows.map((u) => ({ id: u.id, username: u.username, displayName: u.display_name, disabled: !!u.disabled, role: u.role })));
+  }));
+
+  // ── 데이터센터 ─────────────────────────────────────────────────
+  r.get('/:corpId/datacenters', wrap((req, res) => {
+    const c = readCorp(req);
+    const rows = db.prepare(
+      `SELECT d.*, (SELECT COUNT(*) FROM devices v WHERE v.datacenter_id = d.id) AS device_count,
+              (SELECT COUNT(*) FROM devices v WHERE v.datacenter_id = d.id AND v.type = 'vcenter') AS vcenter_count
+         FROM datacenters d WHERE d.corp_id = ? ORDER BY d.code`,
+    ).all(c.id);
+    res.json(rows.map((d) => ({ ...dcOut(d), deviceCount: d.device_count, vcenterCount: d.vcenter_count })));
+  }));
+
+  r.post('/:corpId/datacenters', wrap((req, res) => {
+    const c = readCorp(req);
+    needCorpAdmin(req, c);
+    const b = req.body || {};
+    const code = reqStr(b.code, 32, 'code').toUpperCase();
+    if (!/^[A-Z0-9_-]{1,32}$/.test(code)) throw bad('데이터센터 코드는 영문 대문자·숫자·_ - 1~32자입니다.');
+    const t = now();
+    let info;
+    try {
+      info = db.prepare('INSERT INTO datacenters (corp_id, code, name, location, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(c.id, code, reqStr(b.name, 100, 'name'), optStr(b.location, 200, 'location') || '', req.user.id, t, t);
+    } catch (e) { mapUnique(e, '이 법인에 같은 코드의 데이터센터가 있습니다.'); }
+    const d = db.prepare('SELECT * FROM datacenters WHERE id = ?').get(info.lastInsertRowid);
+    audit(db, req.user, 'datacenter.create', { corpId: c.id, target: code });
+    res.status(201).json(dcOut(d));
+  }));
+
+  function readDc(c, idRaw) {
+    const d = db.prepare('SELECT * FROM datacenters WHERE id = ? AND corp_id = ?').get(intId(idRaw, 'datacenterId'), c.id);
+    if (!d) throw notFound('datacenter');
+    return d;
+  }
+
+  r.patch('/:corpId/datacenters/:id', wrap((req, res) => {
+    const c = readCorp(req);
+    const d = readDc(c, req.params.id);
+    needCorpAdmin(req, c);
+    const b = req.body || {};
+    const name = b.name === undefined ? d.name : reqStr(b.name, 100, 'name');
+    const location = optStr(b.location, 200, 'location') ?? d.location;
+    db.prepare('UPDATE datacenters SET name = ?, location = ?, updated_at = ? WHERE id = ?').run(name, location, now(), d.id);
+    audit(db, req.user, 'datacenter.update', { corpId: c.id, target: d.code });
+    res.json(dcOut(db.prepare('SELECT * FROM datacenters WHERE id = ?').get(d.id)));
+  }));
+
+  r.delete('/:corpId/datacenters/:id', wrap((req, res) => {
+    const c = readCorp(req);
+    const d = readDc(c, req.params.id);
+    needCorpAdmin(req, c);
+    const n = db.prepare('SELECT COUNT(*) AS n FROM devices WHERE datacenter_id = ?').get(d.id).n;
+    if (n) throw conflict('장비가 남아 있는 데이터센터는 삭제할 수 없습니다.');
+    db.prepare('DELETE FROM datacenters WHERE id = ?').run(d.id);
+    audit(db, req.user, 'datacenter.delete', { corpId: c.id, target: d.code });
+    res.json({ ok: true });
+  }));
+
+  // ── 장비 ──────────────────────────────────────────────────────
+  r.get('/:corpId/devices', wrap((req, res) => {
+    const c = readCorp(req);
+    const where = ['corp_id = ?'];
+    const args = [c.id];
+    if (req.query.type) { where.push('type = ?'); args.push(oneOf(req.query.type, DEVICE_TYPES, 'type')); }
+    if (req.query.datacenterId) { where.push('datacenter_id = ?'); args.push(intId(req.query.datacenterId, 'datacenterId')); }
+    if (typeof req.query.q === 'string' && req.query.q.trim()) {
+      const q = `%${req.query.q.trim().slice(0, 64).replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
+      where.push("(name LIKE ? ESCAPE '\\' OR mgmt_address LIKE ? ESCAPE '\\' OR serial LIKE ? ESCAPE '\\')");
+      args.push(q, q, q);
+    }
+    const rows = db.prepare(`SELECT * FROM devices WHERE ${where.join(' AND ')} ORDER BY name`).all(...args);
+    const policies = policiesForCorp(db, c.id);
+    res.json(rows.map((d) => {
+      const out = deviceOut(d);
+      return { ...out, violations: evaluateDevice(out, policies) };
+    }));
+  }));
+
+  /** 요청 본문 → 장비 필드(부분 수정 시 cur 값을 기본으로). */
+  function deviceInput(c, b, cur) {
+    const pick = (k, max) => optStr(b[k], max, k) ?? (cur ? cur[k] : '');
+    const out = {
+      type: b.type === undefined && cur ? cur.type : oneOf(b.type, DEVICE_TYPES, 'type'),
+      name: b.name === undefined && cur ? cur.name : reqStr(b.name, 128, 'name'),
+      datacenterId: b.datacenterId === undefined && cur ? cur.datacenterId : intId(b.datacenterId, 'datacenterId'),
+      mgmtAddress: pick('mgmtAddress', 255),
+      vendor: pick('vendor', 100),
+      model: pick('model', 100),
+      serial: pick('serial', 100),
+      owner: pick('owner', 100),
+      status: b.status === undefined ? (cur ? cur.status : 'active') : oneOf(b.status, DEVICE_STATUS, 'status'),
+      notes: optStr(b.notes, 2000, 'notes') ?? (cur ? cur.notes : ''),
+    };
+    // 장비는 자기 법인의 데이터센터에만 둘 수 있다(다른 법인 데이터센터 id 를 넣어 넘기는 것 차단).
+    if (!db.prepare('SELECT 1 FROM datacenters WHERE id = ? AND corp_id = ?').get(out.datacenterId, c.id)) {
+      throw bad('이 법인의 데이터센터가 아닙니다.');
+    }
+    return out;
+  }
+
+  /** enforce 정책 위반이면 422 로 거부, audit 위반은 응답에 경고로 싣는다. */
+  function checkPolicies(c, dev) {
+    const violations = evaluateDevice(dev, policiesForCorp(db, c.id));
+    const blocking = violations.filter((v) => v.enforcement === 'enforce');
+    if (blocking.length) {
+      const e = new HttpError(422, 'policy_violation', blocking.map((v) => `[${v.policyName}] ${v.message}`).join(' / '));
+      e.violations = blocking;
+      throw e;
+    }
+    return violations;
+  }
+
+  r.post('/:corpId/devices', wrap((req, res) => {
+    const c = readCorp(req);
+    needDevices(req, c);
+    if (c.status !== 'active') throw conflict('비활성 법인에는 장비를 등록할 수 없습니다.');
+    const d = deviceInput(c, req.body || {}, null);
+    const warnings = checkPolicies(c, d);
+    const t = now();
+    let info;
+    try {
+      info = db.prepare(
+        `INSERT INTO devices (corp_id, datacenter_id, type, name, mgmt_address, vendor, model, serial, owner, status, notes,
+                              created_by, updated_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(c.id, d.datacenterId, d.type, d.name, d.mgmtAddress, d.vendor, d.model, d.serial, d.owner, d.status, d.notes,
+        req.user.id, req.user.id, t, t);
+    } catch (e) { mapUnique(e, '이 법인에 같은 이름의 장비가 있습니다.'); }
+    audit(db, req.user, 'device.create', { corpId: c.id, target: d.name, detail: { type: d.type, datacenterId: d.datacenterId } });
+    res.status(201).json({ ...deviceOut(db.prepare('SELECT * FROM devices WHERE id = ?').get(info.lastInsertRowid)), violations: warnings });
+  }));
+
+  function readDevice(c, idRaw) {
+    const d = db.prepare('SELECT * FROM devices WHERE id = ? AND corp_id = ?').get(intId(idRaw), c.id);
+    if (!d) throw notFound('device');
+    return d;
+  }
+
+  r.patch('/:corpId/devices/:id', wrap((req, res) => {
+    const c = readCorp(req);
+    const cur = deviceOut(readDevice(c, req.params.id));
+    needDevices(req, c);
+    const d = deviceInput(c, req.body || {}, cur);
+    const warnings = checkPolicies(c, d);
+    try {
+      db.prepare(
+        `UPDATE devices SET datacenter_id = ?, type = ?, name = ?, mgmt_address = ?, vendor = ?, model = ?, serial = ?, owner = ?,
+                            status = ?, notes = ?, updated_by = ?, updated_at = ? WHERE id = ?`,
+      ).run(d.datacenterId, d.type, d.name, d.mgmtAddress, d.vendor, d.model, d.serial, d.owner, d.status, d.notes, req.user.id, now(), cur.id);
+    } catch (e) { mapUnique(e, '이 법인에 같은 이름의 장비가 있습니다.'); }
+    audit(db, req.user, 'device.update', { corpId: c.id, target: d.name });
+    res.json({ ...deviceOut(db.prepare('SELECT * FROM devices WHERE id = ?').get(cur.id)), violations: warnings });
+  }));
+
+  r.delete('/:corpId/devices/:id', wrap((req, res) => {
+    const c = readCorp(req);
+    const d = readDevice(c, req.params.id);
+    needDevices(req, c);
+    db.prepare('DELETE FROM devices WHERE id = ?').run(d.id);
+    audit(db, req.user, 'device.delete', { corpId: c.id, target: d.name });
+    res.json({ ok: true });
+  }));
+
+  // ── 법인에 적용된 정책 ─────────────────────────────────────────
+  r.get('/:corpId/policies', wrap((req, res) => {
+    const c = readCorp(req);
+    const policies = policiesForCorp(db, c.id);
+    const acks = new Map(db.prepare('SELECT policy_id, version, acked_at FROM policy_acks WHERE corp_id = ?').all(c.id)
+      .map((a) => [a.policy_id, a]));
+    const devices = db.prepare('SELECT * FROM devices WHERE corp_id = ?').all(c.id).map(deviceOut);
+    const violationCount = new Map();
+    for (const d of devices) for (const v of evaluateDevice(d, policies)) violationCount.set(v.policyId, (violationCount.get(v.policyId) || 0) + 1);
+    res.json({
+      policies: policies.map((p) => {
+        const a = acks.get(p.id);
+        return {
+          ...p, targetCorpIds: undefined,
+          ackedVersion: a ? a.version : null, ackedAt: a ? a.acked_at : null,
+          needsAck: p.enabled && (!a || a.version < p.version),
+          violatingDevices: violationCount.get(p.id) || 0,
+        };
+      }),
+      monitoring: effectiveMonitoring(policies),
+      deviceCount: devices.length,
+    });
+  }));
+
+  r.post('/:corpId/policies/:policyId/ack', wrap((req, res) => {
+    const c = readCorp(req);
+    needCorpAdmin(req, c);
+    const pid = intId(req.params.policyId, 'policyId');
+    const p = policiesForCorp(db, c.id).find((x) => x.id === pid);
+    if (!p) throw notFound('policy');
+    db.prepare(
+      `INSERT INTO policy_acks (policy_id, corp_id, version, acked_by, acked_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (policy_id, corp_id) DO UPDATE SET version = excluded.version, acked_by = excluded.acked_by, acked_at = excluded.acked_at`,
+    ).run(p.id, c.id, p.version, req.user.id, now());
+    audit(db, req.user, 'policy.ack', { corpId: c.id, target: p.name, detail: { version: p.version } });
+    res.json({ ok: true, version: p.version });
+  }));
+
+  // ── 법인 감사 로그(corp_admin · central_admin) ──────────────────
+  r.get('/:corpId/audit', wrap((req, res) => {
+    const c = readCorp(req);
+    if (!canManageCorp(req.user, c.id) && !isCentralAdmin(req.user)) throw forbidden('법인 관리자 또는 중앙 관리자만 볼 수 있습니다.');
+    const limit = Math.min(Math.max(Number(req.query.limit) || 200, 1), 1000);
+    res.json(db.prepare('SELECT * FROM audit_log WHERE corp_id = ? ORDER BY id DESC LIMIT ?').all(c.id, limit));
+  }));
+
+  return r;
+}

@@ -1,0 +1,60 @@
+// Express 앱 조립 — 테스트가 DB 를 주입할 수 있게 index.js 와 분리한다.
+import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import { sessionMiddleware } from './auth/session.js';
+import { authRouter } from './routes/auth.js';
+import { usersRouter } from './routes/users.js';
+import { corpsRouter } from './routes/corps.js';
+import { policiesRouter } from './routes/policies.js';
+import { overviewRouter } from './routes/overview.js';
+import { HttpError } from './validate.js';
+
+export function createApp(db, { webDist = null, secureCookie = false } = {}) {
+  const app = express();
+  app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    next();
+  });
+  app.use(express.json({ limit: '256kb' }));
+  app.use(sessionMiddleware(db));
+
+  // 상태를 바꾸는 요청은 JSON 만 받는다(폼 POST 를 이용한 교차 사이트 요청 차단 — SameSite 쿠키와 이중 방어).
+  app.use('/api', (req, res, next) => {
+    const ct = req.headers['content-type'];
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) && ct && !/^application\/json\s*(;|$)/i.test(ct)) {
+      return res.status(415).json({ error: 'unsupported_media_type' });
+    }
+    next();
+  });
+
+  app.get('/api/health', (_req, res) => res.json({ ok: true }));
+  app.use('/api/auth', authRouter(db, { secureCookie }));
+  app.use('/api/users', usersRouter(db));
+  app.use('/api/corps', corpsRouter(db));
+  app.use('/api/policies', policiesRouter(db));
+  app.use('/api', overviewRouter(db));
+  app.use('/api', (_req, res) => res.status(404).json({ error: 'not_found' }));
+
+  if (webDist && fs.existsSync(path.join(webDist, 'index.html'))) {
+    app.use(express.static(webDist, { index: false }));
+    app.get('*', (_req, res) => res.sendFile(path.join(webDist, 'index.html')));
+  }
+
+  // eslint-disable-next-line no-unused-vars
+  app.use((err, _req, res, _next) => {
+    if (err instanceof HttpError) {
+      const body = { error: err.error, message: err.message };
+      if (err.violations) body.violations = err.violations;
+      return res.status(err.status).json(body);
+    }
+    if (err?.type === 'entity.parse.failed') return res.status(400).json({ error: 'bad_json' });
+    if (err?.type === 'entity.too.large') return res.status(413).json({ error: 'too_large' });
+    console.error('[error]', err);
+    res.status(500).json({ error: 'internal' });
+  });
+  return app;
+}

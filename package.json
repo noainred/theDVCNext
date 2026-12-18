@@ -1,0 +1,15 @@
+{
+  "name": "thedvcnext",
+  "version": "0.1.0",
+  "private": true,
+  "description": "법인 분산 등록 · 중앙 관리형 글로벌 인프라 운영 포탈",
+  "type": "module",
+  "engines": { "node": ">=22.5.0" },
+  "scripts": {
+    "install:all": "npm --prefix server install && npm --prefix web install",
+    "test": "npm --prefix server test",
+    "build": "npm --prefix web run build",
+    "verify": "npm --prefix server test && npm --prefix web run build",
+    "start": "npm --prefix server run start"
+  }
+}
