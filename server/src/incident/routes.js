@@ -9,6 +9,8 @@ import { wrap, notFound, forbidden, bad, intId } from '../validate.js';
 import { audit } from '../audit.js';
 import { now, tx } from '../db.js';
 import { analyzeIncident } from './incidents.js';
+import { postmortemMarkdown } from './postmortem.js';
+import { validTz } from '../monitor/schedule.js';
 
 const limitOf = (q) => Math.min(Math.max(Number(q) || 100, 1), 500);
 
@@ -54,6 +56,15 @@ export function incidentsRouter(db) {
     const where = ['i.corp_id = ?']; const args = [c.id];
     if (req.query.open === '1') where.push('i.closed_at IS NULL');
     res.json(listIncidents(db, where, args, limitOf(req.query.limit)));
+  }));
+
+  /** 회고 초안(마크다운) — ?tz=IANA(기본 Asia/Seoul). 조회 권한이면 누구나. */
+  r.get('/corps/:corpId/incidents/:id(\\d+)/postmortem', wrap((req, res) => {
+    const c = readCorpOr404(db, req.user, req.params.corpId);
+    const inc = db.prepare('SELECT * FROM incidents WHERE id = ? AND corp_id = ?').get(Number(req.params.id), c.id);
+    if (!inc) throw notFound('incident');
+    const tz = typeof req.query.tz === 'string' && validTz(req.query.tz) ? req.query.tz : 'Asia/Seoul';
+    res.json({ markdown: postmortemMarkdown(db, inc, { tz }), tz, filename: `incident-${inc.id}-postmortem.md` });
   }));
 
   r.get('/corps/:corpId/incidents/:id(\\d+)', wrap((req, res) => {

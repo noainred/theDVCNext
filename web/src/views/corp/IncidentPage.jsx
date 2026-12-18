@@ -5,6 +5,7 @@ import { Crumbs } from '../../components/nav.jsx';
 import EventsTable from '../../components/EventsTable.jsx';
 import Table from '../../components/Table.jsx';
 import { CONF } from '../../components/IncidentsTable.jsx';
+import Postmortem from '../../components/Postmortem.jsx';
 
 /** 사건 첫 이벤트 기준 상대 시각 — '35분 전' · '3분 뒤' */
 const rel = (ms) => { const m = Math.round(Math.abs(ms) / 60000); return m === 0 ? '거의 같은 때' : ms < 0 ? `${m}분 전` : `${m}분 뒤`; };
@@ -41,7 +42,10 @@ export default function IncidentPage({ corpId, incidentId }) {
           <h2>사건 #{d.id} {d.open ? <span className="badge bad">진행 중</span> : <span className="badge good">복구</span>}</h2>
           <p className="sub">시작 {fmtTime(d.openedAt)}{d.closedAt ? ` · 복구 ${fmtTime(d.closedAt)}` : ''} · {d.byKind.map((k) => `${k.label} ${k.count}`).join(' · ')}</p>
         </div>
-        <button onClick={load}>새로고침</button>
+        <div className="actions">
+          <button onClick={() => document.getElementById('postmortem')?.scrollIntoView({ behavior: 'smooth' })}>회고 초안</button>
+          <button onClick={load}>새로고침</button>
+        </div>
       </div>
       <ErrorBox error={error} />
       <div className="inc-bar">
@@ -100,6 +104,7 @@ export default function IncidentPage({ corpId, incidentId }) {
       <Card title={`이벤트 순서 ${d.events.length}건`}>
         <EventsTable rows={d.events} limit={50} canAck={() => d.canManage} onChange={load} />
       </Card>
+      <div id="postmortem"><Postmortem corpId={d.corpId} incidentId={d.id} /></div>
     </>
   );
 }
