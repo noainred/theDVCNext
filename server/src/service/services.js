@@ -239,12 +239,34 @@ export function propagate(list, deps) {
       x.insights.sort((a, b) => LEVEL_RANK[a.level] - LEVEL_RANK[b.level]);
       if (x.status === 'ok' && x.insights.some((i) => i.level === 'warn')) x.status = 'warn';
     }
+    // 계층 칸 '상위 서비스' — 상위가 문제면 주의, 주의면 참고(번짐과 같은 단계). 상위가 없으면 null
+    if (x.layers && (up.get(x.id) || []).length) {
+      const badUp = hits.filter((h) => own.get(h.u.id) === 'bad');
+      x.layers.deps = badUp.length ? { tone: 'warn', n: hits.length, bad: 0, warn: badUp.length, text: `상위 문제 ${badUp.length}`, names: badUp.map((h) => h.u.name).slice(0, 5) }
+        : hits.length ? { tone: 'info', n: hits.length, bad: 0, warn: 0, text: `상위 주의 ${hits.length}`, names: hits.map((h) => h.u.name).slice(0, 5) }
+          : { tone: 'ok', n: (up.get(x.id) || []).length, bad: 0, warn: 0, text: '정상', names: [] };
+    }
   }
   // 목록·상세의 위·아래 서비스 — 번진 뒤 상태로
   for (const x of list) {
     x.dependsOn = (up.get(x.id) || []).map(brief).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
     x.usedBy = (down.get(x.id) || []).map(brief).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
   }
+}
+
+// 계층 칸(#182) — 서비스 한 줄 × 계층(VM·호스트·배치·데이터스토어·물리 서버·스토리지·네트워크·기타·상위 서비스). 목록 '계층' 보기.
+// 칸 = 그 계층 구성원의 가장 나쁜 색(문제·주의 수 / 전체). 구성원이 없는 계층은 null(화면 '—'). 판정은 아래 살펴볼 것과 같은 색(vmCell·deviceTone·데이터스토어 85%).
+export const LAYER_KEYS = Object.freeze(['vm', 'host', 'place', 'ds', 'server', 'storage', 'network', 'other', 'deps']);
+const DEVICE_LAYER = { server: 'server', esxi_host: 'server', storage: 'storage', san_switch: 'storage', network: 'network' };
+const TONE_RANK = { bad: 3, warn: 2, ok: 1, off: 0 };
+export function layerOf(items, unit = '대') {
+  if (!items.length) return null;
+  const c = { bad: 0, warn: 0, ok: 0, off: 0 };
+  for (const x of items) c[x.tone in c ? x.tone : 'off'] += 1;
+  const tone = c.bad ? 'bad' : c.warn ? 'warn' : c.ok ? 'ok' : 'off';
+  const text = c.bad || c.warn ? `${[c.bad && `문제 ${c.bad}`, c.warn && `주의 ${c.warn}`].filter(Boolean).join(' · ')} / ${items.length}` : `${items.length}${unit}`;
+  const names = items.filter((x) => x.tone === 'bad' || x.tone === 'warn').sort((a, b) => TONE_RANK[b.tone] - TONE_RANK[a.tone]).slice(0, 5).map((x) => x.name);
+  return { tone, n: items.length, bad: c.bad, warn: c.warn, text, names };
 }
 
 function expand(s, vmRows, devRows, ctx) {
@@ -369,6 +391,15 @@ function expand(s, vmRows, devRows, ctx) {
   const tones = { ok: 0, warn: 0, bad: 0, off: 0 };
   for (const q of squares) tones[q.t] += 1;
   const where = [...new Set([...vms.map((v) => v.dc), ...devices.map((d) => d.dc)])].sort();
+  const conc = [...new Set(hosts.flatMap((h) => h.concentrated))];
+  const devLayer = (k) => layerOf(devices.filter((d) => (DEVICE_LAYER[d.type] || 'other') === k));
+  const layers = {
+    vm: layerOf(vms), host: layerOf(hosts),
+    place: conc.length ? { tone: 'bad', n: conc.length, bad: conc.length, warn: 0, text: `쏠림 ${conc.length}`, names: conc.slice(0, 5) }
+      : on.length && hosts.length ? { tone: 'ok', n: hosts.length, bad: 0, warn: 0, text: `호스트 ${hosts.length}대`, names: [] } : null,
+    ds: dsKnown ? layerOf(datastores, '곳') : null,
+    server: devLayer('server'), storage: devLayer('storage'), network: devLayer('network'), other: devLayer('other'), deps: null,
+  };
   return {
     id: s.id, corpId: s.corp_id, corpCode: ctx.corpCode.get(s.corp_id) || '', key: s.key, name: s.name, tier: s.tier, tierText: TIERS[s.tier] || '', owner: s.owner, note: s.note, alertLevel: s.alert_level || 'off', alertOpen: s.alert_open_at ?? null,
     sloTarget: s.slo_target ?? null, sloDays: s.slo_days || 30,
@@ -376,7 +407,7 @@ function expand(s, vmRows, devRows, ctx) {
     counts: { vms: vms.length, vmsOn: on.length, devices: devices.length, hosts: hosts.length, pinned: vms.filter((v) => v.pinned).length },
     resources: { vcpuOn: on.reduce((a, v) => a + (v.cpu || 0), 0), memGbOn: Math.round(on.reduce((a, v) => a + (v.memMb || 0), 0) / 1024), ...usageNow(on) },
     tones, squares: squares.slice(0, MAX_SQUARES), moreSquares: Math.max(0, squares.length - MAX_SQUARES),
-    roles, hosts, datastores, dsKnown, updatedAt: s.updated_at,
+    roles, hosts, datastores, dsKnown, layers, updatedAt: s.updated_at,
   };
 }
 

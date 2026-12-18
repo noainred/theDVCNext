@@ -745,4 +745,11 @@ a.badge { text-decoration: none; } a.badge:hover { filter: brightness(.95); }
 .hx-cell.t-stale { color: #667085; border-style: dashed; }
 /* 좁은 화면에서는 표가 옆으로 밀리므로 호스트 칸 아래에 문제·주의 칸만 모아 보여 준다 */
 .hx-sum { display: none; }
-@media (max-width: 700px) { .hx-sum { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; } .hx-sum .hx-cell { white-space: normal; } }
+@media (max-width: 700px) { .hx-sum { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; } .hx-sum .hx-cell { white-space: normal; border-radius: 8px; } }
+.hx-cell.t-off { color: #667085; }
+.hx-cell.t-off::before { background: #d0d5dd; }
+/* 서비스 '계층' 보기 — 표가 넓어 옆 칸(미지정 VM)을 아래로 내린다 */
+.svc-wide { display: grid; gap: 14px; min-width: 0; }
+.svc-wide > * { min-width: 0; }
+.svc-wide .cmp-side { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; align-items: start; }
+.svc-wide .cmp-side > .card { margin: 0; }
