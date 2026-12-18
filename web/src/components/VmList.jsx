@@ -58,23 +58,27 @@ export default function VmList({ corpId, datacenterId, vcenterId, hostId, showCo
   const columns = [
     { key: 'name', title: '이름', render: (v) => <><a href={`#/compute/vm?vc=${v.vcenterId}&key=${encodeURIComponent(v.key)}`}><b>{v.name}</b></a>{v.guestOs && <div className="muted small">{v.guestOs}</div>}</> },
     ...(showCorp ? [{ key: 'corpCode', title: '법인', render: (v) => <a href={`#/corps/${v.corpId}/vms`}>{v.corpCode}</a> }] : []),
+    { key: 'service', title: '서비스', sort: (v) => v.service?.name ?? null, render: (v) => (v.service ? <a href={`#/compute/services?svc=${v.service.id}`}>{v.service.name}</a> : <span className="muted">—</span>) },
     { key: 'power', title: '전원', render: (v) => (v.power ? <span className={`badge ${POWER_BADGE[v.power][1]}`}>{POWER_BADGE[v.power][0]}</span> : <span className="muted">—</span>) },
-    ...(hostId ? [] : [{ key: 'host', title: '호스트', render: (v) => (v.hostId ? <a href={`#/corps/${v.corpId}/devices/${v.hostId}`}>{v.host}</a> : v.host || <span className="muted">—</span>) }]),
-    ...(vcenterId ? [] : [{ key: 'vcenterName', title: 'vCenter', render: (v) => <><a href={`#/corps/${v.corpId}/devices/${v.vcenterId}`}>{v.vcenterName}</a>{v.datacenterCode && <span className="muted"> · {v.datacenterCode}</span>}</> }]),
+    // 호스트 → 물리 서버 화면, vCenter → 컴퓨팅 › 가상화(그 vCenter 지도)
+    ...(hostId ? [] : [{ key: 'host', title: '호스트', render: (v) => (v.hostId ? <a href={`#/compute/server?id=${v.hostId}`}>{v.host}</a> : v.host || <span className="muted">—</span>) }]),
+    ...(vcenterId ? [] : [{ key: 'vcenterName', title: 'vCenter', render: (v) => <><a href={`#/compute/virtual?vc=${v.vcenterId}`}>{v.vcenterName}</a>{v.datacenterCode && <span className="muted"> · {v.datacenterCode}</span>}</> }]),
     { key: 'size', title: 'vCPU · 메모리', sort: (v) => v.memMb, render: (v) => (v.cpu === null && v.memMb === null ? <span className="muted">—</span> : `${v.cpu ?? '—'} · ${v.memMb === null ? '—' : `${Math.round((v.memMb / 1024) * 10) / 10}GB`}`) },
+    {
+      key: 'use', title: '사용률', sort: (v) => v.cpuPct ?? null,
+      render: (v) => (v.cpuPct == null && v.memPct == null ? <span className="muted" title="켜진 VM 의 마지막 표본(엣지 0.10.0+)">—</span>
+        : <span className="small" title="마지막 표본 — CPU · 활성 메모리"><span className={v.cpuPct >= 90 ? 'warn-text-inline' : ''}>CPU {v.cpuPct ?? '—'}%</span><div className={v.memPct >= 90 ? 'warn-text-inline' : 'muted'}>메모리 {v.memPct ?? '—'}%</div></span>),
+    },
     { key: 'committedGb', title: '디스크(GB)', render: (v) => (v.committedGb === null ? <span className="muted">—</span> : v.committedGb) },
     { key: 'ip', title: 'IP', render: (v) => v.ip || <span className="muted">—</span> },
-    {
-      key: 'tools', title: 'Tools', sort: (v) => v.toolsVersion || v.tools,
-      render: (v) => (v.tools || v.toolsVersion ? <>{TOOLS_RUN[v.tools] || '—'}{v.toolsVersion && <div className="muted small">{TOOLS_VER[v.toolsVersion]}</div>}</> : <span className="muted">—</span>),
-    },
+    // Tools 상태는 따로 열을 두지 않는다 — 꺼짐·없음·업그레이드 필요는 '점검' 에, 나머지는 VM 화면에
     {
       key: 'snapshots', title: '스냅숏', sort: (v) => (v.snapshots ? v.oldestSnapshotAt : null),
       render: (v) => (v.snapshots ? <span title={`가장 오래된 것 ${fmtTime(v.oldestSnapshotAt)}`}>{v.snapshots}개{v.oldestSnapshotAt && ` · ${days(now - v.oldestSnapshotAt)}일`}</span> : <span className="muted">없음</span>),
     },
     {
       key: 'flags', title: '점검', sort: (v) => v.flags.length || null,
-      render: (v) => (v.flags.length ? <span className="chips">{v.flags.map((f) => <span key={f} className={`badge ${f === 'toolsOld' || f === 'offLong' ? '' : 'warn'}`}>{d.flags[f]}</span>)}</span> : <span className="muted">—</span>),
+      render: (v) => (v.flags.length ? <span className="chips" style={{ flexWrap: 'wrap', maxWidth: 220 }}>{v.flags.map((f) => <span key={f} className={`badge ${f === 'toolsOld' || f === 'offLong' ? '' : 'warn'}`}>{d.flags[f]}</span>)}</span> : <span className="muted">—</span>),
     },
   ];
   return (

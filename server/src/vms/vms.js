@@ -125,6 +125,8 @@ export const vmOut = (r, at) => ({
   datacenterId: r.datacenter_id, datacenterCode: r.dc_code, power: r.power, powerSince: r.power_since, firstSeenAt: r.first_seen_at,
   host: r.host_name, hostId: r.host_id, cpu: r.cpu, memMb: r.mem_mb, guestOs: r.guest_os, ip: r.ip, tools: r.tools, toolsVersion: r.tools_version,
   committedGb: r.committed_gb, status: r.status, snapshots: r.snapshots, oldestSnapshotAt: r.oldest_snapshot_at, updatedAt: r.updated_at, flags: flagsOf(r, at),
+  // 마지막 사용률 표본(엣지 0.10.0+) — 켜진 VM 만, 없으면 null
+  cpuPct: r.power === 'on' ? r.cpu_pct ?? null : null, memPct: r.power === 'on' ? r.mem_pct ?? null : null,
 });
 
 /**
