@@ -67,10 +67,13 @@ const DS_FULL = /가득\s*(?:찰|차는|참)|언제\s*(?:차|가득)|(?:용량\s
 const DS_WORDS = /용량\s*(?:부족|높은|많이\s*찬)|가득\s*찬|꽉\s*찬|접근\s*(?:불가|안\s*되는)|문제\s*(?:있는)?/g;
 // 줄일 수 있는 것 — 여유 호스트(capacity/reclaim.js). '클러스터' 보다 먼저 본다('여유 호스트 있는 클러스터').
 const RC_TOPIC = /줄일\s*수\s*있는|뺄\s*수\s*있는\s*호스트|여유\s*(?:있는\s*)?호스트|남는\s*호스트|(?<![a-z])reclaim(?![a-z])/;
+export const RUNWAY_ASK_DAYS = 90;
 const CL_TOPIC = /클러스터|n\s*\+\s*1|(?<![a-z])clusters?(?![a-z])/;
 // 과할당 — '클러스터' 가 없어도 이 낱말이면 클러스터 주제('VM' 이 붙으면 VM 주제가 먼저).
 const CL_OVER = /과\s*할당|오버\s*커밋|(?<![a-z])over\s*-?\s*commit(?:ted|ment)?(?![a-z])|vcpu\s*(?:비율|비|과다|많은)/;
 const CL_TILT = /쏠린|쏠림|쏠려\s*있는|불균형|(?<![a-z])imbalanced?(?![a-z])/;
+// 여유가 바닥나는 날(N+1 100% 예측) — '여유가 바닥날 클러스터'·'곧 N+1 넘을 클러스터'·'클러스터 여유 언제까지'
+const CL_RUNWAY = /바닥\s*(?:날|나는|난다|나기)|곧\s*(?:n\s*\+\s*1\s*(?:을|이)?\s*)?(?:넘을|넘는|부족해질|모자랄)|여유가?\s*언제|언제\s*(?:바닥|부족|넘)|언제까지|남은\s*날|(?<![a-z])runway(?![a-z])|time\s*remaining/;
 const CL_HA_OFF = /(?<![a-z])ha\s*(?:가\s*)?(?:꺼진|꺼져\s*있는|끈|꺼짐|안\s*켜진|미사용|off|disabled)/;
 const CL_WORDS = /여유\s*(?:없는|부족한?)|부족한?|모자란|빠듯한?|위험한?|버티지\s*못하는|장애\s*(?:시|나면)|호스트\s*1\s*대/g;
 const INFRA_ALL = /전체|모든|모두|(?<![a-z])all(?![a-z])/;
@@ -199,6 +202,7 @@ export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now(
     out.topic = ds ? 'datastores' : 'clusters'; say('대상', ds ? '데이터스토어' : '클러스터');
     if (ds && DS_FULL.test(q)) { out.infraMode = 'forecast'; say('보기', '90일 안에 가득 찰 예상, 가까운 순'); cut(new RegExp(DS_FULL.source, 'g')); }
     if (!ds && overHit) { out.infraMode = 'overcommit'; say('보기', '과할당 많음(vCPU 4:1·메모리 100% 넘음), 큰 순'); cut(/(?<![가-힣])(?:된|많은|높은|심한|곳)(?![가-힣])/g); }
+    if (!ds && !overHit && !tiltHit && CL_RUNWAY.test(q)) { out.infraMode = 'runway'; say('보기', `호스트 1대 장애 시 100% 에 닿을 예상(추정, ${RUNWAY_ASK_DAYS}일 안), 가까운 순`); cut(new RegExp(CL_RUNWAY.source, 'g')); cut(/(?<![가-힣])(?:여유가?|곳|것)(?![가-힣])/g); }
     if (!ds && tiltHit) { out.infraMode = 'imbalance'; say('보기', '호스트 간 사용률이 쏠림(차이 30%p·가장 높은 곳 70% 넘음), 차이 큰 순'); cut(/(?<![가-힣])(?:된|심한|곳|호스트\s*간|호스트끼리)(?![가-힣])/g); }
     if (!ds && CL_HA_OFF.test(q)) { out.haOff = true; say('조건', 'HA 꺼짐'); cut(new RegExp(CL_HA_OFF.source, 'g')); }
     if (!out.infraMode && (INFRA_ALL.test(q) || /정상/.test(q))) { out.infraMode = 'all'; say('보기', '전체'); cut(/정상/g); }

@@ -235,12 +235,17 @@ export function hostClusters(db, corpId, hostName) {
 }
 
 /** N+1 100% 예상이 days 일 안인 클러스터(가까운 순) — 용량 화면 '곧' 목록. */
-export function soonClusters(db, corpIds, days, limit = 50) {
-  const rows = db.prepare(`SELECT c.*, v.name AS vcenter_name, k.code AS corp_code, d.code AS dc_code FROM cluster_forecasts f
-    JOIN clusters c ON c.vcenter_id = f.vcenter_id AND c.cl_key = f.cl_key JOIN devices v ON v.id = c.vcenter_id
-    JOIN corporations k ON k.id = c.corp_id LEFT JOIN datacenters d ON d.id = v.datacenter_id
-    WHERE v.status != 'retired' AND f.days_to_full <= ? AND c.corp_id IN (SELECT value FROM json_each(?)) ORDER BY f.days_to_full, c.name LIMIT ?`).all(days, JSON.stringify(corpIds), limit);
-  return outAll(db, rows, false);
+export function soonClusters(db, corpIds, days, limit = 50, { datacenterIds = [], name = null } = {}) {
+  const w = ["v.status != 'retired'", 'f.days_to_full <= ?', 'c.corp_id IN (SELECT value FROM json_each(?))'];
+  const a = [days, JSON.stringify(corpIds)];
+  if (datacenterIds.length) { w.push('v.datacenter_id IN (SELECT value FROM json_each(?))'); a.push(JSON.stringify(datacenterIds)); }
+  if (name) { w.push('(instr(lower(c.name), ?) > 0 OR instr(lower(v.name), ?) > 0)'); a.push(name.toLowerCase(), name.toLowerCase()); }
+  const FROM = `FROM cluster_forecasts f JOIN clusters c ON c.vcenter_id = f.vcenter_id AND c.cl_key = f.cl_key JOIN devices v ON v.id = c.vcenter_id
+    JOIN corporations k ON k.id = c.corp_id LEFT JOIN datacenters d ON d.id = v.datacenter_id WHERE ${w.join(' AND ')}`;
+  const rows = db.prepare(`SELECT c.*, v.name AS vcenter_name, k.code AS corp_code, d.code AS dc_code ${FROM} ORDER BY f.days_to_full, c.name LIMIT ?`).all(...a, limit);
+  const out = outAll(db, rows, false);
+  out.total = db.prepare(`SELECT COUNT(*) AS n ${FROM}`).get(...a).n;
+  return out;
 }
 
 /**

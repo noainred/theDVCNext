@@ -4,6 +4,18 @@ import { startServer, seed } from './_helpers.js';
 import { fitRunway, computeClusterForecasts, storeClusterForecasts, asClusterDeviceForecasts } from '../src/cluster/forecast.js';
 import { clusterWriter, vcenterClusters } from '../src/cluster/clusters.js';
 import { forecastDetail, applyForecastEvents } from '../src/insight/forecastEvents.js';
+import { parseQuestion } from '../src/ask/parse.js';
+
+test('질문 — 여유 바닥 낱말은 클러스터 runway, 쏠림·과할당·부족은 그대로', () => {
+  const mode = (q) => { const p = parseQuestion(q, { corps: [], datacenters: [] }); return [p.topic, p.infraMode ?? null]; };
+  assert.deepEqual(mode('여유가 바닥날 클러스터'), ['clusters', 'runway']);
+  assert.deepEqual(mode('곧 N+1 넘을 클러스터'), ['clusters', 'runway']);
+  assert.deepEqual(mode('클러스터 여유 언제까지'), ['clusters', 'runway']);
+  assert.deepEqual(mode('쏠린 클러스터'), ['clusters', 'imbalance']);
+  assert.deepEqual(mode('과할당 클러스터'), ['clusters', 'overcommit']);
+  assert.deepEqual(mode('부족한 클러스터'), ['clusters', null]);
+  assert.deepEqual(mode('곧 가득 찰 데이터스토어'), ['datastores', 'forecast']);
+});
 
 const DAY = 86400000;
 const kst = (ms) => new Date(ms + 9 * 3600000).toISOString().slice(0, 10);
@@ -54,6 +66,10 @@ test('클러스터 여유 예측 — 하루 최고값 기록·예측 저장·목
     const soon = (await t.call(s.tok.krview, 'GET', '/api/capacity/soon')).body;
     assert.deepEqual(soon.clusters.map((c) => c.name), ['fast', 'prod']); // 가까운 순
     assert.equal((await t.call(s.tok.usadmin, 'GET', '/api/capacity/soon')).body.clusters.length, 0); // 다른 법인은 안 보인다
+    // 질문 — '여유가 바닥날 클러스터' 는 예측 가까운 순(90일 안), 쏠림·과할당 낱말이 있으면 그쪽이 먼저
+    const ask = (await t.call(s.tok.krview, 'POST', '/api/ask', { q: '여유가 바닥날 클러스터' })).body;
+    assert.deepEqual([ask.topic, ask.total, ask.rows.map((c) => c.name)], ['clusters', 2, ['fast', 'prod']]);
+    assert.equal((await t.call(s.tok.usadmin, 'POST', '/api/ask', { q: '곧 N+1 넘을 클러스터' })).body.total, 0); // 다른 법인
     // 컴퓨팅 가상화 '볼 것' — 30일 안이면 runway
     const view = (await t.call(s.tok.krview, 'GET', `/api/compute/vcenters/${vc}`)).body;
     assert.equal(view.checks.filter((c) => c.kind === 'runway').length, 2);
