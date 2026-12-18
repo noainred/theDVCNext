@@ -195,3 +195,13 @@ a.badge-link { text-decoration: none; }
 .inc-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin: 0 0 12px; }
 .inc-bar select { min-width: 0; max-width: 100%; }
 .subform > .field { margin-top: 10px; }
+/* 활동 타임라인 */
+.tl-day + .tl-day { margin-top: 8px; }
+.tl { list-style: none; margin: 0 0 4px; padding: 0 0 0 4px; }
+.tl-item { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 10px; padding: 6px 0 6px 14px; border-left: 2px solid #e3e8ef; position: relative; }
+.tl-item::before { content: ''; position: absolute; left: -6px; top: 11px; width: 10px; height: 10px; border-radius: 50%; background: #98a2b3; box-shadow: 0 0 0 2px #fff; }
+.tl-item time { font-size: 12px; color: #667085; padding-top: 1px; font-variant-numeric: tabular-nums; }
+.tl-body { min-width: 0; }
+.tl-detail { font-size: 13px; color: #475467; overflow-wrap: anywhere; white-space: pre-wrap; }
+.tl-ev.tl-open::before { background: #f04438; } .tl-ev.tl-close::before { background: #12b76a; } .tl-ev.tl-ack::before { background: #f79009; }
+.tl-cfg::before { background: #7a5af8; } .tl-note::before { background: #2e90fa; } .tl-chg::before { background: #667085; }

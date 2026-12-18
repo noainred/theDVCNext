@@ -122,7 +122,8 @@ export function downtimeRouter(db) {
     const at = now();
     if (d.starts_at > at) db.prepare('DELETE FROM downtimes WHERE id = ?').run(d.id);
     else if (d.ends_at > at) db.prepare('UPDATE downtimes SET ends_at = ? WHERE id = ?').run(at, d.id);
-    audit(db, req.user, 'downtime.cancel', { corpId: c.id, target: d.tag_filter || String(d.device_id || '법인 전체') });
+    const devName = d.device_id ? db.prepare('SELECT name FROM devices WHERE id = ?').get(d.device_id)?.name : null;
+    audit(db, req.user, 'downtime.cancel', { corpId: c.id, target: d.tag_filter || devName || (d.device_id ? String(d.device_id) : '법인 전체') });
     res.json({ ok: true });
   }));
 
