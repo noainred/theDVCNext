@@ -33,7 +33,7 @@ function fakeVcenter({ hang = false } = {}) {
       if (hang && body.includes('RetrievePropertiesEx')) return; // 응답하지 않는다
       const ok = (inner) => { res.setHeader('content-type', 'text/xml'); res.end(`<soapenv:Envelope><soapenv:Body>${inner}</soapenv:Body></soapenv:Envelope>`); };
       if (body.includes('RetrieveServiceContent')) {
-        return ok('<RetrieveServiceContentResponse><returnval><rootFolder type="Folder">group-d1</rootFolder><propertyCollector type="PropertyCollector">propertyCollector</propertyCollector><viewManager type="ViewManager">ViewManager</viewManager><sessionManager type="SessionManager">SessionManager</sessionManager><about><version>8.0.2</version></about></returnval></RetrieveServiceContentResponse>');
+        return ok('<RetrieveServiceContentResponse><returnval><rootFolder type="Folder">group-d1</rootFolder><propertyCollector type="PropertyCollector">propertyCollector</propertyCollector><viewManager type="ViewManager">ViewManager</viewManager><sessionManager type="SessionManager">SessionManager</sessionManager><perfManager type="PerformanceManager">PerfMgr</perfManager><about><version>8.0.2</version></about></returnval></RetrieveServiceContentResponse>');
       }
       if (body.includes('<Login ')) {
         stats.logins += 1;
@@ -45,6 +45,13 @@ function fakeVcenter({ hang = false } = {}) {
         return ok('<LoginResponse><returnval><key>k</key></returnval></LoginResponse>');
       }
       if (!String(req.headers.cookie || '').includes('vmware_soap_session')) { res.statusCode = 500; return ok('<soapenv:Fault><faultstring>NotAuthenticated</faultstring></soapenv:Fault>'); }
+      if (body.includes('<pathSet>perfCounter</pathSet>')) { stats.counterReads = (stats.counterReads || 0) + 1; return ok(COUNTERS_XML); }
+      if (body.includes('<QueryPerf ')) {
+        stats.perfQueries = (stats.perfQueries || 0) + 1;
+        return ok('<QueryPerfResponse><returnval xsi:type="PerfEntityMetricCSV"><entity type="HostSystem">host-1</entity><sampleInfoCSV>20,x</sampleInfoCSV>'
+          + '<value><id><counterId>100</counterId><instance></instance></id><value>4000</value></value>'
+          + '<value><id><counterId>106</counterId><instance></instance></id><value>12</value></value></returnval></QueryPerfResponse>');
+      }
       if (body.includes('CreateContainerView')) return ok('<CreateContainerViewResponse><returnval type="ContainerView">session[1]view</returnval></CreateContainerViewResponse>');
       if (body.includes('ContinueRetrievePropertiesEx')) return ok(`<ContinueRetrievePropertiesExResponse><returnval>${PAGE2}</returnval></ContinueRetrievePropertiesExResponse>`);
       if (body.includes('RetrievePropertiesEx')) return ok(`<RetrievePropertiesExResponse><returnval><token>t1</token>${PAGE1}</returnval></RetrievePropertiesExResponse>`);
@@ -78,6 +85,11 @@ test('수집 — 로그인·페이지 이어 받기·뷰 정리·로그아웃', 
   assert.equal(r.vms, 2);
   assert.equal(vc.stats.destroyed, 1);
   assert.equal(vc.stats.logouts, 1);
+  assert.deepEqual([r.perf.cpuReadyPct, r.perf.diskLatencyMs], [2, 12]); // 연결된 host-1 만 질의
+  assert.equal(r.hosts.find((h) => h.name === 'kr-esx-02').perf, null);
+  assert.equal(r.perfError, null);
+  await collectVcenter({ url: vc.url, username: 'svc', password: 'Good&Pass' });
+  assert.equal(vc.stats.counterReads, 1); // 카운터 목록은 vCenter 별로 한 번만 읽는다
 });
 
 test('시한을 넘기면 요청을 끊고 실패로 보고한다', async () => {
@@ -118,6 +130,43 @@ test('엣지 실행 — vCenter·ESXi 호스트 장비에 반영, 인증 실패�
   assert.equal(by['kr-esx-01'].live.state, 'up');
   assert.equal(by['kr-esx-01'].live.memory, 50);
   assert.equal(by['kr-esx-02'].live.state, 'down');
+  assert.equal(by['kr-esx-01'].live.perf.diskLatencyMs, 12);
+  assert.equal(by['kr-vc-01'].live.perf.cpuReadyPct, 2);
+  const m = (await t.call(tok.krview, 'GET', `/api/corps/${kr.id}/devices/${by['kr-esx-01'].id}/metrics?range=1h`)).body;
+  assert.equal(m.summary.latency.max, 12); // 추이에도 쌓인다
   assert.equal(by['kr-vc-bad'].live.state, 'unknown');
   assert.match(by['kr-vc-bad'].live.detail, /인증 실패/);
+});
+
+// ── 성능 카운터 ──
+import { parsePerfCounters, parsePerfCsv, perfOf, aggregatePerf, PERF_COUNTERS } from '../../edge/vcenter.js';
+import { sanitizePerf } from '../src/edge/agentApi.js';
+
+const COUNTERS_XML = '<RetrievePropertiesExResponse><returnval><objects><obj type="PerformanceManager">PerfMgr</obj><propSet><name>perfCounter</name><val xsi:type="ArrayOfPerfCounterInfo">'
+  + Object.values(PERF_COUNTERS).map((n, i) => { const [g, k, r] = n.split('.'); return `<PerfCounterInfo><key>${100 + i}</key><nameInfo><label>L</label><summary>S</summary><key>${k}</key></nameInfo><groupInfo><label>G</label><summary>S</summary><key>${g}</key></groupInfo><unitInfo><label>U</label><summary>S</summary><key>u</key></unitInfo><rollupType>${r}</rollupType><statsType>rate</statsType><level>1</level></PerfCounterInfo>`; }).join('')
+  + '</val></propSet></objects></returnval></RetrievePropertiesExResponse>';
+
+test('성능 카운터 — 이름으로 id 찾기, CSV 최신값, -1 은 결측, 인스턴스 값은 버림', () => {
+  const ids = parsePerfCounters(COUNTERS_XML);
+  assert.equal(ids['cpu.ready.summation'], 100);
+  assert.equal(ids['disk.maxTotalLatency.latest'], 106);
+  const xml = '<QueryPerfResponse><returnval xsi:type="PerfEntityMetricCSV"><entity type="HostSystem">host-1</entity><sampleInfoCSV>20,2026-12-18T00:00:00Z</sampleInfoCSV>'
+    + '<value><id><counterId>100</counterId><instance></instance></id><value>4000</value></value>'
+    + '<value><id><counterId>103</counterId><instance></instance></id><value>12500</value></value>'
+    + '<value><id><counterId>106</counterId><instance></instance></id><value>-1</value></value>'
+    + '<value><id><counterId>103</counterId><instance>vmnic0</instance></id><value>99999</value></value>'
+    + '</returnval></QueryPerfResponse>';
+  const raw = parsePerfCsv(xml);
+  assert.deepEqual(raw['host-1'], { 100: 4000, 103: 12500, 106: null });
+  const map = Object.fromEntries(Object.keys(PERF_COUNTERS).map((k, i) => [k, 100 + i]));
+  const p = perfOf(raw['host-1'], map, 10);
+  assert.equal(p.cpuReadyPct, 2);     // 4000ms / (20s × 10코어)
+  assert.equal(p.netMbps, 100);       // 12500KBps × 8 / 1000
+  assert.equal(p.diskLatencyMs, null); // -1 → 결측
+  assert.equal(p.memSwapInKBps, null); // 안 온 카운터 → 결측(0 아님)
+  const agg = aggregatePerf([{ ...p, diskLatencyMs: 5 }, { ...p, diskLatencyMs: 40, netMbps: null }]);
+  assert.deepEqual([agg.diskLatencyMs, agg.netMbps, agg.cpuReadyPct], [40, 100, 2]);
+  assert.equal(sanitizePerf({ cpuReadyPct: '3.5', diskLatencyMs: -4, evil: 1 }).cpuReadyPct, 3.5);
+  assert.equal(sanitizePerf({ diskLatencyMs: -4 }), null);
+  assert.equal('evil' in sanitizePerf({ cpuReadyPct: 1, evil: 1 }), false);
 });

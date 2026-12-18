@@ -14,6 +14,17 @@ import { AnomalyTable, ForecastTable } from '../../components/Insights.jsx';
 const METRICS = [['cpu', 'CPU'], ['memory', '메모리'], ['disk', '디스크']];
 
 /** 장비 상세 — 등록 정보 · 최신 상태(엣지 보고) · 정책 위반 · 변경 기록. */
+// vCenter 성능 카운터(실시간 20초 최신 표본) — 값이 있는 것만 보인다.
+const PERF = [
+  ['cpuReadyPct', 'CPU 준비율', '%', '호스트 준비 시간 합을 코어 수로 나눈 근사(추정) — 높으면 vCPU 가 CPU 를 기다리는 시간이 길다'],
+  ['diskLatencyMs', '디스크 최대 지연', 'ms', '호스트의 모든 디스크·데이터스토어 중 가장 큰 지연'],
+  ['netMbps', '네트워크', ' Mbps', '송수신 합'],
+  ['netDropped', '패킷 드롭', '개/20초', '수신·송신 드롭 합'],
+  ['memBalloonMB', '메모리 벌룬', ' MB', '게스트에서 회수 중인 메모리'],
+  ['memSwapInKBps', '스왑 인', ' KB/s', '0 이 아니면 메모리 부족'],
+  ['diskMBps', '디스크 처리량', ' MB/s', ''],
+];
+
 export default function DevicePage({ corpId, deviceId }) {
   const [corp, setCorp] = useState(null);
   const [d, setD] = useState(null);
@@ -84,6 +95,12 @@ export default function DevicePage({ corpId, deviceId }) {
                   {th[k] != null && <span className="muted"> (임계 {th[k]}%)</span>}
                   {d.health.breaches.some((b) => b.metric === k) && <span className="badge warn" style={{ marginLeft: 6 }}>초과</span>}
                 </dd>
+              </React.Fragment>
+            ))}
+            {live?.perf && PERF.filter(([k]) => live.perf[k] !== null && live.perf[k] !== undefined).map(([k, t, unit, hint]) => (
+              <React.Fragment key={k}>
+                <dt title={hint}>{t}</dt>
+                <dd>{Math.round(live.perf[k] * 10) / 10}{unit}</dd>
               </React.Fragment>
             ))}
           </dl>

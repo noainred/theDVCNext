@@ -128,7 +128,8 @@ CREATE TABLE IF NOT EXISTS device_status (
   detail TEXT NOT NULL DEFAULT '',
   observed_at INTEGER NOT NULL,
   received_at INTEGER NOT NULL,
-  agent_id INTEGER
+  agent_id INTEGER,
+  perf TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_device_status_corp ON device_status(corp_id);
 -- 지표 롤업 — 해상도(res 초)별 버킷에 합·표본 수·최대를 쌓는다. 못 읽은 값(null)은 표본으로 세지 않는다.
@@ -144,6 +145,9 @@ CREATE TABLE IF NOT EXISTS metrics_rollup (
   up_n INTEGER NOT NULL DEFAULT 0, down_n INTEGER NOT NULL DEFAULT 0, unknown_n INTEGER NOT NULL DEFAULT 0,
   temp_sum REAL NOT NULL DEFAULT 0, temp_n INTEGER NOT NULL DEFAULT 0, temp_max REAL,
   power_sum REAL NOT NULL DEFAULT 0, power_n INTEGER NOT NULL DEFAULT 0, power_max REAL,
+  rdy_sum REAL NOT NULL DEFAULT 0, rdy_n INTEGER NOT NULL DEFAULT 0, rdy_max REAL,
+  lat_sum REAL NOT NULL DEFAULT 0, lat_n INTEGER NOT NULL DEFAULT 0, lat_max REAL,
+  net_sum REAL NOT NULL DEFAULT 0, net_n INTEGER NOT NULL DEFAULT 0, net_max REAL,
   PRIMARY KEY (device_id, res, bucket)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_metrics_corp ON metrics_rollup(corp_id, res, bucket);
@@ -317,6 +321,12 @@ export function openDb(file = ':memory:') {
 function migrate(db) {
   const has = (table, col) => db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col);
   if (!has('devices', 'tags')) db.exec("ALTER TABLE devices ADD COLUMN tags TEXT NOT NULL DEFAULT ''");
+  if (!has('device_status', 'perf')) db.exec('ALTER TABLE device_status ADD COLUMN perf TEXT');
+  if (!has('metrics_rollup', 'rdy_sum')) {
+    for (const p of ['rdy', 'lat', 'net']) {
+      db.exec(`ALTER TABLE metrics_rollup ADD COLUMN ${p}_sum REAL NOT NULL DEFAULT 0; ALTER TABLE metrics_rollup ADD COLUMN ${p}_n INTEGER NOT NULL DEFAULT 0; ALTER TABLE metrics_rollup ADD COLUMN ${p}_max REAL;`);
+    }
+  }
   if (!has('metrics_rollup', 'temp_sum')) {
     db.exec(`ALTER TABLE metrics_rollup ADD COLUMN temp_sum REAL NOT NULL DEFAULT 0; ALTER TABLE metrics_rollup ADD COLUMN temp_n INTEGER NOT NULL DEFAULT 0;
       ALTER TABLE metrics_rollup ADD COLUMN temp_max REAL; ALTER TABLE metrics_rollup ADD COLUMN power_sum REAL NOT NULL DEFAULT 0;

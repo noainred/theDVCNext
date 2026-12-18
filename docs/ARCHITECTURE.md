@@ -197,6 +197,24 @@
 - 지난주 비교 문장(가용률·장애 시간), 가장 긴 장애, 3번 이상 반복 장애, 30일 안 임계 도달 예측(추정), 하드웨어 경고, 정책 위반을 템플릿 문장으로 씁니다.
 - 위험 장비는 '지금' 기준입니다(지난 주를 볼 때도). 인쇄하면 머리글·버튼을 빼고 PDF 로 저장할 수 있습니다. 빈 표는 숨깁니다.
 
+## vCenter 성능 카운터
+
+엣지 vCenter 수집이 PerformanceManager 로 연결된 호스트의 실시간(20초) 최신 표본 1개를 읽습니다(`edge/vcenter.js`, 50대씩 QueryPerf · csv).
+카운터 id 는 vCenter 마다 달라 이름(`그룹.이름.롤업`)으로 찾고 vCenter 별로 캐시합니다. 성능 카운터를 못 읽어도 기본 수집은 그대로 보고합니다(내용에 '성능 카운터 못 읽음').
+
+| 보고 필드 | 카운터 | 비고 |
+|---|---|---|
+| cpuReadyPct | cpu.ready.summation | 호스트 합계 ÷ (20초 × 코어 수) — **근사(추정)**, vCPU 별 값 아님 |
+| diskLatencyMs | disk.maxTotalLatency.latest | 호스트의 모든 디스크·데이터스토어 중 최대 |
+| netMbps · netDropped | net.usage.average · net.droppedRx/Tx.summation | |
+| memBalloonMB · memSwapInKBps | mem.vmmemctl.average · mem.swapinRate.average | |
+| diskMBps | disk.usage.average | |
+
+- vSphere 가 '값 없음' 으로 주는 -1 은 결측(null)으로, 인스턴스별 값은 버리고 합계('')만 씁니다.
+- vCenter 장비 값은 호스트 값을 묶은 것: 지연은 최대, 처리량·스왑·벌룬·드롭은 합, 준비율은 평균.
+- 중앙은 `sanitizePerf` 로 정제해 `device_status.perf` 에 최신값을, 롤업(`rdy`·`lat`·`net`)에 추이를 쌓습니다. 장비 상세 '최신 상태' 와 추이 그래프에 값이 있을 때만 보입니다.
+- 실제 vCenter 로는 시험하지 않았습니다(가짜 SOAP 응답으로만 확인).
+
 ## 화면 구조
 
 최상위 메뉴는 넷입니다(머리글에 질문 칸이 하나 더 있습니다) — **현황 · 법인 · 정책(중앙 — 정책·알림 탭) · 관리(중앙 관리자)**. 깊이는 눌러 들어가며 줍니다:

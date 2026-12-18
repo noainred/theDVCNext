@@ -133,13 +133,14 @@ export async function collectVcenters(config, vcFile, { concurrency = 4, deadlin
       const s = await collectVcenter(v, { deadlineMs });
       const notes = [`호스트 ${s.hostCount}대${s.disconnected ? `(연결 끊김 ${s.disconnected})` : ''}`, `VM ${s.vms}대(켜짐 ${s.vmsOn})`, `데이터스토어 ${s.datastores}개`];
       if (s.disconnected) notes.push('사용률은 연결된 호스트만');
-      out[v.device] = { name: v.device, state: 'up', detail: notes.join(' · '), cpu: s.cpu, memory: s.memory, disk: s.disk };
+      if (s.perfError) notes.push(`성능 카운터 못 읽음: ${s.perfError}`);
+      out[v.device] = { name: v.device, state: 'up', detail: notes.join(' · ').slice(0, 200), cpu: s.cpu, memory: s.memory, disk: s.disk, perf: s.perf };
       for (const h of s.hosts) {
         const dev = known.get(h.name);
         if (!dev || dev.type !== 'esxi_host') continue;
         const state = h.connection === 'connected' ? 'up' : h.connection === 'unknown' ? 'unknown' : 'down';
         out[h.name] = {
-          name: h.name, state, cpu: h.cpu, memory: h.memory, disk: null,
+          name: h.name, state, cpu: h.cpu, memory: h.memory, disk: null, perf: h.perf || null,
           detail: `vCenter ${v.device} · ${h.connection}${h.maintenance ? ' · 유지보수 모드' : ''}`,
         };
       }

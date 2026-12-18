@@ -11,8 +11,10 @@ export const RANGES = { '1h': 3600, '6h': 6 * 3600, '24h': 86400, '7d': 7 * 8640
 export const METRICS = ['cpu', 'memory', 'disk'];
 // 하드웨어(Redfish) 지표 — 단위가 % 가 아니라서 법인 상위 장비 기준에는 쓰지 않는다.
 export const HW_METRICS = ['temp', 'power'];
-const ALL = [...METRICS, ...HW_METRICS];
-const COL = { cpu: 'cpu', memory: 'mem', disk: 'disk', temp: 'temp', power: 'power' };
+// vCenter 성능 카운터 — CPU 준비율(%) · 디스크 최대 지연(ms) · 네트워크(Mbps)
+export const PERF_METRICS = ['ready', 'latency', 'net'];
+const ALL = [...METRICS, ...HW_METRICS, ...PERF_METRICS];
+const COL = { cpu: 'cpu', memory: 'mem', disk: 'disk', temp: 'temp', power: 'power', ready: 'rdy', latency: 'lat', net: 'net' };
 
 /** 기간 → { res, from, to, buckets }. 시각은 초 단위 버킷 시작. */
 export function rangeSpec(range, nowMs = Date.now()) {
@@ -28,8 +30,8 @@ export function rangeSpec(range, nowMs = Date.now()) {
 export function rollupWriter(db) {
   const stmt = db.prepare(`
     INSERT INTO metrics_rollup (device_id, res, bucket, corp_id, cpu_sum, cpu_n, cpu_max, mem_sum, mem_n, mem_max, disk_sum, disk_n, disk_max,
-      up_n, down_n, unknown_n, temp_sum, temp_n, temp_max, power_sum, power_n, power_max)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      up_n, down_n, unknown_n, temp_sum, temp_n, temp_max, power_sum, power_n, power_max, rdy_sum, rdy_n, rdy_max, lat_sum, lat_n, lat_max, net_sum, net_n, net_max)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (device_id, res, bucket) DO UPDATE SET
       cpu_sum = cpu_sum + excluded.cpu_sum, cpu_n = cpu_n + excluded.cpu_n,
       cpu_max = CASE WHEN excluded.cpu_max IS NULL THEN cpu_max WHEN cpu_max IS NULL OR excluded.cpu_max > cpu_max THEN excluded.cpu_max ELSE cpu_max END,
@@ -41,14 +43,21 @@ export function rollupWriter(db) {
       temp_sum = temp_sum + excluded.temp_sum, temp_n = temp_n + excluded.temp_n,
       temp_max = CASE WHEN excluded.temp_max IS NULL THEN temp_max WHEN temp_max IS NULL OR excluded.temp_max > temp_max THEN excluded.temp_max ELSE temp_max END,
       power_sum = power_sum + excluded.power_sum, power_n = power_n + excluded.power_n,
-      power_max = CASE WHEN excluded.power_max IS NULL THEN power_max WHEN power_max IS NULL OR excluded.power_max > power_max THEN excluded.power_max ELSE power_max END`);
+      power_max = CASE WHEN excluded.power_max IS NULL THEN power_max WHEN power_max IS NULL OR excluded.power_max > power_max THEN excluded.power_max ELSE power_max END,
+      rdy_sum = rdy_sum + excluded.rdy_sum, rdy_n = rdy_n + excluded.rdy_n,
+      rdy_max = CASE WHEN excluded.rdy_max IS NULL THEN rdy_max WHEN rdy_max IS NULL OR excluded.rdy_max > rdy_max THEN excluded.rdy_max ELSE rdy_max END,
+      lat_sum = lat_sum + excluded.lat_sum, lat_n = lat_n + excluded.lat_n,
+      lat_max = CASE WHEN excluded.lat_max IS NULL THEN lat_max WHEN lat_max IS NULL OR excluded.lat_max > lat_max THEN excluded.lat_max ELSE lat_max END,
+      net_sum = net_sum + excluded.net_sum, net_n = net_n + excluded.net_n,
+      net_max = CASE WHEN excluded.net_max IS NULL THEN net_max WHEN net_max IS NULL OR excluded.net_max > net_max THEN excluded.net_max ELSE net_max END`);
   const v = (x) => (x === null || x === undefined ? [0, 0, null] : [x, 1, x]);
   return function add(deviceId, corpId, s, observedAtMs) {
     const sec = Math.floor(observedAtMs / 1000);
     for (const res of [RES_5M, RES_1H]) {
       stmt.run(deviceId, res, Math.floor(sec / res) * res, corpId, ...v(s.cpu), ...v(s.memory), ...v(s.disk),
         s.state === 'up' ? 1 : 0, s.state === 'down' ? 1 : 0, s.state === 'up' || s.state === 'down' ? 0 : 1,
-        ...v(s.hardware?.maxTempC ?? null), ...v(s.hardware?.powerWatts ?? null));
+        ...v(s.hardware?.maxTempC ?? null), ...v(s.hardware?.powerWatts ?? null),
+        ...v(s.perf?.cpuReadyPct ?? null), ...v(s.perf?.diskLatencyMs ?? null), ...v(s.perf?.netMbps ?? null));
     }
   };
 }

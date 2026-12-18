@@ -3,5 +3,11 @@ export function loadStatusMap(db, corpId) {
   const rows = db.prepare('SELECT * FROM device_status WHERE corp_id = ?').all(corpId);
   return new Map(rows.map((s) => [s.device_id, {
     state: s.state, cpu: s.cpu, memory: s.memory, disk: s.disk, detail: s.detail, observedAt: s.observed_at, receivedAt: s.received_at,
+    perf: parsePerf(s.perf),
   }]));
+}
+
+function parsePerf(t) {
+  if (!t) return null;
+  try { return JSON.parse(t); } catch { return null; }
 }
