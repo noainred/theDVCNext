@@ -365,6 +365,16 @@ button.chip.on { background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; }
 .cmp-host.maint { border-color: #fedf89; background: #fffcf5; }
 .cmp-host.hw-bad { border-color: #fda29b; box-shadow: inset 3px 0 0 #d92d20; }
 .cmp-host-hw { gap: 4px; }
+.cmp-ds { padding: 10px 12px; }
+.cmp-ds-h { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.cmp-ds-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.cmp-ds-tile { display: grid; gap: 3px; text-align: left; border: 1px solid #e3e8ef; border-radius: 8px; padding: 8px 10px; background: #fff; font: inherit; cursor: pointer; min-width: 0; }
+.cmp-ds-tile:hover:not(:disabled) { border-color: #84b9f3; }
+.cmp-ds-tile.on { border-color: #257de0; box-shadow: 0 0 0 2px #cfe2fb; }
+.cmp-ds-tile.hot { border-color: #fec84b; }
+.cmp-ds-tile.bad { border-color: #fda29b; background: #fffbfa; }
+.cmp-ds-tile:disabled { cursor: default; }
+.cmp-ds-name { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .cmp-host-hw a.badge { text-decoration: none; }
 .cmp-host-h { display: flex; align-items: center; gap: 6px; justify-content: space-between; min-width: 0; }
 .cmp-host-h a, .cmp-host-h b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
