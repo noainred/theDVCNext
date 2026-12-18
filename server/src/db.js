@@ -171,6 +171,40 @@ CREATE TABLE IF NOT EXISTS metrics_group (
   net_sum REAL NOT NULL DEFAULT 0, net_n INTEGER NOT NULL DEFAULT 0, net_max REAL,
   PRIMARY KEY (res, bucket, corp_id, datacenter_id, type)
 ) WITHOUT ROWID;
+-- 묶음 롤업의 좁은 판 — 같은 값을 종류를 합쳐(법인·데이터센터) / 데이터센터를 합쳐(종류·법인) 둔다.
+-- 법인 30곳이면 칸마다 metrics_group 행이 수백 개라 법인·데이터센터·종류별 보기가 그만큼 읽는다 — 묶는 단위에 맞는 표를 읽게.
+CREATE TABLE IF NOT EXISTS metrics_group_dc (
+  res INTEGER NOT NULL,
+  bucket INTEGER NOT NULL,
+  corp_id INTEGER NOT NULL,
+  datacenter_id INTEGER NOT NULL,
+  cpu_sum REAL NOT NULL DEFAULT 0, cpu_n INTEGER NOT NULL DEFAULT 0, cpu_max REAL,
+  mem_sum REAL NOT NULL DEFAULT 0, mem_n INTEGER NOT NULL DEFAULT 0, mem_max REAL,
+  disk_sum REAL NOT NULL DEFAULT 0, disk_n INTEGER NOT NULL DEFAULT 0, disk_max REAL,
+  up_n INTEGER NOT NULL DEFAULT 0, down_n INTEGER NOT NULL DEFAULT 0, unknown_n INTEGER NOT NULL DEFAULT 0,
+  temp_sum REAL NOT NULL DEFAULT 0, temp_n INTEGER NOT NULL DEFAULT 0, temp_max REAL,
+  power_sum REAL NOT NULL DEFAULT 0, power_n INTEGER NOT NULL DEFAULT 0, power_max REAL,
+  rdy_sum REAL NOT NULL DEFAULT 0, rdy_n INTEGER NOT NULL DEFAULT 0, rdy_max REAL,
+  lat_sum REAL NOT NULL DEFAULT 0, lat_n INTEGER NOT NULL DEFAULT 0, lat_max REAL,
+  net_sum REAL NOT NULL DEFAULT 0, net_n INTEGER NOT NULL DEFAULT 0, net_max REAL,
+  PRIMARY KEY (res, bucket, corp_id, datacenter_id)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS metrics_group_type (
+  res INTEGER NOT NULL,
+  bucket INTEGER NOT NULL,
+  type TEXT NOT NULL,
+  corp_id INTEGER NOT NULL,
+  cpu_sum REAL NOT NULL DEFAULT 0, cpu_n INTEGER NOT NULL DEFAULT 0, cpu_max REAL,
+  mem_sum REAL NOT NULL DEFAULT 0, mem_n INTEGER NOT NULL DEFAULT 0, mem_max REAL,
+  disk_sum REAL NOT NULL DEFAULT 0, disk_n INTEGER NOT NULL DEFAULT 0, disk_max REAL,
+  up_n INTEGER NOT NULL DEFAULT 0, down_n INTEGER NOT NULL DEFAULT 0, unknown_n INTEGER NOT NULL DEFAULT 0,
+  temp_sum REAL NOT NULL DEFAULT 0, temp_n INTEGER NOT NULL DEFAULT 0, temp_max REAL,
+  power_sum REAL NOT NULL DEFAULT 0, power_n INTEGER NOT NULL DEFAULT 0, power_max REAL,
+  rdy_sum REAL NOT NULL DEFAULT 0, rdy_n INTEGER NOT NULL DEFAULT 0, rdy_max REAL,
+  lat_sum REAL NOT NULL DEFAULT 0, lat_n INTEGER NOT NULL DEFAULT 0, lat_max REAL,
+  net_sum REAL NOT NULL DEFAULT 0, net_n INTEGER NOT NULL DEFAULT 0, net_max REAL,
+  PRIMARY KEY (res, bucket, type, corp_id)
+) WITHOUT ROWID;
 -- 묶음 감시 — 법인·데이터센터·종류별 묶음 지표(metrics_group)가 임계를 정한 시간 넘으면 알림. corp_id NULL = 전 법인(중앙 관리자).
 CREATE TABLE IF NOT EXISTS group_monitors (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -742,9 +776,25 @@ export function openDb(file = ':memory:') {
   return db;
 }
 
+/** 좁은 묶음 롤업(metrics_group_dc·_type)이 비어 있고 metrics_group 에 값이 있으면 한 번 채운다(이 표가 생기기 전 기간). */
+function backfillGroupViews(db) {
+  if (db.prepare('SELECT 1 FROM metrics_group_dc LIMIT 1').get() || db.prepare('SELECT 1 FROM metrics_group_type LIMIT 1').get()) return;
+  if (!db.prepare('SELECT 1 FROM metrics_group LIMIT 1').get()) return;
+  const valCols = ['cpu_sum', 'cpu_n', 'cpu_max', 'mem_sum', 'mem_n', 'mem_max', 'disk_sum', 'disk_n', 'disk_max', 'up_n', 'down_n', 'unknown_n',
+    ...['temp', 'power', 'rdy', 'lat', 'net'].flatMap((c) => [`${c}_sum`, `${c}_n`, `${c}_max`])];
+  const agg = valCols.map((c) => (c.endsWith('_max') ? `MAX(${c})` : `SUM(${c})`)).join(', ');
+  db.exec('BEGIN');
+  try {
+    db.exec(`INSERT INTO metrics_group_dc (res, bucket, corp_id, datacenter_id, ${valCols.join(', ')}) SELECT res, bucket, corp_id, datacenter_id, ${agg} FROM metrics_group GROUP BY res, bucket, corp_id, datacenter_id`);
+    db.exec(`INSERT INTO metrics_group_type (res, bucket, type, corp_id, ${valCols.join(', ')}) SELECT res, bucket, type, corp_id, ${agg} FROM metrics_group GROUP BY res, bucket, type, corp_id`);
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+}
+
 /** 이미 만들어진 DB 에 나중에 생긴 열을 더한다(CREATE IF NOT EXISTS 는 열을 더하지 않는다). */
 function migrate(db) {
   const has = (table, col) => db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col);
+  backfillGroupViews(db);
   if (!has('devices', 'tags')) db.exec("ALTER TABLE devices ADD COLUMN tags TEXT NOT NULL DEFAULT ''");
   // 수명 주기 — 보증 만료일·EOL(단종·지원 종료)일, 'YYYY-MM-DD' 또는 ''(모름).
   if (!has('devices', 'warranty_until')) db.exec("ALTER TABLE devices ADD COLUMN warranty_until TEXT NOT NULL DEFAULT ''");

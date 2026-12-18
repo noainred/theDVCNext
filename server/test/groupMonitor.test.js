@@ -71,8 +71,17 @@ test('묶음 감시 권한 · 판정 · 알림 · 미리보기 · 정리', async
       if (i !== 1) put(b, kr, krDc2, 'server', 99); // 가운데 칸이 비면 → 유지(발생 안 함)
       put(b, us, usDc1, 'server', 50);
     }
+    // 좁은 판(법인·DC / 종류·법인)은 보고 때 함께 쓰인다 — 여기서는 넣은 넓은 표에서 다시 만든다
+    const cols = ['cpu', 'mem', 'disk', 'temp', 'power', 'rdy', 'lat', 'net'].flatMap((c) => [`${c}_sum`, `${c}_n`, `${c}_max`]).concat(['up_n', 'down_n', 'unknown_n']);
+    const agg = cols.map((c) => (c.endsWith('_max') ? `MAX(${c})` : `SUM(${c})`)).join(', ');
+    const views = () => {
+      t.db.exec('DELETE FROM metrics_group_dc; DELETE FROM metrics_group_type;');
+      t.db.exec(`INSERT INTO metrics_group_dc (res, bucket, corp_id, datacenter_id, ${cols.join(', ')}) SELECT res, bucket, corp_id, datacenter_id, ${agg} FROM metrics_group GROUP BY res, bucket, corp_id, datacenter_id`);
+      t.db.exec(`INSERT INTO metrics_group_type (res, bucket, type, corp_id, ${cols.join(', ')}) SELECT res, bucket, type, corp_id, ${agg} FROM metrics_group GROUP BY res, bucket, type, corp_id`);
+    };
+    const refresh = (at) => { views(); return refreshGroupMonitors(t.db, at); };
     const outbox = () => t.db.prepare('SELECT phase, payload FROM notify_outbox ORDER BY id').all().map((r) => ({ phase: r.phase, ...JSON.parse(r.payload) }));
-    let r = refreshGroupMonitors(t.db, atOf(B));
+    let r = refresh(atOf(B));
     assert.deepEqual([r.opened, r.closed, r.notified], [1, 0, 1]);
     const st = t.db.prepare('SELECT * FROM group_monitor_states').all();
     assert.deepEqual(st.map((x) => [x.group_key, x.value, x.peak, x.since]), [[`dc:${krDc1.id}`, 95, 95, (B - 600) * 1000]]);
@@ -81,7 +90,7 @@ test('묶음 감시 권한 · 판정 · 알림 · 미리보기 · 정리', async
     assert.match(ob[0].text, /^\[묶음 감시 발생\] KR › ICN1 — CPU 평균 95% \(임계 > 80%, 15분 이어짐\) · 감시 'DC CPU'/);
     assert.equal(ob[0].group.corp, 'KR');
     assert.equal(ob[0].link, undefined); // 포탈 주소를 정하지 않으면 링크 없음
-    assert.equal(refreshGroupMonitors(t.db, atOf(B)).evaluated, 0); // 같은 칸이면 다시 읽지 않는다
+    assert.equal(refresh(atOf(B)).evaluated, 0); // 같은 칸이면 다시 읽지 않는다
 
     // 보이는 범위 — 울리는 묶음은 그 법인을 볼 수 있는 사람만
     assert.equal((await t.call(tok.krview, 'GET', '/api/group-monitors/alerts')).body.length, 1);
@@ -91,7 +100,7 @@ test('묶음 감시 권한 · 판정 · 알림 · 미리보기 · 정리', async
 
     // 다음 칸이 내려가면 복구
     put(B + 300, kr, krDc1, 'server', 70);
-    r = refreshGroupMonitors(t.db, atOf(B + 300));
+    r = refresh(atOf(B + 300));
     assert.deepEqual([r.opened, r.closed, r.notified], [0, 1, 1]);
     ob = outbox();
     assert.match(ob[1].text, /^\[묶음 감시 복구\] KR › ICN1 — CPU 평균 70% .*· 가장 나쁜 값 95%/);
@@ -102,20 +111,21 @@ test('묶음 감시 권한 · 판정 · 알림 · 미리보기 · 정리', async
     // 법인 전체 점검 시간 중에는 상태만 — 알림 없음(복구 알림도 없음)
     t.db.prepare("INSERT INTO downtimes (corp_id, starts_at, ends_at, reason, created_at) VALUES (?, ?, ?, '패치', ?)").run(kr.id, atOf(B + 1200) - 60000, atOf(B + 1500) + 60000, Date.now());
     for (const b of [B + 600, B + 900, B + 1200]) put(b, kr, krDc1, 'server', 88);
-    r = refreshGroupMonitors(t.db, atOf(B + 1200));
+    r = refresh(atOf(B + 1200));
     assert.deepEqual([r.opened, r.notified], [1, 0]);
     assert.equal(t.db.prepare('SELECT muted FROM group_monitor_states').get().muted, 1);
     put(B + 1500, kr, krDc1, 'server', 10);
-    r = refreshGroupMonitors(t.db, atOf(B + 1500));
+    r = refresh(atOf(B + 1500));
     assert.deepEqual([r.closed, r.notified], [1, 0]);
     assert.equal(outbox().length, 2);
     // 점검이 끝난 뒤 다시 넘으면 알림 + 링크
     for (const b of [B + 1800, B + 2100, B + 2400]) put(b, kr, krDc1, 'server', 91);
-    r = refreshGroupMonitors(t.db, atOf(B + 2400));
+    r = refresh(atOf(B + 2400));
     assert.equal(r.notified, 1);
     assert.equal(outbox()[2].link, `https://dvc.example.com/#/explore?metric=cpu&by=device&agg=avg&range=6h&corpId=${kr.id}&datacenterId=${krDc1.id}`);
 
     // 미리보기 — 지난 24시간을 다시 굴린 횟수(ICN1: 처음 + 점검 때 + 지금), 마지막으로 받은 값, 볼 수 있는 법인만
+    views();
     const pv = await t.call(tok.krview, 'POST', '/api/group-monitors/preview', base);
     assert.equal(pv.status, 200);
     const icn = pv.body.rows.find((x) => x.label === 'KR › ICN1');
@@ -134,7 +144,7 @@ test('묶음 감시 권한 · 판정 · 알림 · 미리보기 · 정리', async
     // 하루 넘게 값이 없는 묶음 상태는 알림 없이 지운다
     t.db.prepare('INSERT INTO group_monitor_states (monitor_id, group_key, corp_id, since, value, peak, muted, updated_at) VALUES (?, ?, ?, ?, 90, 90, 0, ?)').run(all.body.id, `c:${us.id}`, us.id, 0, atOf(B) - 25 * 3600000);
     t.db.prepare('DELETE FROM metrics_group WHERE corp_id = ?').run(us.id);
-    refreshGroupMonitors(t.db, atOf(B + 2700));
+    refresh(atOf(B + 2700));
     assert.equal(t.db.prepare('SELECT COUNT(*) AS n FROM group_monitor_states WHERE group_key = ?').get(`c:${us.id}`).n, 0);
     assert.equal(outbox().length, 3);
   } finally { await t.close(); }

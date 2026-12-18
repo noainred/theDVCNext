@@ -1,12 +1,13 @@
 // 지표 탐색 — 여러 장비의 지표를 법인·데이터센터·종류·태그 값·장비로 묶어 기간 추이와 순위를 본다('group by').
 //
 // 두 길
-//   묶음 길: 법인·데이터센터·종류로 묶고 태그 조건이 없으면 metrics_group(보고 때 미리 합친 표)만 읽는다 — 장비 수와 무관하게 빠르다.
+//   묶음 길: 법인·데이터센터·종류로 묶고 태그 조건이 없으면 묶음 롤업(보고 때 미리 합친 표 — metrics_group·_dc·_type 중 묶는 단위에 맞는 것)만 읽는다.
+//            장비 수와 무관하고, 읽는 양은 칸 수 × (법인·데이터센터·종류 수)다.
 //            그 표는 이 기능을 넣은 뒤부터 쌓인다(그 전 기간은 비어 보인다).
 //   장비 길: 태그 값·장비로 묶거나 태그로 거르면 장비 롤업(metrics_rollup)을 읽는다. 장비 수 × 칸 수가 ROW_BUDGET 을 넘으면
 //            1시간 칸으로 바꾸고, 그래도 넘으면 거절한다 — node:sqlite 는 동기라 요청 하나가 이벤트 루프를 오래 잡지 않게.
 // 평균은 '표본 합 / 표본 수'(장비 평균의 평균이 아님), 최대는 장비 값 중 최대. 못 읽은 값은 표본에 넣지 않는다.
-import { rangeSpec, frame, RANGES, RES_5M, RES_1H, COL } from './rollup.js';
+import { rangeSpec, frame, RANGES, RES_5M, RES_1H, COL, groupTableFor } from './rollup.js';
 import { matchTags, colToTags } from '../tags.js';
 import { tx } from '../db.js';
 
@@ -56,12 +57,15 @@ export function explore(db, q, at = Date.now()) {
   let rows;
   if (useGroup) {
     const keyCol = q.by.kind === 'corp' ? 'corp_id' : q.by.kind === 'datacenter' ? 'datacenter_id' : 'type';
+    // 묶는 단위에 맞는 표(종류를 합친 법인·데이터센터 표 / 데이터센터를 합친 종류 표)를 읽고, 묶음 순서를 그 표의 기본 키 순서에 맞춘다(정렬 없이 흘려 합치게).
+    const table = groupTableFor(q.by.kind, { datacenterId: q.datacenterId, type: q.type });
+    const groupBy = q.by.kind === 'corp' ? 'bucket, corp_id' : q.by.kind === 'datacenter' ? 'bucket, corp_id, datacenter_id' : 'bucket, type';
     const where = ['res = ?', 'bucket BETWEEN ? AND ?', 'corp_id IN (SELECT value FROM json_each(?))'];
     const args = [spec.res, spec.from, spec.to, corpIds];
     if (q.datacenterId) { where.push('datacenter_id = ?'); args.push(q.datacenterId); }
     if (q.type) { where.push('type = ?'); args.push(q.type); }
-    rows = db.prepare(`SELECT bucket, ${keyCol} AS k, SUM(${c}_sum) AS s, SUM(${c}_n) AS n, MAX(${c}_max) AS mx FROM metrics_group
-      WHERE ${where.join(' AND ')} GROUP BY bucket, ${keyCol}`).all(...args);
+    rows = db.prepare(`SELECT bucket, ${keyCol} AS k, SUM(${c}_sum) AS s, SUM(${c}_n) AS n, MAX(${c}_max) AS mx FROM ${table}
+      WHERE ${where.join(' AND ')} GROUP BY ${groupBy}`).all(...args);
   } else {
     const budget = q.budget || ROW_BUDGET;
     if (devices.length * spec.buckets > budget && spec.res === RES_5M) { spec = coarse(spec, at); coarsened = true; }

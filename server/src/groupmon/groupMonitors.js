@@ -1,14 +1,14 @@
 // 묶음 감시 — 법인·데이터센터·(법인 안) 장비 종류로 묶은 지표(평균·최대)가 임계를 정한 시간 동안 넘으면 알린다(알림 종류 'group').
 //
 //   장비 하나하나가 아니라 묶음의 값을 본다 — 'ICN1 ESXi 평균 CPU 가 30분째 85%' 처럼 용량 압박을 장비 알림 소음 없이.
-//   읽는 표는 묶음 롤업(metrics_group, 5분 칸)뿐이라 장비 수와 무관하다. 태그 조건은 두지 않는다(주기 평가가 장비 롤업을 읽지 않게).
+//   읽는 표는 묶음 롤업(metrics_group·_dc·_type 중 묶는 단위에 맞는 것, 5분 칸)뿐이라 장비 수와 무관하다. 태그 조건은 두지 않는다(주기 평가가 장비 롤업을 읽지 않게).
 //   판정: 끝난 5분 칸(칸 끝 + LAG_SEC 지남 — 늦게 온 보고를 기다린다)만 본다.
 //     최근 forMinutes/5 칸이 모두 값이 있고 모두 넘으면 발생, 가장 최근 칸이 값이 있고 넘지 않으면 복구,
 //     그 밖(값 없는 칸이 섞임)은 지금 상태를 유지한다 — 못 읽은 값은 정상도 장애도 아니다.
 //   묶음은 늘 한 법인 안이다(종류별도 법인 × 종류) — 알림 대상 법인·조회 범위가 법인 규칙 그대로 맞는다.
 //   무음: 그 법인에 '법인 전체' 점검 시간이 걸려 있으면 상태는 바꾸되 알림은 보내지 않는다(무음으로 열린 것은 복구 알림도 없음).
 //   상태 표(group_monitor_states)에는 울리는 묶음만 둔다. 하루 넘게 값이 오지 않은 묶음·지워진 법인·데이터센터는 알림 없이 지운다.
-import { RES_5M, COL } from '../metrics/rollup.js';
+import { RES_5M, COL, groupTableFor } from '../metrics/rollup.js';
 import { UNIT } from '../metrics/explore.js';
 import { activeDowntimes } from '../monitor/downtime.js';
 import { enqueueGroup } from '../notify/notify.js';
@@ -43,6 +43,8 @@ export function conditionText(m) {
   return `${METRIC_LABEL[m.metric] || m.metric} ${m.agg === 'max' ? '최대' : '평균'} ${m.op} ${m.threshold}${u} ${m.forMinutes}분`;
 }
 
+/** 칸 안 묶음 순서를 읽는 표의 기본 키 순서에 맞춘다(정렬 없이 흘려 합치게) — 종류 표는 (칸, 종류, 법인). */
+const pkOrder = (by, extra) => (by === 'type' ? 'bucket, type, corp_id' : `bucket, corp_id${extra}`);
 const keyOf = (by, r) => (by === 'corp' ? `c:${r.corp_id}` : by === 'datacenter' ? `dc:${r.datacenter_id}` : `t:${r.corp_id}:${r.type}`);
 
 /**
@@ -57,8 +59,8 @@ function groupValues(db, m, corpIds, fromSec, toSec) {
   if (m.corpId) { where.push('corp_id = ?'); args.push(m.corpId); }
   if (corpIds) { where.push('corp_id IN (SELECT value FROM json_each(?))'); args.push(JSON.stringify(corpIds)); }
   if (m.type) { where.push('type = ?'); args.push(m.type); }
-  const rows = db.prepare(`SELECT bucket, corp_id${extra}, SUM(${c}_sum) AS s, SUM(${c}_n) AS n, MAX(${c}_max) AS mx FROM metrics_group
-    WHERE ${where.join(' AND ')} GROUP BY bucket, corp_id${extra}`).all(...args);
+  const rows = db.prepare(`SELECT bucket, corp_id${extra}, SUM(${c}_sum) AS s, SUM(${c}_n) AS n, MAX(${c}_max) AS mx FROM ${groupTableFor(m.by, { type: m.type })}
+    WHERE ${where.join(' AND ')} GROUP BY ${pkOrder(m.by, extra)}`).all(...args);
   const out = new Map();
   for (const r of rows) {
     const v = m.agg === 'max' ? r.mx : r.n > 0 ? r.s / r.n : null;
@@ -84,7 +86,7 @@ function windowSummary(db, m, fromSec, toSec) {
   const val = m.agg === 'max' ? `MAX(${c}_max)` : `CASE WHEN SUM(${c}_n) > 0 THEN SUM(${c}_sum) * 1.0 / SUM(${c}_n) END`;
   const op = m.op === '<' ? '<' : '>';
   const rows = db.prepare(`SELECT corp_id${extra}, SUM(CASE WHEN v ${op} ? THEN 1 ELSE 0 END) AS breaching, MAX(CASE WHEN bucket = ? THEN v END) AS latest, MAX(v) AS hi, MIN(v) AS lo
-    FROM (SELECT bucket, corp_id${extra}, ${val} AS v FROM metrics_group WHERE ${where.join(' AND ')} GROUP BY bucket, corp_id${extra})
+    FROM (SELECT bucket, corp_id${extra}, ${val} AS v FROM ${groupTableFor(m.by, { type: m.type })} WHERE ${where.join(' AND ')} GROUP BY ${pkOrder(m.by, extra)})
     WHERE v IS NOT NULL GROUP BY corp_id${extra}`).all(m.threshold, toSec, ...args);
   return rows.map((r) => ({ key: keyOf(m.by, r), corpId: r.corp_id, datacenterId: r.datacenter_id ?? null, type: r.type ?? null, breaching: r.breaching, latest: r.latest, hi: r.hi, lo: r.lo }));
 }
