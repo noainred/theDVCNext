@@ -78,6 +78,7 @@ export function DeviceMetrics({ corpId, deviceId }) {
       <div className="trend-bar">
         <RangePicker value={range} onChange={setRange} />
         {data && <span className="muted">{resLabel(data.resolutionSec)} 단위 · 선은 평균, 옅은 파란 띠는 그 구간의 최대, 회색 띠는 평소 범위(같은 시각 지난 14일)</span>}
+        <a className="btn" href={`/api/corps/${corpId}/devices/${deviceId}/metrics.csv?range=${range}`} download title="이 기간의 평균·최대를 CSV 로(시각은 UTC)">CSV</a>
       </div>
       <ErrorBox error={error} />
       {data ? <Charts data={data} withAvailability /> : !error && <div className="muted">불러오는 중…</div>}

@@ -9,6 +9,7 @@ import { monitoringFor } from '../policy/engine.js';
 import { rangeSpec, deviceSeries, corpSeries, METRICS, RANGES, HW_METRICS } from '../metrics/rollup.js';
 import { deviceBaseline } from '../insight/insights.js';
 import { wrap, bad, notFound, intId } from '../validate.js';
+import { toCsv } from '../csv.js';
 import { parseTagFilter, matchTags, colToTags } from '../tags.js';
 
 function specOf(q) {
@@ -51,6 +52,23 @@ export function metricsRouter(db) {
     const spec = specOf(req.query);
     const out = corpSeries(db, c.id, spec, { metric, deviceIds });
     res.json({ ...withMonitoring(db, c.id, spec, out), deviceCount: deviceIds === null ? null : deviceIds.length });
+  }));
+
+  /** 장비 추이 CSV — 화면과 같은 기간·해상도. 시각은 ISO UTC, 값이 없는 칸은 빈 칸('못 읽음' 은 0 이 아니다). */
+  r.get('/corps/:corpId/devices/:id(\\d+)/metrics.csv', wrap((req, res) => {
+    const c = readCorpOr404(db, req.user, req.params.corpId);
+    const d = db.prepare('SELECT id, name FROM devices WHERE id = ? AND corp_id = ?').get(Number(req.params.id), c.id);
+    if (!d) throw notFound();
+    const spec = specOf(req.query);
+    const out = deviceSeries(db, d.id, spec);
+    const cols = [['cpu', 'cpu_pct'], ['memory', 'memory_pct'], ['disk', 'disk_pct'], ['ready', 'cpu_ready_pct'], ['latency', 'disk_latency_ms'], ['net', 'net_mbps'], ['temp', 'temp_c'], ['power', 'power_w']];
+    const header = ['ts_utc', ...cols.flatMap(([, n]) => [`${n}_avg`, `${n}_max`]), 'availability_pct'];
+    const cell = (v) => (v === null || v === undefined ? '' : v);
+    const rows = out.points.map((p) => [new Date(p.t).toISOString(), ...cols.flatMap(([m]) => [cell(p[m]), cell(p[`${m}Max`])]), cell(p.availability)]);
+    const safe = d.name.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 80) || 'device';
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="metrics-${c.code}-${safe}-${spec.range}.csv"`);
+    res.send(toCsv(header, rows));
   }));
 
   r.get('/corps/:corpId/devices/:id(\\d+)/metrics', wrap((req, res) => {
