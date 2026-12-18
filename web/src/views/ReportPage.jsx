@@ -54,6 +54,37 @@ function ComputeFacts({ c }) {
   );
 }
 
+/** 하드웨어·환경 — 흡기·이벤트·BMC 기록은 그 주, 교체 대상은 지금(서버 weekly.js hardwareStats). */
+function HardwareFacts({ c }) {
+  const h = c.hardware;
+  const corp = `corpId=${c.corpId}`;
+  const dcs = h.inlet.datacenters;
+  return (
+    <div>
+      <h4 className="subh">하드웨어·환경</h4>
+      <ul className="facts">
+        <li>
+          데이터센터 흡기 최고{' '}
+          {dcs.length ? dcs.slice(0, 4).map((x, i) => (
+            <React.Fragment key={x.datacenterId}>{i ? ' · ' : ''}<span className={x.maxC > 32 ? 'bad-text' : x.maxC > 27 ? 'warn-fact' : ''}>{x.code} {x.maxC}°C</span></React.Fragment>
+          )) : <span className="muted">보고 없음(엣지 0.11.0+ 의 Redfish 흡기 센서)</span>}
+          {dcs.length > 4 && <span className="muted small"> 외 {dcs.length - 4}곳</span>}
+          <span className="muted small"> · 권장 18~27°C, 허용 32°C(ASHRAE A1)</span>
+        </li>
+        <li>
+          <a href={`#/compute/servers?${corp}&f=hw`}>하드웨어 이상</a> 새 이벤트 {h.events.opened ? <b>{h.events.opened}건(장비 {h.events.devices}대)</b> : <span className="muted">없음</span>}
+          {h.bmc ? <span className="muted small"> · BMC 위험 기록 {h.bmc.critical}건{h.bmc.critical ? `(장비 ${h.bmc.devices}대)` : ''} — 기록을 읽는 서버 {h.bmc.known}/{h.servers}대</span> : null}
+        </li>
+        <li>
+          <a href={`#/compute/servers?${corp}`}>교체 대상</a> <span className="muted small">(지금)</span>{' '}
+          {h.refresh.past ? <span className="warn-fact">보증·EOL 지남 {h.refresh.past}대</span> : '지난 것 없음'} · {h.refresh.soonDays}일 안 {h.refresh.soon}대
+          {h.refresh.unknown > 0 && <span className="muted small"> · 날짜 모름 {h.refresh.unknown}대</span>}
+        </li>
+      </ul>
+    </div>
+  );
+}
+
 function CorpSection({ c }) {
   const risks = [...c.risks.forecasts.map((f) => ({ k: `f${f.deviceId}${f.metric}`, ...f, what: `${M[f.metric] || f.metric} ${f.current}% → 임계 ${f.threshold}% 약 ${Math.round(f.daysToThreshold)}일(추정)` })),
     ...c.risks.hardware.map((h) => ({ k: `h${h.deviceId}`, ...h, what: `하드웨어 ${h.health === 'critical' ? '심각' : '경고'}` }))];
@@ -127,6 +158,7 @@ function CorpSection({ c }) {
           {c.risks.anomalies > 0 && <div className="muted small" style={{ marginTop: 6 }}>지금 평소와 다른 지표가 있는 장비 {c.risks.anomalies}대</div>}
         </div>}
         {c.compute && <ComputeFacts c={c} />}
+        {c.hardware && <HardwareFacts c={c} />}
         {changes.length > 0 && <div>
           <h4 className="subh">이번 주 변경</h4>
           <ul className="facts">{changes.map(([k, n]) => <li key={k}>{CHANGE[k] || k} {n}건</li>)}</ul>

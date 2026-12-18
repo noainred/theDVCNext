@@ -5,6 +5,8 @@
 // 대응 지표 = 그 주에 열린 이벤트(무음·인증서 제외)의 확인까지·복구까지 걸린 시간(중앙값·평균). 확인 안 됨·안 닫힘은 표본에서 빼고 따로 센다.
 // 서비스 가용률 = 서비스 상태 기록(5분 판정)으로 정상·주의 = 가용, 문제 = 불가, 기록 없음 뺌(서비스 SLO 와 같은 규칙). 기록 보관 30일.
 // 위험 장비 = 지금 시점의 용량 예측(30일 안 임계 도달) · 평소와 다름 · 하드웨어 경고/심각. 지난 주를 볼 때도 '지금' 값이다(화면에 밝힌다).
+// 하드웨어·환경 = 그 주의 데이터센터 흡기 최고(1시간 묶음 롤업 inlet_max) · 새 하드웨어 이상 이벤트 · BMC 위험 기록(엣지 0.12.0+, 마지막 수집에 남은 것)
+//   + 지금 시점의 교체 대상(보증·EOL 중 이른 날이 이미 지남 · 90일 안). 물리 서버(ESXi·서버)가 없는 법인은 null.
 // 컴퓨팅 = 그 주의 VM 변경(VM 목록 차이 기록 — 보관 90일) + 지금 시점의 크기 맞추기(추정)·클러스터(N+1·과할당·쏠림). VM 목록도 클러스터 보고도 없는 법인은 null.
 import { evaluateDevice } from '../policy/engine.js';
 import { listPolicies, policiesForCorp } from '../policy/store.js';
@@ -14,6 +16,9 @@ import { KIND_LABEL } from '../edge/events.js';
 import { serviceAvailabilityIn } from '../service/slo.js';
 import { capacitySummary } from '../capacity/capacity.js';
 import { rightsizeView } from '../capacity/rightsize.js';
+import { effectiveWarrantySql } from '../warranty/warranty.js';
+import { dueOf } from '../compute/refresh.js';
+import { kstDay } from '../util/dailyTrend.js';
 
 const METRIC_KO = { cpu: 'CPU', memory: '메모리', disk: '디스크' };
 const DAY = 86400000;
@@ -168,6 +173,49 @@ function computeStats(db, corp, from, to, at, cap) {
   return { vmChanges, rightsize, clusters };
 }
 
+export const INLET_RECOMMENDED_MAX = 27; // ASHRAE 권장 범위 위 끝(18~27°C)
+export const INLET_ALLOWED_MAX = 32; // ASHRAE A1 허용 상한
+const REFRESH_SOON_DAYS = 90;
+
+/** 하드웨어·환경 — 흡기·이벤트·BMC 기록은 그 주 안, 교체 대상은 지금. */
+function hardwareStats(db, corp, from, to, at) {
+  const servers = db.prepare(`SELECT d.id, d.eol_date, ${effectiveWarrantySql('d')} AS warranty_until, h.data FROM devices d LEFT JOIN device_hardware h ON h.device_id = d.id
+    WHERE d.corp_id = ? AND d.status != 'retired' AND d.type IN ('esxi_host', 'server')`).all(corp.id);
+  if (!servers.length) return null;
+  const inlet = db.prepare(`SELECT g.datacenter_id AS id, dc.code, MAX(g.inlet_max) AS maxc FROM metrics_group_dc g JOIN datacenters dc ON dc.id = g.datacenter_id
+    WHERE g.corp_id = ? AND g.res = 3600 AND g.bucket >= ? AND g.bucket < ? AND g.inlet_max IS NOT NULL GROUP BY g.datacenter_id`)
+    .all(corp.id, Math.floor(from / 1000), Math.floor(to / 1000)).map((r) => ({ datacenterId: r.id, code: r.code, maxC: Math.round(r.maxc * 10) / 10 }))
+    .sort((a, b) => b.maxC - a.maxC || a.code.localeCompare(b.code));
+  const ev = db.prepare("SELECT COUNT(*) AS n FROM events WHERE corp_id = ? AND kind = 'hardware' AND started_at >= ? AND started_at < ?").get(corp.id, from, to).n;
+  const evDevices = db.prepare("SELECT COUNT(DISTINCT device_id) AS n FROM events WHERE corp_id = ? AND kind = 'hardware' AND started_at >= ? AND started_at < ?").get(corp.id, from, to).n;
+  let bmcKnown = 0; let bmcCritical = 0; let bmcDevices = 0;
+  for (const r of servers) {
+    if (!r.data) continue;
+    let logs;
+    try { logs = JSON.parse(r.data)?.logs; } catch { logs = null; }
+    if (!Array.isArray(logs)) continue;
+    bmcKnown += 1;
+    const n = logs.filter((l) => l && l.severity === 'critical' && typeof l.at === 'number' && l.at >= from && l.at < to).length;
+    if (n) { bmcCritical += n; bmcDevices += 1; }
+  }
+  const today = kstDay(at);
+  const soonEnd = new Date(Date.parse(`${today}T00:00:00Z`) + REFRESH_SOON_DAYS * DAY).toISOString().slice(0, 10);
+  let past = 0; let soon = 0; let unknown = 0;
+  for (const r of servers) {
+    const due = dueOf({ warrantyUntil: r.warranty_until, eolDate: r.eol_date });
+    if (!due) unknown += 1;
+    else if (due.ymd < today) past += 1;
+    else if (due.ymd <= soonEnd) soon += 1;
+  }
+  return {
+    servers: servers.length,
+    inlet: { datacenters: inlet, overRecommended: inlet.filter((x) => x.maxC > INLET_RECOMMENDED_MAX).length, overAllowed: inlet.filter((x) => x.maxC > INLET_ALLOWED_MAX).length },
+    events: { opened: ev, devices: evDevices },
+    bmc: bmcKnown ? { known: bmcKnown, critical: bmcCritical, devices: bmcDevices } : null,
+    refresh: { past, soon, soonDays: REFRESH_SOON_DAYS, unknown },
+  };
+}
+
 function changes(db, corpId, from, to) {
   const rows = db.prepare("SELECT action, COUNT(*) n FROM audit_log WHERE corp_id = ? AND ts >= ? AND ts < ? AND action IN ('device.create', 'device.delete', 'device.update', 'device.bulk_update', 'device.import', 'device.fix_applied', 'downtime.create', 'event.note') GROUP BY action").all(corpId, from, to);
   return Object.fromEntries(rows.map((r) => [r.action, r.n]));
@@ -199,6 +247,16 @@ function highlights(c) {
   if (worst && worst.badMinutes >= 30 && !worst.below) out.push({ tone: 'warn', text: `서비스 '문제' 시간이 가장 길었던 것: ${worst.name} ${worst.badMinutes}분.` });
   if (c.risks.forecasts.length) out.push({ tone: 'warn', text: `30일 안에 임계에 닿을 것으로 보이는 지표 ${c.risks.forecasts.length}건(추정) — 가장 빠른 것: ${c.risks.forecasts[0].name} ${METRIC_KO[c.risks.forecasts[0].metric] || c.risks.forecasts[0].metric} 약 ${Math.round(c.risks.forecasts[0].daysToThreshold)}일.` });
   if (c.risks.hardware.length) out.push({ tone: 'warn', text: `하드웨어 경고·심각 장비 ${c.risks.hardware.length}대.` });
+  const hw = c.hardware;
+  const hot = hw?.inlet.datacenters.filter((x) => x.maxC > INLET_RECOMMENDED_MAX) || [];
+  if (hot.length) {
+    const over = hot.filter((x) => x.maxC > INLET_ALLOWED_MAX);
+    const list = (over.length ? over : hot).slice(0, 3).map((x) => `${x.code} ${x.maxC}°C`).join(', ');
+    out.push(over.length ? { tone: 'bad', text: `데이터센터 흡기 온도가 허용 상한(${INLET_ALLOWED_MAX}°C, ASHRAE A1)을 넘은 때가 있습니다: ${list} — 항온항습·랙 기류를 확인하세요.` }
+      : { tone: 'warn', text: `데이터센터 흡기 온도가 권장 범위(18~${INLET_RECOMMENDED_MAX}°C) 위로 올라간 때가 있습니다: ${list}.` });
+  }
+  if (hw?.events.opened) out.push({ tone: 'warn', text: `새 하드웨어 이상 이벤트 ${hw.events.opened}건(장비 ${hw.events.devices}대)${hw.bmc?.critical ? ` — BMC 위험 기록 ${hw.bmc.critical}건(장비 ${hw.bmc.devices}대)` : ''}.` });
+  if (hw?.refresh.past || hw?.refresh.soon) out.push({ tone: hw.refresh.past ? 'warn' : '', text: `보증·EOL 이 이미 끝난 서버 ${hw.refresh.past}대 · ${hw.refresh.soonDays}일 안에 끝나는 서버 ${hw.refresh.soon}대 — 컴퓨팅 › 물리 서버의 교체 계획에서 걸린 서비스를 볼 수 있습니다.` });
   const cm = c.compute;
   if (cm?.clusters?.over) out.push({ tone: 'bad', text: `호스트 1대가 빠지면 감당 못 하는 클러스터(N+1 초과) ${cm.clusters.over}곳.` });
   if (cm?.clusters?.imbalanced) out.push({ tone: 'warn', text: `호스트 사이 부하가 쏠린 클러스터 ${cm.clusters.imbalanced}곳 — 컴퓨팅 › 가상화에서 옮길 안을 볼 수 있습니다.` });
@@ -233,6 +291,7 @@ export function buildWeekly(db, corps, start, at = Date.now()) {
       response: responseStats(db, c.id, start, to),
       services: serviceStats(db, c.id, start, to, start - WEEK),
       compute: computeStats(db, c, start, to, at, capBy.get(c.id)),
+      hardware: hardwareStats(db, c, start, to, at),
       prev: null,
     };
     const pe = eventStats(db, c.id, start - WEEK, start);
@@ -262,6 +321,8 @@ export function buildWeekly(db, corps, start, at = Date.now()) {
       rightsizeOver: sum((c) => c.compute?.rightsize?.over || 0), rightsizeUnder: sum((c) => c.compute?.rightsize?.under || 0),
       reclaimVcpu: sum((c) => c.compute?.rightsize?.reclaimVcpu || 0), reclaimMemGb: sum((c) => c.compute?.rightsize?.reclaimMemGb || 0),
       clustersOver: sum((c) => c.compute?.clusters?.over || 0), clustersImbalanced: sum((c) => c.compute?.clusters?.imbalanced || 0),
+      hwEventsOpened: sum((c) => c.hardware?.events.opened || 0), inletOverAllowed: sum((c) => c.hardware?.inlet.overAllowed || 0),
+      refreshPast: sum((c) => c.hardware?.refresh.past || 0), refreshSoon: sum((c) => c.hardware?.refresh.soon || 0),
       riskForecasts: sum((c) => c.risks.forecasts.length), hardware: sum((c) => c.risks.hardware.length), violatingDevices: sum((c) => c.policy.violatingDevices),
     },
     corporations: out,
