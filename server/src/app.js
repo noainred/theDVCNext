@@ -24,6 +24,7 @@ import { notifyRouter } from './notify/routes.js';
 import { settingsRouter, getSecurity } from './settings.js';
 import { certsRouter } from './cert/certs.js';
 import { inventoryRouter } from './inventory/routes.js';
+import { sloRouter } from './slo/routes.js';
 import { bindKey } from './auth/secretBox.js';
 import { needsOtpEnrollment } from './auth/access.js';
 import { sealLegacyUrls } from './notify/notify.js';
@@ -87,6 +88,7 @@ export function createApp(db, { webDist = null, secureCookie = false, secretKey 
   app.use('/api', settingsRouter(db));
   app.use('/api', certsRouter(db));
   app.use('/api', inventoryRouter(db));
+  app.use('/api', sloRouter(db));
   app.use('/api', overviewRouter(db));
   app.use('/api', (_req, res) => res.status(404).json({ error: 'not_found' }));
 
