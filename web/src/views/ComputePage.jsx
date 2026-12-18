@@ -10,6 +10,7 @@ import { VmUsage } from '../components/Rightsize.jsx';
 import { runway } from '../components/Clusters.jsx';
 import { DeviceMetrics } from '../components/MetricsPanel.jsx';
 import TrendChart from '../components/TrendChart.jsx';
+import { HeadroomFinder } from '../components/Headroom.jsx';
 
 // 컴퓨팅 — 서비스 · vCenter · 클러스터 · 호스트 · VM 과 물리 서버를 한 메뉴에서. 탭: 서비스 · 가상화 · 물리 서버 · VM.
 // 가상화는 vCenter 를 고르면 클러스터 → 호스트 → VM 칸(한 칸 = VM 한 대)이 펼쳐진다. 물리 서버는 데이터센터별 칸에 하드웨어 다섯 부분.
@@ -550,6 +551,7 @@ function VirtualTab({ corpId, vcId, initialOut, initialBal, initialTrend, initia
   return (
     <>
       {vcs.length > 1 && <FleetChecks corpId={corpId} cur={cur} vcCount={vcs.length} onOpen={openCheck} />}
+      <HeadroomFinder corpId={corpId} collapsible />
       <div className="cmp-vcs" role="group" aria-label="vCenter 고르기">
         {vcs.length > 12 && <input className="cmp-find" placeholder="vCenter 찾기" value={find} onChange={(e) => setFind(e.target.value)} aria-label="vCenter 찾기" />}
         {shown.map((v) => (

@@ -7,6 +7,7 @@ import { HotDatastores, DatastoreTable } from '../components/Datastores.jsx';
 import { ForecastTable } from '../components/Insights.jsx';
 import { MaintHosts } from '../components/MaintHosts.jsx';
 import { RightsizeCard } from '../components/Rightsize.jsx';
+import { HeadroomFinder } from '../components/Headroom.jsx';
 
 // 용량 한눈에 — 법인별로 클러스터 N+1 · 데이터스토어 · 곧 가득 찰 것 · 스토리지를 모아 본다. 법인을 누르면 아래 목록이 그 법인만.
 const BASIS = { peak7d: '7일 최대', mixed: '7일 최대·지금 섞임', now: '지금 값' };
@@ -97,7 +98,7 @@ export default function CapacityPage({ corpId = '' }) {
       <div className="head">
         <div>
           <h2>용량{corp ? ` — ${corp.code}` : ''}</h2>
-          <p className="sub">클러스터 N+1 · 데이터스토어 · {sum.soonDays}일 안에 가득 찰 것 · 스토리지 · 클러스터 과할당·쏠림 · 유지보수 모드 호스트 · 줄일 수 있는 것 · VM 크기 맞추기를 법인별로 모았습니다. 판정은 각 화면과 같습니다.</p>
+          <p className="sub">클러스터 N+1 · 데이터스토어 · {sum.soonDays}일 안에 가득 찰 것 · 스토리지 · 클러스터 과할당·쏠림 · 유지보수 모드 호스트 · VM 놓을 곳 · 줄일 수 있는 것 · VM 크기 맞추기를 법인별로 모았습니다. 판정은 각 화면과 같습니다.</p>
         </div>
         <div className="actions">{corp && <a className="btn" href="#/capacity">전체 법인 보기</a>}<a className="btn" href="#/">현황으로</a></div>
       </div>
@@ -125,6 +126,7 @@ export default function CapacityPage({ corpId = '' }) {
       <ImbalancedClusters corpId={corpId} />
       <MaintHosts corpId={corpId} />
       <HotDatastores corpId={corpId} />
+      <HeadroomFinder corpId={corpId} />
       <ReclaimCard corpId={corpId} />
       <RightsizeCard corpId={corpId} />
       <Card title={`${sum.soonDays}일 안에 가득 찰 것 · 여유가 바닥날 클러스터`}>

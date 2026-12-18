@@ -14,6 +14,21 @@ const DAY = 86400000;
 const r1 = (v) => Math.round(v * 10) / 10;
 const TOP_VMS = 10;
 
+/** 지난 7일 ESXi 호스트별 1시간 최대(%) — Map('법인id|호스트 이름' → { mem, cpu }). 클러스터 호스트와는 ESXi 장비 이름으로 맞춘다. */
+export function hostPeaks(db, corpIds, at = Date.now()) {
+  return new Map(db.prepare(`SELECT d.corp_id, d.name, MAX(m.mem_max) AS mem, MAX(m.cpu_max) AS cpu FROM metrics_rollup m JOIN devices d ON d.id = m.device_id
+    WHERE d.type = 'esxi_host' AND d.status != 'retired' AND m.res = 3600 AND m.bucket >= ? AND d.corp_id IN (SELECT value FROM json_each(?)) GROUP BY m.device_id`)
+    .all(Math.floor((at - 7 * DAY) / 1000), JSON.stringify(corpIds)).map((r) => [`${r.corp_id}|${r.name}`, r]));
+}
+
+/** 클러스터 호스트 + 7일 최대 → { name, mem, memUsed, cpu, cpuUsed, cores, peak } — 사용 = max(지금, 7일 최대 % × 용량), 둘 다 없으면 null. peak = 메모리 7일 최대를 썼는가. */
+export function peakHost(h, p) {
+  const memPeak = p && typeof p.mem === 'number' && h.memTotalMb > 0 ? (p.mem / 100) * h.memTotalMb : null;
+  const cpuPeak = p && typeof p.cpu === 'number' && h.cpuTotal > 0 ? (p.cpu / 100) * h.cpuTotal : null;
+  const mx = (a, b) => (typeof a === 'number' ? (b !== null ? Math.max(a, b) : a) : b);
+  return { name: h.name, mem: h.memTotalMb, memUsed: mx(h.memUsedMb, memPeak), cpu: h.cpuTotal, cpuUsed: mx(h.cpuUsed, cpuPeak), cores: h.cores ?? null, peak: memPeak !== null };
+}
+
 /** 순수 함수 — hosts: [{ name, mem, memUsed, cpu, cpuUsed }](용량·사용, 같은 단위). → { spare: [이름], memN1Now, memN1After, cpuN1Now, cpuN1After } | null */
 export function spareHosts(hosts, target = RECLAIM_TARGET) {
   if (hosts.length < 3 || hosts.some((h) => !(h.mem > 0) || typeof h.memUsed !== 'number')) return null;
@@ -48,10 +63,7 @@ export function reclaimView(db, corps, at = Date.now()) {
   if (!ids.length) return out;
   const idsJson = JSON.stringify(ids);
 
-  // 지난 7일 호스트별 1시간 최대(%) — ESXi 장비 이름으로 맞춘다
-  const peaks = new Map(db.prepare(`SELECT d.corp_id, d.name, MAX(m.mem_max) AS mem, MAX(m.cpu_max) AS cpu FROM metrics_rollup m JOIN devices d ON d.id = m.device_id
-    WHERE d.type = 'esxi_host' AND d.status != 'retired' AND m.res = 3600 AND m.bucket >= ? AND d.corp_id IN (SELECT value FROM json_each(?)) GROUP BY m.device_id`)
-    .all(Math.floor((at - 7 * DAY) / 1000), idsJson).map((r) => [`${r.corp_id}|${r.name}`, r]));
+  const peaks = hostPeaks(db, ids, at);
   const rows = db.prepare(`SELECT c.corp_id, c.vcenter_id, c.name, c.ha, c.hosts_json, v.name AS vcenter FROM clusters c JOIN devices v ON v.id = c.vcenter_id
     WHERE v.status != 'retired' AND c.corp_id IN (SELECT value FROM json_each(?)) ORDER BY c.corp_id, v.name, c.name`).all(idsJson);
   for (const c of rows) {
@@ -59,15 +71,8 @@ export function reclaimView(db, corps, at = Date.now()) {
     try { hosts = JSON.parse(c.hosts_json) || []; } catch { hosts = []; }
     const working = hosts.filter((h) => h && h.connection === 'connected' && !h.maintenance);
     if (working.length < 3) continue; // 2대 이하는 뺄 여지가 없다(N+1)
-    let peakUsed = 0;
-    const input = working.map((h) => {
-      const p = peaks.get(`${c.corp_id}|${h.name}`);
-      const memPeak = p && typeof p.mem === 'number' && h.memTotalMb > 0 ? (p.mem / 100) * h.memTotalMb : null;
-      const cpuPeak = p && typeof p.cpu === 'number' && h.cpuTotal > 0 ? (p.cpu / 100) * h.cpuTotal : null;
-      if (memPeak !== null) peakUsed += 1;
-      const mx = (a, b) => (typeof a === 'number' ? (b !== null ? Math.max(a, b) : a) : b);
-      return { name: h.name, mem: h.memTotalMb, memUsed: mx(h.memUsedMb, memPeak), cpu: h.cpuTotal, cpuUsed: mx(h.cpuUsed, cpuPeak) };
-    });
+    const input = working.map((h) => peakHost(h, peaks.get(`${c.corp_id}|${h.name}`)));
+    const peakUsed = input.filter((h) => h.peak).length;
     const r = spareHosts(input);
     if (!r) { out.unknownClusters += 1; continue; }
     if (!r.spare.length) continue;

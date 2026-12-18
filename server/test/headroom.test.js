@@ -1,0 +1,85 @@
+// VM 놓을 곳 — 메모리·CPU 자리(N+1 90%), 7일 최대 반영, 모름은 판단 안 함, 데이터센터 합, 범위·입력 검사.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { startServer, seed } from './_helpers.js';
+import { headroomOf } from '../src/capacity/headroom.js';
+
+const GB = 1024;
+const h = (memGb, memUsedGb, cpu = 100000, cpuUsed = 10000) => ({ mem: memGb * GB, memUsed: memUsedGb === null ? null : memUsedGb * GB, cpu, cpuUsed });
+
+test('headroomOf — 순수 계산', () => {
+  // 256GB × 4대, 사용 300GB → N+1 용량 768 × 90% = 691.2 − 300 = 391.2GB ÷ 16 = 24대(메모리)
+  // CPU: N+1 300,000MHz × 90% = 270,000 − 40,000 = 230,000 ÷ (40,000/100 vCPU = 400MHz × 4) = 143대 → 메모리가 먼저 막힘
+  let r = headroomOf([h(256, 75), h(256, 75), h(256, 75), h(256, 75)].map((x) => ({ ...x, cpuUsed: 10000 })), { vcpu: 100, unknownCpu: 0 }, { vcpu: 4, memGb: 16 });
+  assert.deepEqual([r.slots, r.by, r.memSlots, r.cpuSlots, r.mhzPerVcpu], [24, 'mem', 24, 143, 400]);
+  assert.equal(r.memN1, Math.round((300 / 768) * 1000) / 10);
+  // CPU 가 바쁘면 CPU 가 먼저 — 사용 240,000MHz ÷ 100 vCPU = 2,400MHz/vCPU, 남는 30,000 ÷ 9,600 = 3대
+  r = headroomOf([h(256, 10, 100000, 60000), h(256, 10, 100000, 60000), h(256, 10, 100000, 60000), h(256, 10, 100000, 60000)], { vcpu: 100, unknownCpu: 0 }, { vcpu: 4, memGb: 16 });
+  assert.deepEqual([r.slots, r.by, r.cpuSlots], [3, 'cpu', 3]);
+  // vCPU 하나당 사용은 코어 하나 MHz 를 넘지 않는다 — 호스트 2대(코어 32개 × 3,000MHz), 사용 20,000 씩 = 40,000 ÷ 켜진 vCPU 10 = 4,000 → 3,000 으로 자름
+  //   N+1 용량 96,000 × 90% = 86,400 − 40,000 = 46,400 ÷ (3,000 × 4) = 3대
+  const core = (cpuUsed) => ({ mem: 512 * GB, memUsed: 10 * GB, cpu: 96000, cpuUsed, cores: 32 });
+  r = headroomOf([core(20000), core(20000)], { vcpu: 10, unknownCpu: 0 }, { vcpu: 4, memGb: 16 });
+  assert.deepEqual([r.mhzPerVcpu, r.cpuSlots, r.by], [3000, 3, 'cpu']);
+  // 이미 넘쳤으면 0(음수 아님)
+  assert.equal(headroomOf([h(100, 80), h(100, 80)], null, { vcpu: 2, memGb: 8 }).slots, 0);
+  // 둘 다 0 이면 1대 장애 시 더 찬 쪽 — 메모리 20/100 = 20%·CPU 120,000/100,000 = 120% → CPU
+  r = headroomOf([h(100, 10, 100000, 60000), h(100, 10, 100000, 60000)], { vcpu: 10, unknownCpu: 0 }, { vcpu: 4, memGb: 128 });
+  assert.deepEqual([r.slots, r.memSlots, r.cpuSlots, r.by], [0, 0, 0, 'cpu']);
+  // VM 목록 없음 · vCPU 모름 · CPU 값 모름 → 메모리만, 이유를 적는다
+  assert.deepEqual(['cpuNote', 'by'].map((k) => headroomOf([h(256, 10), h(256, 10)], null, { vcpu: 4, memGb: 16 })[k]), ['no-vms', 'mem']);
+  assert.equal(headroomOf([h(256, 10), h(256, 10)], { vcpu: 10, unknownCpu: 1 }, { vcpu: 4, memGb: 16 }).cpuNote, 'no-demand');
+  assert.equal(headroomOf([h(256, 10, 0, null), h(256, 10, 0, null)], { vcpu: 10, unknownCpu: 0 }, { vcpu: 4, memGb: 16 }).cpuNote, 'cpu-unknown');
+  // 1대만 · 메모리 모름 → 판단하지 않음
+  assert.deepEqual(headroomOf([h(256, 10)], null, { vcpu: 4, memGb: 16 }), { slots: null, reason: 'single' });
+  assert.deepEqual(headroomOf([h(256, null), h(256, 10)], null, { vcpu: 4, memGb: 16 }), { slots: null, reason: 'unknown' });
+});
+
+test('VM 놓을 곳 API — 7일 최대 · 데이터센터 합 · 범위 · 입력', async () => {
+  const t = await startServer(); const s = await seed(t);
+  try {
+    const { kr, tok, krDc1, usDc1 } = s;
+    await t.call(tok.kradmin, 'POST', `/api/corps/${kr.id}/devices`, { datacenterId: krDc1.id, type: 'vcenter', name: 'kr-vc-01' });
+    const names = ['esx-a', 'esx-b', 'esx-c'];
+    for (const n of names) await t.call(tok.kradmin, 'POST', `/api/corps/${kr.id}/devices`, { datacenterId: krDc1.id, type: 'esxi_host', name: n });
+    const token = (await t.call(tok.admin, 'POST', `/api/corps/${kr.id}/agents`, { name: 'e1' })).body.token;
+    const post = (path, body) => fetch(`${t.base}/api/agent/v1/${path}`, { method: 'POST', headers: { authorization: `Agent ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.status);
+    const host = (name) => ({ name, connection: 'connected', maintenance: false, cores: 32, cpuTotal: 100000, cpuUsed: 10000, memTotalMb: 512 * GB, memUsedMb: 100 * GB });
+    // esx-a 의 7일 최대 메모리 60%(307.2GB) — 사용 합 = 307.2 + 100 + 100 = 507.2GB, N+1 용량 1024 × 90% = 921.6 → 414.4GB 남음
+    assert.equal(await post('report', { collectedAt: Date.now(), devices: [
+      { name: 'kr-vc-01', state: 'up', clusters: [
+        { key: 'c1', name: 'prod', ha: true, drs: true, hosts: names.map(host) },
+        { key: 'c2', name: 'solo', ha: false, hosts: [{ ...host('esx-z'), memUsedMb: 10 * GB }] },
+      ] },
+      { name: 'esx-a', state: 'up', cpu: 10, memory: 60 }, { name: 'esx-b', state: 'up', cpu: 10, memory: 10 }, { name: 'esx-c', state: 'up', cpu: 10, memory: 10 },
+    ] }), 200);
+    const vm = (name) => ({ key: `k-${name}`, name, power: 'on', host: 'esx-a', cpu: 10, memMb: 8192 });
+    assert.equal(await post('vms', { vcenter: 'kr-vc-01', vms: [vm('a1'), vm('a2'), vm('a3')] }), 200);
+
+    const get = (qs, tk = tok.krview) => t.call(tk, 'GET', `/api/capacity/headroom${qs}`);
+    let r = (await get('?vcpu=8&memGb=32&count=10')).body;
+    assert.deepEqual([r.size, r.count, r.planPct], [{ vcpu: 8, memGb: 32 }, 10, 90]);
+    const prod = r.rows.find((x) => x.cluster === 'prod');
+    // 메모리 414.4GB ÷ 32 = 12대 · CPU: 사용 30,000(7일 CPU 최대 10% = 10,000 그대로) ÷ 30 vCPU = 1,000MHz/vCPU, 남는 180,000−30,000 = 150,000 ÷ 8,000 = 18대
+    assert.deepEqual([prod.slots, prod.by, prod.memSlots, prod.cpuSlots, prod.basis, prod.fits, prod.ha, prod.datacenterCode], [12, 'mem', 12, 18, 'peak7d', true, true, 'ICN1']);
+    const solo = r.rows.find((x) => x.cluster === 'solo');
+    assert.deepEqual([solo.slots, solo.reason, solo.fits], [null, 'single', false]);
+    assert.equal(r.rows[0].cluster, 'prod'); // 판단 못 한 것은 뒤
+    assert.deepEqual(r.totals, { clusters: 2, known: 1, fits: 1, slots: 12 });
+    assert.deepEqual(r.datacenters.map((d) => [d.label, d.slots, d.clusters, d.fits]), [['KR › ICN1', 12, 2, 1]]);
+    // 13대는 안 들어감
+    assert.equal((await get('?vcpu=8&memGb=32&count=13')).body.rows[0].fits, false);
+    // 기본 크기 4 vCPU · 16GB
+    assert.deepEqual((await get('')).body.size, { vcpu: 4, memGb: 16 });
+    // 데이터센터 거르기 — 남의 법인 데이터센터는 404, 입력이 틀리면 400
+    assert.equal((await get(`?datacenterId=${krDc1.id}`)).body.rows.length, 2);
+    assert.equal((await get(`?datacenterId=${usDc1.id}`)).status, 404);
+    assert.equal((await get('?datacenterId=999999')).status, 404);
+    assert.equal((await get('?vcpu=0')).status, 400);
+    assert.equal((await get('?memGb=1.5')).status, 400);
+    assert.equal((await get('?count=5000')).status, 400);
+    assert.equal((await get(`?corpId=${kr.id}`, tok.usadmin)).status, 404);
+    assert.equal((await get('', tok.usadmin)).body.rows.length, 0);
+    assert.equal((await t.call(null, 'GET', '/api/capacity/headroom')).status, 401);
+  } finally { await t.close(); }
+});
