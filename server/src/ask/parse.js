@@ -32,6 +32,7 @@ const TOPICS = [
   [/(?<![a-z])slos?(?![a-z])|가용성\s*목표|오류\s*예산|에러\s*버짓/, 'slos', 'SLO'],
   [/인증서|(?<![a-z])(?:certs?|certificates?|tls|ssl)(?![a-z])/, 'certs', 'TLS 인증서'],
   [/구성\s*변경|변경\s*(?:이력|내역)|(?:펌웨어|bios|바이오스|버전|esxi)\s*(?:가\s*)?(?:변경|바뀐|업데이트|업그레이드)|업그레이드\s*(?:된|한)|(?<![a-z])changes?(?![a-z])/, 'changes', '구성 변경'],
+  [/서비스\s*점검(?:\s*실패)?|헬스\s*체크(?:\s*실패)?|(?<![a-z])(?:health\s*checks?|http\s*checks?|synthetics?|uptime)(?![a-z])|url\s*점검/, 'checks', '서비스 점검'],
   [/err-?disabled|에러\s*디스에이블|포트\s*(?:오류|에러|장애|문제|상태|현황)?|(?<![a-z])ports?(?![a-z])/, 'ports', '스위치 포트'],
   [/스토리지\s*(?:용량|사용량|사용률|풀)|(?<![a-z])pools?(?![a-z])|(?<![가-힣])풀(?![가-힣])/, 'storage', '스토리지 용량'],
   [/사건|인시던트|(?<![a-z])incidents?(?![a-z])/, 'incidents', '사건'],

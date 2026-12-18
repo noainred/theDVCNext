@@ -171,5 +171,19 @@ test('수정 — 주소가 바뀌면 이전 결과·가용성을 지운다, 다�
     assert.deepEqual(cfg.checks, []);
     one = (await t.call(s.tok.krview, 'GET', `/api/corps/${s.kr.id}/devices/${dev.id}/checks`)).body.items[0];
     assert.equal(one.enabled, false);
+
+    // 질문·전 법인 요약 — 같은 판정(countChecks)
+    await t.call(s.tok.kradmin, 'PUT', `/api/corps/${s.kr.id}/checks/${ck.id}`, { enabled: true });
+    await post({ devices: [{ name: 'kr-app-02', state: 'up' }], checks: [{ id: ck.id, status: 502, ms: 9 }] });
+    const ask = async (tok, q) => (await t.call(tok, 'POST', '/api/ask', { q })).body;
+    let a = await ask(s.tok.krview, '서비스 점검 실패');
+    assert.equal(a.topic, 'checks'); assert.equal(a.total, 1); assert.equal(a.rows[0].result.reason, '응답 코드 502(기대 200-399)');
+    assert.equal((await ask(s.tok.usadmin, '서비스 점검')).total, 0); // US 점검은 결과가 없어 실패 아님, KR 은 범위 밖
+    assert.equal((await ask(s.tok.usadmin, '정상 서비스 점검')).total, 1);
+    a = await ask(s.tok.cview, 'health check 몇 개?');
+    assert.equal(a.topic, 'checks'); assert.equal(a.count, true); assert.equal(a.total, 1);
+    const infra = (await t.call(s.tok.cview, 'GET', '/api/infra/summary')).body;
+    assert.deepEqual(infra.find((x) => x.code === 'KR').checks, { total: 1, failing: 1, ok: 0, unknown: 0 });
+    assert.deepEqual(infra.find((x) => x.code === 'US').checks, { total: 1, failing: 0, ok: 0, unknown: 1 });
   } finally { await t.close(); }
 });

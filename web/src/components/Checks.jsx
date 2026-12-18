@@ -126,3 +126,22 @@ export function CorpChecks({ corp }) {
     </Card>
   );
 }
+
+/** 질문 결과 — 서비스 점검(법인 포함). */
+export function CheckRows({ rows }) {
+  return (
+    <Table
+      rows={rows}
+      limit={50}
+      empty="조건에 맞는 점검이 없습니다."
+      columns={[
+        { key: 'state', title: '결과', sort: rank, render: (c) => <ResultBadge c={c} /> },
+        { key: 'corp', title: '법인', sort: (c) => c.corpCode, render: (c) => <a href={`#/corps/${c.corpId}`}>{c.corpCode}</a> },
+        { key: 'device', title: '장비', sort: (c) => c.deviceName, render: (c) => <a href={`#/corps/${c.corpId}/devices/${c.deviceId}`}>{c.deviceName}</a> },
+        { key: 'name', title: '점검' },
+        { key: 'detail', title: '응답', sort: (c) => c.result?.ms ?? null, render: (c) => <span className={c.result && !c.result.ok ? 'bad-text' : ''}>{detail(c)}</span> },
+        { key: 'avail', title: '24시간 가용성', sort: (c) => c.day?.availability ?? null, render: (c) => avail(c.day) },
+      ]}
+    />
+  );
+}
