@@ -18,6 +18,7 @@ import SloPage, { SloDetail } from './views/SloPage.jsx';
 import { StarButton } from './components/SavedViews.jsx';
 import DashboardsPage, { DashboardView } from './views/DashboardsPage.jsx';
 import HostMap from './views/HostMap.jsx';
+import VmsPage from './views/VmsPage.jsx';
 import EventExplorer from './views/EventExplorer.jsx';
 
 const useHash = () => {
@@ -103,6 +104,9 @@ export default function App() {
   } else if (seg[0] === 'events') {
     section = 'home';
     view = <EventExplorer corps={corps} me={me} query={query} />;
+  } else if (seg[0] === 'vms') {
+    section = 'home';
+    view = <VmsPage corps={corps} query={query} />;
   } else if (seg[0] === 'hostmap') {
     section = 'home';
     view = <HostMap query={query} />;

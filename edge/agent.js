@@ -14,16 +14,19 @@
 //   3) METRICS_FILE(JSON — { "장비이름": { "cpu": 41, "memory": 63, "disk": 70 } })이 있으면 지표를 붙인다.
 //      vCenter·스토리지 등 다른 수집기의 결과를 이 파일로 넘기면 된다. 못 읽은 지표는 null 로 보낸다(0 이 아니다).
 //   3-1) 수집 연결 시험: 쉬는 동안 CONNTEST_POLL_SEC(기본 15)초마다 중앙에 시험 요청이 있는지 묻고, 있으면 단계별로 시험해 요약만 보낸다(conntest.js).
+//   2-6) vCenter 의 VM 목록(이름·전원·호스트·크기·게스트·Tools·스냅숏 만든 시각)은 따로 POST /api/agent/v1/vms 로 보낸다.
+//        목록이 바뀌었을 때나 VM_REFRESH_MIN(기본 60)분이 지났을 때만 보낸다(디스크 사용량 변화만으로는 다시 보내지 않음). vcenters 파일에서 "vms": false 면 끔.
 //   3-2) SYSLOG_PORT 가 있으면 syslog(UDP)를 받아 장비별 심각도 수·패턴(가변 값 가림)만 보고에 싣는다(syslog.js — 원문은 보내지 않음).
 //   4) POST /api/agent/v1/report 로 보내고, 감시 설정의 수집 주기만큼 쉰 뒤 반복한다.
 //
 // 장비 데이터는 법인 밖으로 나가지 않고, 중앙에는 상태 요약만 간다. 의존성 없음(Node 22 내장 모듈만).
 //
-// 환경 변수: HTTP_CHECK(0=끔) · HTTP_CHECK_CONCURRENCY(기본 16) · TLS_CHECK(0=끔) · TLS_CHECK_HOURS(기본 6) · TLS_TIMEOUT_MS(기본 5000) · VCENTERS_FILE · REDFISH_FILE · RF_DEADLINE_MS · STORAGE_FILE · ST_DEADLINE_MS · NETWORK_FILE · NET_DEADLINE_MS · SNMP_FILE · SNMP_DEADLINE_MS · CENTRAL_URL(필수, https 권장) · AGENT_TOKEN(필수, 중앙에서 발급한 dvce_…) · METRICS_FILE · PROBE_PORT(기본 443)
+// 환경 변수: VM_REFRESH_MIN(기본 60) · HTTP_CHECK(0=끔) · HTTP_CHECK_CONCURRENCY(기본 16) · TLS_CHECK(0=끔) · TLS_CHECK_HOURS(기본 6) · TLS_TIMEOUT_MS(기본 5000) · VCENTERS_FILE · REDFISH_FILE · RF_DEADLINE_MS · STORAGE_FILE · ST_DEADLINE_MS · NETWORK_FILE · NET_DEADLINE_MS · SNMP_FILE · SNMP_DEADLINE_MS · CENTRAL_URL(필수, https 권장) · AGENT_TOKEN(필수, 중앙에서 발급한 dvce_…) · METRICS_FILE · PROBE_PORT(기본 443)
 //           PROBE_TIMEOUT_MS(기본 3000) · PROBE_CONCURRENCY(기본 32) · ONCE=1(한 번만 돌고 끝)
 import net from 'node:net';
 import tls from 'node:tls';
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import { collectVcenter } from './vcenter.js';
 import { collectRedfish } from './redfish.js';
 import { collectStorage } from './storage.js';
@@ -33,7 +36,7 @@ import { runConnTest } from './conntest.js';
 import { ensureSyslogListener } from './syslog.js';
 import { collectSnmp } from './snmp.js';
 
-export const VERSION = '0.3.0';
+export const VERSION = '0.4.0';
 
 /** '10.0.0.1' · 'host:8443' · '[fe80::1]:443' · 'https://vc.local/ui' → { host, port } */
 export function parseAddress(addr, defaultPort = 443) {
@@ -310,7 +313,7 @@ export async function collectSnmpAll(config, file, { concurrency = 16, deadlineM
 }
 
 /** vCenter 수집 → { 장비이름: 보고 항목 } (vCenter 장비 + 이름이 맞는 ESXi 호스트 장비). */
-export async function collectVcenters(config, vcFile, { concurrency = 4, deadlineMs = 120000 } = {}) {
+export async function collectVcenters(config, vcFile, { concurrency = 4, deadlineMs = 120000, vmSink = null } = {}) {
   const { list, mtime } = readVcenters(vcFile);
   const known = new Map(config.devices.map((d) => [d.name, d]));
   const out = {};
@@ -322,6 +325,7 @@ export async function collectVcenters(config, vcFile, { concurrency = 4, deadlin
     }
     try {
       const s = await collectVcenter(v, { deadlineMs });
+      if (vmSink && s.vmList) vmSink.set(v.device, s.vmList);
       const notes = [`호스트 ${s.hostCount}대${s.disconnected ? `(연결 끊김 ${s.disconnected})` : ''}`, `VM ${s.vms}대(켜짐 ${s.vmsOn})`, `데이터스토어 ${s.datastores}개`];
       if (s.disconnected) notes.push('사용률은 연결된 호스트만');
       if (s.perfError) notes.push(`성능 카운터 못 읽음: ${s.perfError}`);
@@ -342,6 +346,30 @@ export async function collectVcenters(config, vcFile, { concurrency = 4, deadlin
     }
   });
   return out;
+}
+
+// vCenter 별 마지막으로 보낸 VM 목록 — { hash, at }. 디스크 사용량(committedGb)은 해시에서 뺀다(조금씩 늘 때마다 다시 보내지 않게).
+const vmSent = new Map();
+export const _resetVmSent = () => vmSent.clear();
+export const vmHash = (list) => crypto.createHash('sha256').update(JSON.stringify(list.map(({ committedGb, ...rest }) => rest))).digest('hex');
+
+/** 바뀐(또는 오래된) VM 목록만 중앙에 보낸다. 실패는 다음 주기에 다시 보낸다. 반환: 보낸 vCenter 수. */
+export async function pushVms(base, token, vmSink, { refreshMs = 3600000, send = call } = {}) {
+  let sent = 0;
+  for (const [device, list] of vmSink) {
+    const hash = vmHash(list);
+    const prev = vmSent.get(device);
+    if (prev && prev.hash === hash && Date.now() - prev.at < refreshMs) continue;
+    try {
+      const r = await send(base, token, 'POST', '/api/agent/v1/vms', { vcenter: device, collectedAt: Date.now(), vms: list });
+      vmSent.set(device, { hash, at: Date.now() });
+      sent += 1;
+      console.log(`[edge] ${device}: VM ${r.accepted}대 보냄${r.invalid ? ` (형식 오류 ${r.invalid})` : ''}`);
+    } catch (e) {
+      console.error(`[edge] ${device}: VM 목록 전송 실패 — ${e.message}`);
+    }
+  }
+  return sent;
 }
 
 export async function collect(config, opts = {}) {
@@ -403,7 +431,8 @@ export async function runOnce(env = process.env) {
   const config = await call(base, token, 'GET', '/api/agent/v1/config');
   const syslog = ensureSyslogListener(env);
   if (syslog) syslog.setDevices(config.devices);
-  const vcResults = await collectVcenters(config, env.VCENTERS_FILE, { deadlineMs: Number(env.VC_DEADLINE_MS) || 120000 });
+  const vmSink = new Map();
+  const vcResults = await collectVcenters(config, env.VCENTERS_FILE, { deadlineMs: Number(env.VC_DEADLINE_MS) || 120000, vmSink });
   const rfResults = await collectRedfishAll(config, env.REDFISH_FILE, { deadlineMs: Number(env.RF_DEADLINE_MS) || 60000 });
   const stResults = await collectStorageAll(config, env.STORAGE_FILE, { deadlineMs: Number(env.ST_DEADLINE_MS) || 60000 });
   const netResults = await collectNetworkAll(config, env.NETWORK_FILE, { deadlineMs: Number(env.NET_DEADLINE_MS) || 60000 });
@@ -427,6 +456,7 @@ export async function runOnce(env = process.env) {
   }
   const summary = await call(base, token, 'POST', '/api/agent/v1/report', { collectedAt: Date.now(), devices, ...(checks ? { checks } : {}) });
   console.log(`[edge] ${config.corp.code}: 장비 ${devices.length}대 보고 — 반영 ${summary.accepted} · up ${summary.up} · down ${summary.down} · unknown ${summary.unknown}`);
+  if (vmSink.size) await pushVms(base, token, vmSink, { refreshMs: (Number(env.VM_REFRESH_MIN) || 60) * 60000 });
   return { config, summary };
 }
 

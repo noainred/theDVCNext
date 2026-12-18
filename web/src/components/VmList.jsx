@@ -1,0 +1,112 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { get, fmtTime } from '../api.js';
+import { Card, ErrorBox } from './ui.jsx';
+import Table from './Table.jsx';
+
+// 가상 머신 목록 — 엣지가 vCenter 에서 읽어 보낸 VM. 범위(법인·데이터센터·vCenter·호스트)는 props 로, 찾기·전원·점검 항목은 화면에서 고른다.
+// 점검 항목 수(요약)는 찾기·전원·항목 필터와 상관없이 범위 전체 기준이다.
+const POWER = [['', '전체'], ['on', '켜짐'], ['off', '꺼짐'], ['suspended', '일시 중지']];
+const POWER_BADGE = { on: ['켜짐', 'good'], off: ['꺼짐', ''], suspended: ['일시 중지', 'warn'] };
+const TOOLS_RUN = { guestToolsRunning: '실행 중', guestToolsNotRunning: '꺼짐', guestToolsExecutingScripts: '스크립트 실행 중' };
+const TOOLS_VER = {
+  guestToolsCurrent: '최신', guestToolsNeedUpgrade: '업그레이드 필요', guestToolsNotInstalled: '미설치', guestToolsUnmanaged: '직접 관리',
+  guestToolsTooOld: '너무 낮음', guestToolsSupportedOld: '지원(구버전)', guestToolsSupportedNew: '지원(신버전)', guestToolsTooNew: '너무 높음', guestToolsBlacklisted: '사용 금지 버전',
+};
+const DAY = 86400000;
+const days = (ms) => Math.floor(ms / DAY);
+
+export default function VmList({ corpId, datacenterId, vcenterId, hostId, showCorp = false, title = '가상 머신', initialFlag = '', initialQ = '', hideEmpty = false }) {
+  const [q, setQ] = useState(initialQ);
+  const [qApplied, setQApplied] = useState(initialQ);
+  const [power, setPower] = useState('');
+  const [flag, setFlag] = useState(initialFlag);
+  const [limit, setLimit] = useState(200);
+  const [d, setD] = useState(null);
+  const [error, setError] = useState(null);
+  const seq = useRef(0);
+
+  // 찾기 칸은 입력을 멈춘 뒤 0.3초에 적용한다.
+  useEffect(() => { const h = setTimeout(() => setQApplied(q.trim()), 300); return () => clearTimeout(h); }, [q]);
+  useEffect(() => {
+    const p = new URLSearchParams();
+    if (corpId) p.set('corpId', corpId);
+    if (datacenterId) p.set('datacenterId', datacenterId);
+    if (vcenterId) p.set('vcenterId', vcenterId);
+    if (hostId) p.set('hostId', hostId);
+    if (qApplied) p.set('q', qApplied);
+    if (power) p.set('power', power);
+    if (flag) p.set('flag', flag);
+    p.set('limit', limit);
+    const my = ++seq.current;
+    setError(null);
+    get(`/api/vms?${p}`).then((r) => { if (my === seq.current) setD(r); }, (e) => { if (my === seq.current) setError(e); });
+  }, [corpId, datacenterId, vcenterId, hostId, qApplied, power, flag, limit]);
+
+  if (error && !d) return hideEmpty ? null : <Card title={title}><ErrorBox error={error} /></Card>;
+  if (!d) return hideEmpty ? null : <Card title={title}><div className="muted">불러오는 중…</div></Card>;
+  const s = d.summary;
+  if (hideEmpty && !s.total) return null;
+  const now = Date.now();
+  if (!s.total && !d.sync.length) {
+    return (
+      <Card title={title}>
+        <p className="muted" style={{ margin: 0 }}>아직 받은 VM 목록이 없습니다. 법인 엣지(0.4.0 이상)가 vCenter 를 수집하면 VM 목록을 함께 보냅니다(vCenter 설정 파일에서 "vms": false 면 보내지 않음).</p>
+      </Card>
+    );
+  }
+  const stale = d.sync.filter((x) => x.stale);
+  const columns = [
+    { key: 'name', title: '이름', render: (v) => <><b>{v.name}</b>{v.guestOs && <div className="muted small">{v.guestOs}</div>}</> },
+    ...(showCorp ? [{ key: 'corpCode', title: '법인', render: (v) => <a href={`#/corps/${v.corpId}/vms`}>{v.corpCode}</a> }] : []),
+    { key: 'power', title: '전원', render: (v) => (v.power ? <span className={`badge ${POWER_BADGE[v.power][1]}`}>{POWER_BADGE[v.power][0]}</span> : <span className="muted">—</span>) },
+    ...(hostId ? [] : [{ key: 'host', title: '호스트', render: (v) => (v.hostId ? <a href={`#/corps/${v.corpId}/devices/${v.hostId}`}>{v.host}</a> : v.host || <span className="muted">—</span>) }]),
+    ...(vcenterId ? [] : [{ key: 'vcenterName', title: 'vCenter', render: (v) => <><a href={`#/corps/${v.corpId}/devices/${v.vcenterId}`}>{v.vcenterName}</a>{v.datacenterCode && <span className="muted"> · {v.datacenterCode}</span>}</> }]),
+    { key: 'size', title: 'vCPU · 메모리', sort: (v) => v.memMb, render: (v) => (v.cpu === null && v.memMb === null ? <span className="muted">—</span> : `${v.cpu ?? '—'} · ${v.memMb === null ? '—' : `${Math.round((v.memMb / 1024) * 10) / 10}GB`}`) },
+    { key: 'committedGb', title: '디스크(GB)', render: (v) => (v.committedGb === null ? <span className="muted">—</span> : v.committedGb) },
+    { key: 'ip', title: 'IP', render: (v) => v.ip || <span className="muted">—</span> },
+    {
+      key: 'tools', title: 'Tools', sort: (v) => v.toolsVersion || v.tools,
+      render: (v) => (v.tools || v.toolsVersion ? <>{TOOLS_RUN[v.tools] || '—'}{v.toolsVersion && <div className="muted small">{TOOLS_VER[v.toolsVersion]}</div>}</> : <span className="muted">—</span>),
+    },
+    {
+      key: 'snapshots', title: '스냅숏', sort: (v) => (v.snapshots ? v.oldestSnapshotAt : null),
+      render: (v) => (v.snapshots ? <span title={`가장 오래된 것 ${fmtTime(v.oldestSnapshotAt)}`}>{v.snapshots}개{v.oldestSnapshotAt && ` · ${days(now - v.oldestSnapshotAt)}일`}</span> : <span className="muted">없음</span>),
+    },
+    {
+      key: 'flags', title: '점검', sort: (v) => v.flags.length || null,
+      render: (v) => (v.flags.length ? <span className="chips">{v.flags.map((f) => <span key={f} className={`badge ${f === 'toolsOld' || f === 'offLong' ? '' : 'warn'}`}>{d.flags[f]}</span>)}</span> : <span className="muted">—</span>),
+    },
+  ];
+  return (
+    <Card title={`${title} ${s.total}대`} actions={<span className="muted small">켜짐 {s.on} · 꺼짐 {s.off}{s.suspended ? ` · 일시 중지 ${s.suspended}` : ''}</span>}>
+      <ErrorBox error={error} />
+      {stale.length > 0 && (
+        <div className="note">VM 목록이 3시간 넘게 오지 않은 vCenter: {stale.map((x) => `${x.name}(${fmtTime(x.reportedAt)})`).join(', ')} — 그 사이 바뀐 VM 은 반영되지 않았습니다.</div>
+      )}
+      <div className="chips" role="group" aria-label="점검 항목" style={{ marginBottom: 8 }}>
+        {Object.entries(d.flags).map(([k, label]) => (
+          <button key={k} type="button" className={`chip ${flag === k ? 'on' : ''}`} aria-pressed={flag === k} onClick={() => { setFlag(flag === k ? '' : k); setLimit(200); }}>
+            {label} <b>{s[k] ?? 0}</b>
+          </button>
+        ))}
+      </div>
+      <div className="vm-filters">
+        <input type="search" value={q} onChange={(e) => { setQ(e.target.value); setLimit(200); }} placeholder="이름·IP·게스트 OS·호스트" aria-label="VM 찾기" />
+        <div className="seg" role="group" aria-label="전원">
+          {POWER.map(([k, t]) => <button key={k || 'all'} className={power === k ? 'on' : ''} aria-pressed={power === k} onClick={() => { setPower(k); setLimit(200); }}>{t}</button>)}
+        </div>
+      </div>
+      <Table rows={d.rows} rowKey={(v) => `${v.vcenterId}-${v.key}`} columns={columns} empty="조건에 맞는 VM 이 없습니다." />
+      {d.total > d.rows.length && (
+        <p className="muted small">
+          {d.total}대 중 이름순 {d.rows.length}대를 보입니다.{' '}
+          {limit < 1000 ? <button type="button" className="linkish" onClick={() => setLimit(Math.min(1000, limit + 200))}>200대 더 보기</button> : '찾기나 필터로 좁혀 보세요.'}
+        </p>
+      )}
+      <p className="muted small" style={{ marginBottom: 0 }}>
+        점검 기준: 스냅숏은 {d.snapshotDays}일 넘게 남아 있으면(VMware 권장 72시간) · 오래 꺼짐은 꺼진 것을 본 때(처음 본 VM 은 처음 본 때)부터 {d.offDays}일 · Tools 와 경보 상태는 vCenter 판정.
+        목록은 엣지가 바뀌었을 때·1시간마다 보냅니다(마지막 {d.sync.length ? fmtTime(Math.max(...d.sync.map((x) => x.reportedAt))) : '—'}).
+      </p>
+    </Card>
+  );
+}

@@ -11,6 +11,8 @@ import fs from 'node:fs';
 const SOAP_ACTION = '"urn:vim25/8.0.0.1"';
 const MAX_RESPONSE = 64 * 1024 * 1024;
 const PAGE = 500;
+const MAX_SNAPSHOTS = 200; // VM 하나에서 읽을 스냅숏 수 상한
+export const MAX_VMS = 20000; // vCenter 하나에서 중앙으로 보낼 VM 수 상한
 
 const ENVELOPE = (body) => '<?xml version="1.0" encoding="UTF-8"?>'
   + '<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsd="http://www.w3.org/2001/XMLSchema" '
@@ -40,6 +42,17 @@ export function parseObjects(xml) {
     const propRe = /<propSet><name>([^<]*)<\/name><val[^>]*>([^<]*)<\/val><\/propSet>/g;
     let p;
     while ((p = propRe.exec(body))) props[p[1]] = unesc(p[2]);
+    // 스냅숏 트리(복합 값) — 만든 시각만 모은다. 트리 깊이와 상관없이 createTime 을 선형으로 훑는다.
+    const si = body.indexOf('<name>snapshot</name>');
+    if (si >= 0) {
+      const end = body.indexOf('</propSet>', si);
+      const seg = body.slice(si, end < 0 ? body.length : end);
+      const times = [];
+      const tRe = /<createTime>([^<]{1,64})<\/createTime>/g;
+      let tm;
+      while ((tm = tRe.exec(seg)) && times.length < MAX_SNAPSHOTS) times.push(tm[1]);
+      props['snapshot.createTimes'] = times;
+    }
     out.push({ type: obj[1], ref: obj[2], props });
   }
   return out;
@@ -168,12 +181,36 @@ export class VcClient {
   }
 }
 
-const SPECS = [
-  { type: 'HostSystem', paths: ['name', 'runtime.connectionState', 'runtime.inMaintenanceMode', 'summary.hardware.cpuMhz', 'summary.hardware.numCpuCores', 'summary.hardware.memorySize', 'summary.quickStats.overallCpuUsage', 'summary.quickStats.overallMemoryUsage',
-    'summary.config.product.version', 'summary.config.product.build', 'summary.hardware.vendor', 'summary.hardware.model'] },
-  { type: 'VirtualMachine', paths: ['runtime.powerState', 'summary.config.template'] },
+const HOST_PATHS = ['name', 'runtime.connectionState', 'runtime.inMaintenanceMode', 'summary.hardware.cpuMhz', 'summary.hardware.numCpuCores', 'summary.hardware.memorySize', 'summary.quickStats.overallCpuUsage', 'summary.quickStats.overallMemoryUsage',
+  'summary.config.product.version', 'summary.config.product.build', 'summary.hardware.vendor', 'summary.hardware.model'];
+// VM 목록(conf.vms !== false) — 이름·전원·호스트·크기·게스트·Tools·디스크·경보 상태·스냅숏(만든 시각). 수치 사용률(quickStats)은 싣지 않는다.
+const VM_PATHS = ['name', 'runtime.powerState', 'runtime.host', 'summary.config.template', 'summary.config.numCpu', 'summary.config.memorySizeMB',
+  'summary.config.guestFullName', 'summary.config.instanceUuid', 'summary.guest.ipAddress', 'summary.guest.toolsRunningStatus', 'summary.guest.toolsVersionStatus2',
+  'summary.storage.committed', 'summary.overallStatus', 'snapshot'];
+const specsFor = ({ vms = true } = {}) => [
+  { type: 'HostSystem', paths: HOST_PATHS },
+  { type: 'VirtualMachine', paths: vms ? VM_PATHS : ['runtime.powerState', 'summary.config.template'] },
   { type: 'Datastore', paths: ['summary.capacity', 'summary.freeSpace', 'summary.accessible'] },
 ];
+const POWER = { poweredOn: 'on', poweredOff: 'off', suspended: 'suspended' };
+const s128 = (v) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 128) : null);
+
+/** VM 개체 → 보고용 한 줄(순수 함수). hostName 은 runtime.host 를 호스트 이름으로 바꾼 값. */
+export function vmOf(o, hostName) {
+  const p = o.props;
+  const times = (p['snapshot.createTimes'] || []).map((x) => Date.parse(x)).filter(Number.isFinite);
+  const committed = num(p['summary.storage.committed']);
+  return {
+    key: s128(p['summary.config.instanceUuid']) || o.ref, name: s128(p.name) || o.ref,
+    power: POWER[p['runtime.powerState']] || null, host: hostName || null,
+    cpu: num(p['summary.config.numCpu']), memMb: num(p['summary.config.memorySizeMB']),
+    guestOs: s128(p['summary.config.guestFullName']), ip: s128(p['summary.guest.ipAddress']),
+    tools: s128(p['summary.guest.toolsRunningStatus']), toolsVersion: s128(p['summary.guest.toolsVersionStatus2']),
+    committedGb: committed === null ? null : Math.round((committed / 1073741824) * 10) / 10,
+    status: s128(p['summary.overallStatus']),
+    snapshots: times.length, oldestSnapshotAt: times.length ? Math.min(...times) : null,
+  };
+}
 
 // 못 읽은 값은 null — '' 나 없는 값을 0 으로 만들지 않는다.
 const num = (v) => (v === undefined || v === null || String(v).trim() === '' ? null : (Number.isFinite(Number(v)) ? Number(v) : null));
@@ -183,6 +220,7 @@ const ratio = (used, total) => (total > 0 && used !== null ? Math.round((used / 
 export function summarize(objects) {
   const hosts = [];
   let vms = 0; let vmsOn = 0;
+  const vmObjs = [];
   let dsCap = 0; let dsFree = 0; let dsCount = 0;
   for (const o of objects) {
     const p = o.props;
@@ -211,6 +249,7 @@ export function summarize(objects) {
       if (p['summary.config.template'] === 'true') continue;
       vms += 1;
       if (p['runtime.powerState'] === 'poweredOn') vmsOn += 1;
+      if (p.name !== undefined) vmObjs.push(o);
     } else if (o.type === 'Datastore') {
       if (p['summary.accessible'] === 'false') continue;
       const cap = num(p['summary.capacity']); const free = num(p['summary.freeSpace']);
@@ -223,8 +262,11 @@ export function summarize(objects) {
   const cpuH = pair('cpuUsed', 'cpuTotal'); const memH = pair('memUsed', 'memTotalMb');
   const sum = (arr, k) => arr.reduce((a, h) => a + h[k], 0);
   const disconnected = hosts.filter((h) => h.connection !== 'connected').length;
+  // VM 목록은 VM 속성을 읽었을 때만(이름이 있는 VM). 호스트 참조는 이름으로 바꾸고, 키 순으로 정렬해 엣지가 바뀜을 해시로 가린다.
+  const hostName = new Map(hosts.map((h) => [h.ref, h.name]));
+  const vmList = vmObjs.length ? vmObjs.map((o) => vmOf(o, hostName.get(o.props['runtime.host']))).sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)).slice(0, MAX_VMS) : null;
   return {
-    hosts,
+    hosts, vmList,
     hostCount: hosts.length, disconnected, vms, vmsOn, datastores: dsCount,
     cpu: cpuH.length ? ratio(sum(cpuH, 'cpuUsed'), sum(cpuH, 'cpuTotal')) : null,
     memory: memH.length ? ratio(sum(memH, 'memUsed'), sum(memH, 'memTotalMb')) : null,
@@ -360,7 +402,7 @@ export async function collectVcenter(conf, { deadlineMs = 120000 } = {}) {
     return await Promise.race([(async () => {
       await c.login();
       try {
-        const sum = { version: c.sc.version, build: c.sc.build, ...summarize(await c.retrieve(SPECS)), perf: null, perfError: null };
+        const sum = { version: c.sc.version, build: c.sc.build, ...summarize(await c.retrieve(specsFor({ vms: conf.vms !== false }))), perf: null, perfError: null };
         if (conf.perf !== false) {
           try {
             const per = await queryHostPerf(c, conf.url, sum.hosts.filter((h) => h.connection === 'connected'));

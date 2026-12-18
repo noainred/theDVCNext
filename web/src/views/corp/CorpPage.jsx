@@ -23,6 +23,7 @@ import EventsTable from '../../components/EventsTable.jsx';
 import { CorpMetrics } from '../../components/MetricsPanel.jsx';
 import IncidentsTable from '../../components/IncidentsTable.jsx';
 import Insights from '../../components/Insights.jsx';
+import VmList from '../../components/VmList.jsx';
 
 /** 법인 화면 — 탭 넷: 개요 · 장비 · 정책 · 운영(구성원·엣지·기록). */
 export default function CorpPage({ corpId, tab, me, tags = '' }) {
@@ -48,9 +49,10 @@ export default function CorpPage({ corpId, tab, me, tags = '' }) {
       {!corp.canManageDevices && tab === 'devices' && (
         <div className="note">이 법인의 장비는 법인에 등록된 관리자·운영자만 등록·수정할 수 있습니다. 소속 지정은 중앙 관리에서 합니다.</div>
       )}
-      <Tabs tabs={[['overview', '개요'], ['devices', '장비'], ['policies', '정책'], ['ops', '운영']]} value={tab} onChange={go} />
+      <Tabs tabs={[['overview', '개요'], ['devices', '장비'], ['vms', '가상 머신'], ['policies', '정책'], ['ops', '운영']]} value={tab} onChange={go} />
       {tab === 'overview' && <CorpOverview corp={corp} />}
       {tab === 'devices' && <Devices key={tags} corp={corp} initialTags={tags} />}
+      {tab === 'vms' && <VmList corpId={corp.id} />}
       {tab === 'policies' && <CorpPolicies corp={corp} />}
       {tab === 'ops' && (
         <>

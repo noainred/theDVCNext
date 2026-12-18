@@ -29,3 +29,30 @@ export function demoDevices(names, seed, at, end = at, { outage = true } = {}) {
     };
   });
 }
+
+// 데모 VM 목록(합성) — vCenter 마다 같은 데이터센터 ESXi 호스트에 나눠 둔다. 몇 대는 오래된 스냅숏·Tools 꺼짐·업그레이드 필요·경보로 만든다.
+const ROLES = [['web', 'Ubuntu Linux (64-bit)', 2, 4096], ['app', 'Red Hat Enterprise Linux 9 (64-bit)', 4, 8192], ['db', 'Microsoft Windows Server 2022 (64-bit)', 8, 32768], ['batch', 'Rocky Linux (64-bit)', 4, 16384]];
+export function demoVms(names, seed, at) {
+  const out = {};
+  for (const vc of names.filter((n) => n.includes('-vc-'))) {
+    const prefix = vc.split('-vc-')[0];
+    const hosts = names.filter((n) => n.startsWith(`${prefix}-esx-`));
+    const vms = [];
+    for (let i = 0; i < 28; i += 1) {
+      const [role, os, cpu, mem] = ROLES[i % ROLES.length];
+      const r = rnd(seed * 97 + i);
+      const off = i % 11 === 7;
+      vms.push({
+        key: `${vc}-${String(i).padStart(3, '0')}`, name: `${prefix}-${role}-${String(Math.floor(i / ROLES.length) + 1).padStart(2, '0')}`,
+        power: off ? 'off' : 'on', host: hosts.length ? hosts[i % hosts.length] : null, cpu, memMb: mem, guestOs: os,
+        ip: off ? null : `10.${seed + 1}.${100 + (i % 4)}.${20 + i}`,
+        tools: off ? 'guestToolsNotRunning' : i % 9 === 4 ? 'guestToolsNotRunning' : 'guestToolsRunning',
+        toolsVersion: i % 7 === 3 ? 'guestToolsNeedUpgrade' : 'guestToolsCurrent',
+        committedGb: Math.round((40 + r * 200) * 10) / 10, status: i % 13 === 5 ? 'yellow' : 'green',
+        ...(i % 6 === 1 ? { snapshots: 1 + (i % 3), oldestSnapshotAt: at - Math.round((1 + r * 20) * 86400000) } : { snapshots: 0 }),
+      });
+    }
+    out[vc] = vms;
+  }
+  return out;
+}
