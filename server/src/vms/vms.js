@@ -9,6 +9,7 @@
 //   못 읽은 값(null)은 어느 항목에도 넣지 않는다.
 import { numOrNull } from '../numOrNull.js';
 import { tx } from '../db.js';
+import { diffVms, recordVmChanges } from './changes.js';
 
 const DAY = 86400000;
 export const MAX_VMS = 20000;
@@ -59,10 +60,13 @@ export function sanitizeVms(list, receivedAt) {
   return { items, invalid };
 }
 
-/** vCenter 장비 하나의 VM 목록을 통째로 바꾼다(한 트랜잭션). 전원 상태가 바뀐 VM 만 power_since 를 새로 적는다. */
-export function applyVms(db, corpId, vcenterId, items, at) {
+/** vCenter 장비 하나의 VM 목록을 통째로 바꾼다(한 트랜잭션). 전원 상태가 바뀐 VM 만 power_since 를 새로 적는다.
+ *  앞 목록과 비교해 바뀐 것을 VM 변경 기록(changes.js)에 같은 트랜잭션으로 남긴다. truncated = 엣지 목록이 상한에 닿아 잘림. */
+export function applyVms(db, corpId, vcenterId, items, at, { truncated = items.length >= MAX_VMS } = {}) {
   return tx(db, () => {
-    const prev = new Map(db.prepare('SELECT vm_key, power, power_since FROM vms WHERE vcenter_id = ?').all(vcenterId).map((r) => [r.vm_key, r]));
+    const prev = new Map(db.prepare('SELECT vm_key, name, power, power_since, host_name, cpu, mem_mb, ds_keys FROM vms WHERE vcenter_id = ?').all(vcenterId).map((r) => [r.vm_key, r]));
+    const sync = db.prepare('SELECT reported_at FROM vm_sync WHERE vcenter_id = ?').get(vcenterId);
+    const changes = diffVms(prev, items, { first: !sync, truncated });
     const hosts = new Map(db.prepare("SELECT id, name FROM devices WHERE corp_id = ? AND type = 'esxi_host'").all(corpId).map((d) => [d.name, d.id]));
     const up = db.prepare(`INSERT INTO vms (vcenter_id, vm_key, corp_id, name, power, power_since, host_name, host_id, cpu, mem_mb, guest_os, ip, tools, tools_version,
         committed_gb, status, snapshots, oldest_snapshot_at, ds_keys, first_seen_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -82,7 +86,8 @@ export function applyVms(db, corpId, vcenterId, items, at) {
     const removed = db.prepare('DELETE FROM vms WHERE vcenter_id = ? AND updated_at < ?').run(vcenterId, at).changes;
     db.prepare(`INSERT INTO vm_sync (vcenter_id, corp_id, reported_at, count) VALUES (?, ?, ?, ?)
       ON CONFLICT (vcenter_id) DO UPDATE SET corp_id = excluded.corp_id, reported_at = excluded.reported_at, count = excluded.count`).run(vcenterId, corpId, at, items.length);
-    return { accepted: items.length, added, removed };
+    const logged = recordVmChanges(db, corpId, vcenterId, changes, at, sync?.reported_at ?? null);
+    return { accepted: items.length, added, removed, changes: logged };
   });
 }
 

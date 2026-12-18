@@ -5,6 +5,7 @@ import { n0, pctText, useLoad, q, STATE_LABEL } from './computeShared.js';
 import { SloBadge, Budget, pctText as sloPct, burnText } from './SloPage.jsx';
 import TrendChart from '../components/TrendChart.jsx';
 import { niceMax } from '../components/MultiChart.jsx';
+import { ChangeList, KIND_LABEL } from '../components/VmChanges.jsx';
 
 // 컴퓨팅 › 서비스 — 여러 종류의 서버(VM · 물리 서버 · 스토리지 …)를 업무 단위로 한 화면에.
 // 목록: 서비스 카드(구성원 칸 — VM 은 원, 물리 장비는 네모) · 서비스 미지정 VM 묶음('서비스로 만들기').
@@ -501,6 +502,24 @@ function MaintBox({ s, m, canWrite, onChanged }) {
   );
 }
 
+const CHG_ORDER = ['added', 'removed', 'power', 'host', 'cpu', 'mem', 'storage', 'name'];
+/** 최근 7일 구성원 VM 변경 — 서버가 지금 소속 규칙으로 법인 기록을 거른 것(빠진 VM 도 이름·직접 지정으로 맞춤). */
+function ChangesBox({ c }) {
+  const [all, setAll] = useState(false);
+  const rows = all ? c.rows : c.rows.slice(0, 6);
+  return (
+    <div className="svc-hist">
+      <div className="svc-hist-h">
+        <b>최근 변경</b><span className="muted small">VM · 최근 {c.days}일</span>
+        {c.total > 0 && <span className="svc-hist-pct small">{CHG_ORDER.filter((k) => c.counts[k]).map((k) => <span key={k}><span className={`chg-tag k-${k}`}>{KIND_LABEL[k]}</span>{c.counts[k]}</span>)}</span>}
+      </div>
+      {c.total ? <ChangeList rows={rows} /> : <p className="muted small" style={{ margin: 0 }}>구성원 VM 에 바뀐 것이 없습니다.</p>}
+      {c.rows.length > 6 && <button type="button" className="link-btn small" onClick={() => setAll(!all)}>{all ? '접기' : `${c.rows.length}줄 모두 보기${c.total > c.rows.length ? ` (전체 ${c.total}건 중)` : ''}`}</button>}
+      <p className="muted small" style={{ margin: '4px 0 0' }}>VM 목록을 받을 때 앞 목록과 비교한 것입니다(시각 = 안 때). 전체는 <a href="#/compute/vms?view=changes">VM › 최근 변경</a>.</p>
+    </div>
+  );
+}
+
 const minText = (m) => (m >= 120 ? `${Math.round(m / 6) / 10}시간` : `${m}분`);
 /** 가용성 목표 — 가용성 · 오류 예산(분) · 소진 속도 · 일별 칸. 계산은 서버(service/slo.js)가 상태 기록으로 한다. */
 function SloBox({ slo }) {
@@ -635,6 +654,7 @@ function ServiceDetail({ id, onBack }) {
         {d.maintenance && <MaintBox s={s} m={d.maintenance} canWrite={d.canWrite} onChanged={reload} />}
         {s.slo ? <SloBox slo={s.slo} /> : d.canWrite && <p className="muted small" style={{ margin: '0 0 8px' }}>가용성 목표가 없습니다 — ‘고치기’ 에서 정하면 상태 기록으로 오류 예산을 셉니다.</p>}
         <StatusHistory id={s.id} />
+        {d.changes && <ChangesBox c={d.changes} />}
         <SizeTrend id={s.id} />
         {focus && <div className="svc-focus small">밝게 보는 중: <b>{focus.kind === 'host' ? s.hosts.find((h) => h.key === focus.key)?.name : s.datastores.find((x) => x.focusKey === focus.key)?.name}</b> <button type="button" className="link-btn" onClick={() => setFocus(null)}>모두 보기</button></div>}
         <div className="svc-lanes">

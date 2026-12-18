@@ -1,6 +1,6 @@
 // 서비스 API — 컴퓨팅 › 서비스.
 //   GET    /api/services?corpId=     목록(나쁜 순) + 서비스 미지정 VM 묶음 후보 + 쓸 수 있는 법인
-//   GET    /api/services/:id         상세(역할 · 실행 위치 · 저장소 · 살펴볼 것 · 직접 지정 · 몰림 풀기 제안 spread · 점검 시간 maintenance)
+//   GET    /api/services/:id         상세(역할 · 실행 위치 · 저장소 · 살펴볼 것 · 직접 지정 · 몰림 풀기 제안 spread · 점검 시간 maintenance · 최근 7일 VM 변경 changes)
 //          점검 시간을 정하고 취소하는 것은 점검 시간 API(/api/corps/:corpId/downtimes, 태그 범위 service:<key>)를 그대로 쓴다 — service/maint.js
 //   GET    /api/services/:id/history?days=1|7|30  상태 기록(구간 · 상태별 시간 · 바뀐 때)
 //   GET    /api/services/:id/trend?days=30|90|365  크기 추이(VM 수·켜진 vCPU·메모리·장비·호스트, KST 일별)
@@ -18,8 +18,9 @@ import { readCorpOr404 } from '../routes/corps.js';
 import { scopeCorps } from '../compute/routes.js';
 import {
   buildServices, summarize, byBadness, suggestGroups, previewPatterns, cleanPattern, parsePatterns,
-  TIERS, KEY_RE, MAX_PATTERNS, MAX_PINS, MAX_DEPS, MAX_SERVICES_PER_CORP,
+  TIERS, KEY_RE, MAX_PATTERNS, MAX_PINS, MAX_DEPS, MAX_SERVICES_PER_CORP, vmServiceMatcher,
 } from './services.js';
+import { serviceChanges } from '../vms/changes.js';
 import { stripsFor, maintStripsFor, serviceHistory, ALERT_LEVELS } from './history.js';
 import { serviceMaintMap, serviceDowntimes, renameServiceDowntimes } from './maint.js';
 import { serviceSlos, sloTargetOf, sloDaysInput } from './slo.js';
@@ -209,7 +210,8 @@ export function serviceRouter(db) {
     const svc = buildServices(db, [corp], at, { onlyId: row.id }).services[0];
     const slo = serviceSlos(db, [row], at, { daily: true }).get(row.id) || null;
     const maint = serviceMaintMap(db, [row], at).get(row.id) || null;
-    res.json({ service: { ...svc, slo, maint }, maintenance: serviceDowntimes(db, row, at), spread: spreadPlans(db, svc), pins: pinsOf(db, row.id), canWrite: canManageDevices(req.user, row.corp_id), tiers: TIERS });
+    const changes = serviceChanges(db, row, vmServiceMatcher(db, [row.corp_id]), at);
+    res.json({ service: { ...svc, slo, maint }, maintenance: serviceDowntimes(db, row, at), changes, spread: spreadPlans(db, svc), pins: pinsOf(db, row.id), canWrite: canManageDevices(req.user, row.corp_id), tiers: TIERS });
   }));
 
   r.get('/services/:id(\\d+)/history', wrap((req, res) => {

@@ -1,10 +1,12 @@
 // 가상 머신 목록 API — 조회 범위는 장비와 같다(중앙은 전 법인, 법인 사용자는 소속 법인. 범위 밖 법인을 지정하면 404). 쓰기 없음(엣지만 보낸다).
+//   GET /api/vms · GET /api/vms/changes(VM 변경 기록, vms/changes.js)
 import express from 'express';
 import { requireAuth, readableCorpIds } from '../auth/access.js';
 import { readCorpOr404 } from '../routes/corps.js';
 import { wrap, bad, intId } from '../validate.js';
 import { now } from '../db.js';
 import { listVms, FLAGS, SNAPSHOT_DAYS, OFF_DAYS } from './vms.js';
+import { listVmChanges, KINDS, KEEP_DAYS } from './changes.js';
 
 const POWER = ['on', 'off', 'suspended'];
 const optId = (v, field) => (v === undefined || v === '' ? null : intId(v, field));
@@ -28,6 +30,23 @@ export function vmsRouter(db) {
       return res.json({ rows: [], total: 0, summary: { total: 0 }, sync: [], flags: FLAGS, snapshotDays: SNAPSHOT_DAYS, offDays: OFF_DAYS });
     }
     res.json({ ...listVms(db, scope, filter, limit, now()), flags: FLAGS, snapshotDays: SNAPSHOT_DAYS, offDays: OFF_DAYS });
+  }));
+
+  /** VM 변경 기록 — ?corpId=&days=1|7|30|90&kind=&q=&vcenterId=&limit= (최근 먼저, 종류별 수) */
+  r.get('/vms/changes', wrap((req, res) => {
+    const q = req.query;
+    let corpIds = readableCorpIds(req.user); // null = 전 법인(중앙)
+    if (q.corpId !== undefined && q.corpId !== '') corpIds = [readCorpOr404(db, req.user, q.corpId).id];
+    else if (corpIds === null) corpIds = db.prepare('SELECT id FROM corporations').all().map((c) => c.id);
+    const days = [1, 7, 30, KEEP_DAYS].includes(Number(q.days)) ? Number(q.days) : 7;
+    if (q.kind !== undefined && q.kind !== '' && !Object.hasOwn(KINDS, q.kind)) throw bad(`kind 는 ${Object.keys(KINDS).join(', ')} 중 하나입니다.`);
+    const opts = {
+      days, kind: q.kind || null, vcenterId: optId(q.vcenterId, 'vcenterId'),
+      q: typeof q.q === 'string' && q.q.trim() ? q.q.trim().slice(0, 64) : null,
+      limit: Math.min(Math.max(Number(q.limit) || 200, 1), 1000),
+    };
+    if (!corpIds.length) return res.json({ rows: [], more: false, counts: {}, total: 0, kinds: KINDS, days });
+    res.json({ ...listVmChanges(db, corpIds, opts, now()), kinds: KINDS, days });
   }));
 
   return r;

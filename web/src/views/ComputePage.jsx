@@ -5,6 +5,7 @@ import ServicesTab from './ServicesTab.jsx';
 import { ErrorBox } from '../components/ui.jsx';
 import Table from '../components/Table.jsx';
 import VmList, { TOOLS_RUN, TOOLS_VER } from '../components/VmList.jsx';
+import VmChangesView, { ChangeList } from '../components/VmChanges.jsx';
 
 // 컴퓨팅 — 서비스 · vCenter · 클러스터 · 호스트 · VM 과 물리 서버를 한 메뉴에서. 탭: 서비스 · 가상화 · 물리 서버 · VM.
 // 가상화는 vCenter 를 고르면 클러스터 → 호스트 → VM 칸(한 칸 = VM 한 대)이 펼쳐진다. 물리 서버는 데이터센터별 칸에 하드웨어 다섯 부분.
@@ -70,7 +71,16 @@ export default function ComputePage({ tab, corps, query }) {
       )}
       {tab === 'vm' ? <VmPage vcId={query.get('vc') || ''} vmKey={query.get('key') || ''} />
         : tab === 'servers' ? <ServersTab key={corpId} corpId={corpId} filter={query.get('f') || 'all'} onFilter={(f) => go('servers', { f: f === 'all' ? '' : f })} />
-        : tab === 'vms' ? <VmList key={`${corpId}-${query.get('q') || ''}`} corpId={corpId} showCorp={!corpId} initialQ={query.get('q') || ''} initialFlag={query.get('flag') || ''} />
+        : tab === 'vms' ? (
+          <>
+            <div className="seg cmp-vmview" role="group" aria-label="보기">
+              <button type="button" className={query.get('view') === 'changes' ? '' : 'on'} aria-pressed={query.get('view') !== 'changes'} onClick={() => go('vms')}>목록</button>
+              <button type="button" className={query.get('view') === 'changes' ? 'on' : ''} aria-pressed={query.get('view') === 'changes'} onClick={() => go('vms', { view: 'changes' })}>최근 변경</button>
+            </div>
+            {query.get('view') === 'changes' ? <VmChangesView key={corpId} corpId={corpId} corps={corps} />
+              : <VmList key={`${corpId}-${query.get('q') || ''}`} corpId={corpId} showCorp={!corpId} initialQ={query.get('q') || ''} initialFlag={query.get('flag') || ''} />}
+          </>
+        )
           : tab === 'virtual' ? <VirtualTab key={corpId} corpId={corpId} vcId={query.get('vc') || ''} initialOut={query.get('out') || ''} onPick={(id) => go('virtual', { vc: id })} />
             : <ServicesTab corpId={corpId} svcId={/^\d+$/.test(query.get('svc') || '') ? query.get('svc') : null} onOpen={(id) => go('services', { svc: id })} onBack={() => go('services')} onChanged={reloadSum} />}
     </>
@@ -402,6 +412,11 @@ function VmPage({ vcId, vmKey }) {
               ))}
         </section>
       </div>
+      <section className="card">
+        <h3 style={{ marginTop: 0 }}>변경 기록 <span className="muted small">— VM 목록을 받을 때마다 앞 목록과 비교(90일)</span></h3>
+        {d.changes.rows.length ? <ChangeList rows={d.changes.rows} showVm={false} /> : <p className="muted small" style={{ margin: 0 }}>남은 변경이 없습니다 — 전원·호스트·vCPU·메모리·데이터스토어·이름이 바뀌면 여기에 쌓입니다.</p>}
+        {d.changes.more && <p className="muted small"><a href={`#/compute/vms${q({ view: 'changes' })}`}>VM › 최근 변경</a>에서 더 봅니다.</p>}
+      </section>
       <section className="card">
         <h3 style={{ marginTop: 0 }}>같은 역할 VM <span className="muted small">— 이름에서 끝 번호를 뗀 {d.role.stem} 이 같은 VM(같은 법인){d.siblings.length ? ` ${d.siblings.length + d.moreSiblings}대` : ''}</span></h3>
         {d.siblings.length ? (

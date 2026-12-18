@@ -274,7 +274,8 @@ export function agentApiRouter(db) {
     if (!vc) throw bad('이 법인에 그 이름의 vCenter 장비가 없습니다.');
     const receivedAt = now();
     const { items, invalid } = sanitizeVms(b.vms, receivedAt);
-    const r2 = applyVms(db, c.id, vc.id, items, receivedAt);
+    // 버린 줄이 있으면 '목록에서 빠짐' 을 변경 기록에 남기지 않는다(못 읽은 VM 이 지워진 것으로 보이지 않게).
+    const r2 = applyVms(db, c.id, vc.id, items, receivedAt, { truncated: items.length >= MAX_VMS || invalid > 0 });
     res.json({ ...r2, invalid });
   }));
 
