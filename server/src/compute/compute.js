@@ -169,22 +169,24 @@ function vcenterChecks(clusters, rows, sync, at, datastores = []) {
     if (c.key === null) continue;
     // over·tight 는 CPU·메모리 중 나쁜 쪽으로 정해진다(clusterCapacity) — 글도 그 자원으로
     const [res, n1] = (c.cpuN1 ?? -1) > (c.memN1 ?? -1) ? ['CPU', c.cpuN1] : ['메모리', c.memN1];
-    if (c.status === 'over') out.push({ level: 'bad', text: `${c.name}: 호스트 1대 장애 시 ${res} ${n1}% — 남은 호스트가 받지 못합니다${c.admission === false ? ' · 승인 제어 꺼짐' : ''}.` });
-    else if (c.status === 'tight') out.push({ level: 'warn', text: `${c.name}: 호스트 1대 장애 시 ${res} ${n1}% — 빠듯합니다.` });
-    else if (c.status === 'single') out.push({ level: 'warn', text: `${c.name}: 일하는 호스트가 1대뿐입니다(${c.activeCount}/${c.hostCount}대).` });
+    // kind·cluster·host·deviceId 는 화면이 그 자리로 데려가는 데 쓴다(추이·이동안·데이터스토어 패널, 물리 서버 화면)
+    if (c.status === 'over') out.push({ level: 'bad', kind: 'n1', cluster: c.key, text: `${c.name}: 호스트 1대 장애 시 ${res} ${n1}% — 남은 호스트가 받지 못합니다${c.admission === false ? ' · 승인 제어 꺼짐' : ''}.` });
+    else if (c.status === 'tight') out.push({ level: 'warn', kind: 'n1', cluster: c.key, text: `${c.name}: 호스트 1대 장애 시 ${res} ${n1}% — 빠듯합니다.` });
+    else if (c.status === 'single') out.push({ level: 'warn', kind: 'single', cluster: c.key, text: `${c.name}: 일하는 호스트가 1대뿐입니다(${c.activeCount}/${c.hostCount}대).` });
     // 여유가 바닥나는 날(추정) — 이미 over 면 예측이 없다(forecast.js). 30일 안이면 경고, 그 뒤는 볼 것에 넣지 않는다(칩에만).
     if (c.forecast && c.forecast.daysToFull <= RUNWAY_WARN_DAYS) out.push({ level: 'warn', kind: 'runway', cluster: c.key, text: `${c.name}: 지금 추세면 약 ${Math.round(c.forecast.daysToFull)}일 뒤 호스트 1대 장애 시 ${c.forecast.resource === 'cpu' ? 'CPU' : '메모리'} 100% (지금 ${c.forecast.current}%, 하루 +${c.forecast.slopePerDay}%p · 추정).` });
-    if (c.ha === false) out.push({ level: 'warn', text: `${c.name}: vSphere HA 가 꺼져 있습니다 — 호스트가 멈추면 VM 이 다른 호스트에서 다시 켜지지 않습니다.` });
-    if (c.overcommit?.known && c.overcommit.high) out.push({ level: 'warn', text: `${c.name}: 과할당 vCPU ${c.overcommit.vcpuRatio ?? '—'}:1 · 메모리 ${c.overcommit.vramPct ?? '—'}% (참고 기준 4:1 · 100%).` });
+    if (c.ha === false) out.push({ level: 'warn', kind: 'ha', cluster: c.key, text: `${c.name}: vSphere HA 가 꺼져 있습니다 — 호스트가 멈추면 VM 이 다른 호스트에서 다시 켜지지 않습니다.` });
+    if (c.overcommit?.known && c.overcommit.high) out.push({ level: 'warn', kind: 'overcommit', cluster: c.key, text: `${c.name}: 과할당 vCPU ${c.overcommit.vcpuRatio ?? '—'}:1 · 메모리 ${c.overcommit.vramPct ?? '—'}% (참고 기준 4:1 · 100%).` });
     if (c.balance?.imbalanced) {
       const drs = c.drs === false ? ' · DRS 꺼짐' : c.drs && c.drsMode && c.drsMode !== 'fullyAutomated' ? ` · DRS ${c.drsMode === 'manual' ? '수동' : c.drsMode === 'partiallyAutomated' ? '부분 자동' : c.drsMode}` : '';
       out.push({ level: 'warn', kind: 'balance', cluster: c.key, metric: c.balance.metric, text: `${c.name}: ${balanceText(c.balance)}${drs}.` });
     }
     for (const h of c.hosts) {
-      if (h.maintenance && h.vmsOn) out.push({ level: 'warn', text: `${h.name}: 유지보수 모드인데 켜진 VM ${h.vmsOn}대가 남아 있습니다.` });
-      if (h.state === 'down' || h.state === 'stale') out.push({ level: 'bad', text: `${h.name}: 장비 ${h.state === 'down' ? '장애' : '보고 끊김'}${h.vmsOn ? ` — 켜진 VM ${h.vmsOn}대` : ''}.` });
+      const hostRef = { host: h.name, deviceId: h.deviceId };
+      if (h.maintenance && h.vmsOn) out.push({ level: 'warn', kind: 'hostMaint', ...hostRef, text: `${h.name}: 유지보수 모드인데 켜진 VM ${h.vmsOn}대가 남아 있습니다.` });
+      if (h.state === 'down' || h.state === 'stale') out.push({ level: 'bad', kind: 'host', ...hostRef, text: `${h.name}: 장비 ${h.state === 'down' ? '장애' : '보고 끊김'}${h.vmsOn ? ` — 켜진 VM ${h.vmsOn}대` : ''}.` });
       if (h.hw && h.hw.tone !== 'ok') {
-        out.push({ level: h.hw.tone === 'bad' ? 'bad' : 'warn', text: `${h.name}: 하드웨어 ${h.hw.tone === 'bad' ? '위험' : '경고'}${h.hw.issues.length ? `(${h.hw.issues.map((x) => x.label).join('·')})` : ''}${h.vmsOn && !h.maintenance ? ` — 켜진 VM ${h.vmsOn}대, 미리 옮겨 둘지 확인하세요` : ''}.` });
+        out.push({ level: h.hw.tone === 'bad' ? 'bad' : 'warn', kind: 'hw', ...hostRef, text: `${h.name}: 하드웨어 ${h.hw.tone === 'bad' ? '위험' : '경고'}${h.hw.issues.length ? `(${h.hw.issues.map((x) => x.label).join('·')})` : ''}${h.vmsOn && !h.maintenance ? ` — 켜진 VM ${h.vmsOn}대, 미리 옮겨 둘지 확인하세요` : ''}.` });
       }
     }
   }
@@ -196,14 +198,45 @@ function vcenterChecks(clusters, rows, sync, at, datastores = []) {
       out.push({ level: 'warn', kind: 'ds', ds: d.key, text: `데이터스토어 ${d.name}: ${d.usedPct}% 사용${soon}${who}.` });
     }
   }
-  if (!sync) out.push({ level: 'info', text: 'VM 목록을 아직 받지 못했습니다 — 엣지 0.4.0 이상이 VM 목록을 보내면 호스트마다 VM 칸이 채워집니다.' });
+  if (!sync) out.push({ level: 'info', kind: 'nosync', text: 'VM 목록을 아직 받지 못했습니다 — 엣지 0.4.0 이상이 VM 목록을 보내면 호스트마다 VM 칸이 채워집니다.' });
   else {
     const count = (flag) => rows.filter((r) => flagsOf(r, at).includes(flag)).length;
     const parts = [['alarm', '경보'], ['snapshot', '오래된 스냅숏'], ['tools', 'Tools 꺼짐·없음'], ['offLong', '오래 꺼짐']].map(([f, l]) => [l, count(f)]).filter(([, n]) => n);
-    if (parts.length) out.push({ level: 'info', text: `VM 점검: ${parts.map(([l, n]) => `${l} ${n}대`).join(' · ')}.` });
+    if (parts.length) out.push({ level: 'info', kind: 'vmflags', text: `VM 점검: ${parts.map(([l, n]) => `${l} ${n}대`).join(' · ')}.` });
   }
   const rank = { bad: 0, warn: 1, info: 2 };
   return out.sort((a, b) => rank[a.level] - rank[b.level]);
+}
+
+export const FLEET_CHECKS_MAX = 300;
+/**
+ * vCenter 전체에서 볼 것 — 볼 수 있는 vCenter 마다 '이 vCenter 에서 볼 것'(vcenterView 와 같은 판정) 중 문제·주의만 모은다.
+ * vCenter 자체가 장애·보고 끊김이면 그 줄을 맨 앞에. 나쁜 것 먼저, 같은 수준은 vCenter 목록 순(나쁜 vCenter 먼저). 참고(info)는 수만 센다.
+ * 조회 때 계산(저장 없음) — VM 수에 비례(O(VM)). 화면이 열 때 한 번 부른다(주기 호출 아님).
+ * → { items:[{ vcenterId, vcenterName, corpCode, datacenterCode, level, kind?, cluster?, ds?, host?, deviceId?, text }], vcenters:[{ id, name, corpCode, datacenterCode, bad, warn }], counts:{ bad, warn, info }, total, truncated }
+ */
+export function fleetChecks(db, corps, at = Date.now()) {
+  const list = vcenterList(db, corps, at);
+  const items = [];
+  const counts = { bad: 0, warn: 0, info: 0 };
+  const vcenters = [];
+  for (const v of list) {
+    const where = { vcenterId: v.id, vcenterName: v.name, corpCode: v.corpCode, datacenterCode: v.datacenterCode };
+    const mine = [];
+    if (v.state === 'down' || v.state === 'stale') mine.push({ level: 'bad', kind: 'vcenter', text: `vCenter ${v.state === 'down' ? '장애' : '보고 끊김'} — 아래 값은 마지막 보고 기준입니다.` });
+    for (const k of vcenterView(db, { id: v.id, corp_id: v.corpId }, at).checks) mine.push(k);
+    const n = { bad: 0, warn: 0 };
+    for (const k of mine) {
+      counts[k.level] += 1;
+      if (k.level === 'info') continue;
+      n[k.level] += 1;
+      items.push({ ...where, ...k });
+    }
+    if (n.bad || n.warn) vcenters.push({ id: v.id, name: v.name, corpCode: v.corpCode, datacenterCode: v.datacenterCode, ...n });
+  }
+  const rank = { bad: 0, warn: 1 };
+  const sorted = items.map((k, i) => [k, i]).sort((a, b) => rank[a[0].level] - rank[b[0].level] || a[1] - b[1]).map(([k]) => k);
+  return { items: sorted.slice(0, FLEET_CHECKS_MAX), vcenters, counts, total: sorted.length, truncated: sorted.length > FLEET_CHECKS_MAX };
 }
 
 /** Redfish 구성 요소 → 다섯 부분의 가장 나쁜 상태(ok·warn·bad, 보고 없음 null). */
