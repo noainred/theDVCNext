@@ -1,5 +1,6 @@
 // 서버 진입점.
 //   PORT(기본 8080) · DB_FILE(기본 ./data/dvc.db) · WEB_DIST(기본 ../web/dist) · SECURE_COOKIE=1(HTTPS 뒤에서)
+//   BACKUP_DIR(기본 DB 옆 backups/ — 매일 스냅샷, 복원은 scripts/restore.js)
 //   INIT_ADMIN_PASSWORD(첫 기동 때만) · DVC_SECRET_KEY(base64 32바이트 — 없으면 DB 옆 secret.key 를 만들어 쓴다)
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,6 +19,7 @@ import { pruneConfigChanges } from './inventory/inventory.js';
 import { refreshSloStates } from './slo/slo.js';
 import { refreshViolationAlerts } from './policy/violationAlerts.js';
 import { runWarrantyLookups } from './warranty/warranty.js';
+import { backupIfDue } from './backup/backup.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dbFile = process.env.DB_FILE || path.resolve(here, '../data/dvc.db');
@@ -28,6 +30,7 @@ const app = createApp(db, {
   webDist: process.env.WEB_DIST || path.resolve(here, '../../web/dist'),
   secureCookie: process.env.SECURE_COOKIE === '1',
   secretKey: loadSecretKey(dbFile),
+  backupDir: process.env.BACKUP_DIR || path.join(path.dirname(path.resolve(dbFile)), 'backups'),
 });
 setInterval(() => pruneSessions(db), 10 * 60 * 1000).unref();
 // 보고 끊김 점검 1분마다, 오래된 이벤트 정리는 60번에 한 번(기동 첫 틱에는 하지 않는다).
@@ -43,6 +46,8 @@ setInterval(() => {
     if (tick % 5 === 4) { try { refreshSloStates(db); } catch (e) { console.error('[slo] 계산 실패:', e.message); } }
     // 정책 위반 알림 10분마다 — 새로 위반·해소된 장비를 법인별 한 건으로.
     if (tick % 10 === 5) { try { refreshViolationAlerts(db); } catch (e) { console.error('[policy] 위반 알림 실패:', e.message); } }
+    // DB 백업 — 10분마다 '주기가 지났는가' 만 본다(기동 첫 틱 제외).
+    if (tick % 10 === 7) { try { backupIfDue(db); } catch (e) { console.error('[backup] 점검 실패:', e.message); } }
     // 벤더 보증 조회 1시간마다 — 설정에서 켜지 않았으면 아무것도 보내지 않는다. 주기가 지난 장비만.
     if (tick % 60 === 30) runWarrantyLookups(db).catch((e) => console.error('[warranty] 조회 실패:', e.message));
     if ((++tick % 60) === 0) { pruneEvents(db); pruneOutbox(db); pruneMetrics(db); pruneDowntimes(db); pruneConfigChanges(db); pruneCheckHourly(db); }
