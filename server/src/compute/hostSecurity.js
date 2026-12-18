@@ -1,0 +1,86 @@
+// ESXi 보안 구성 점검 — 판정 하나(가상화 화면 · 물리 서버 한 대 · 전체 볼 것이 같이 쓴다).
+//   기준: VMware vSphere 보안 구성 가이드 중 API 로 읽히는 것만 — SSH·ESXi Shell 은 평소 꺼 둔다 · NTP 서버가 있고 NTP 서비스(ntpd)가 돈다.
+//   잠금 모드는 조직마다 쓰는 방식이 달라 점검하지 않고 값만 보인다.
+//   값은 엣지 0.13.0 이 30분마다 읽어 구성(device_config)으로 보내고, 바뀌면 구성 변경 기록(config_changes)에 남는다 — 그래서 '언제 켰는지' 를 안다.
+//   SSH·Shell 이 켜진 지 SECURE_SETTLE_HOURS 안이면 작업 중으로 보고 참고(info), 넘었거나 언제 켜졌는지 모르면(처음 수집 때부터) 주의(warn).
+//   시작 정책이 '부팅 때 시작' 이면 시간과 상관없이 주의 — 재부팅해도 다시 켜진다.
+//   NTP 서버 '없음' 은 PTP 로 시간을 맞추는 호스트면 오탐일 수 있다(문구에 적는다). 못 읽은 값(null)은 정상으로도 위반으로도 세지 않는다.
+import { SEC } from '../inventory/inventory.js';
+
+export const SECURE_SETTLE_HOURS = 24;
+export const SECURE_FIELDS = Object.freeze(['sshRunning', 'sshPolicy', 'shellRunning', 'shellPolicy', 'ntpServers', 'ntpdRunning', 'lockdown']);
+/** 켜진 시각을 보는 필드 — 구성 변경 기록에서 이 필드의 마지막 변경 시각을 읽는다. */
+export const SECURE_SINCE_FIELDS = Object.freeze(['sshRunning', 'shellRunning']);
+const MIN = 60000;
+const HOUR = 3600000;
+
+const ago = (ms) => (ms < HOUR ? `${Math.max(1, Math.floor(ms / MIN))}분 전` : ms < 48 * HOUR ? `${Math.floor(ms / HOUR)}시간 전` : `${Math.floor(ms / (24 * HOUR))}일 전`);
+
+/**
+ * 호스트 1대. cfg = 구성 값(SECURE_FIELDS 키), changed = { 필드: 마지막 변경 시각 }.
+ * → { known, values, issues:[{ key: ssh|shell|ntp|ntpd, level: warn|info, label, text, since?, boot? }] }
+ */
+export function hostSecurityOf(cfg, changed = {}, at = Date.now()) {
+  const values = Object.fromEntries(SECURE_FIELDS.map((k) => [k, typeof cfg?.[k] === 'string' ? cfg[k] : null]));
+  const known = SECURE_FIELDS.some((k) => values[k] !== null);
+  const issues = [];
+  for (const [key, label] of [['ssh', 'SSH'], ['shell', 'ESXi Shell']]) {
+    if (values[`${key}Running`] !== SEC.ON) continue;
+    const boot = values[`${key}Policy`] === SEC.BOOT;
+    const ts = typeof changed[`${key}Running`] === 'number' ? changed[`${key}Running`] : null;
+    const recent = ts !== null && at - ts < SECURE_SETTLE_HOURS * HOUR;
+    issues.push({
+      key, level: boot || !recent ? 'warn' : 'info', label: `${label} 켜짐`, since: ts, boot,
+      text: `${label} 켜짐${boot ? '(부팅 때 시작)' : ''} — ${ts === null ? '처음 수집 때부터' : `${ago(Math.max(0, at - ts))} 켬`}`,
+    });
+  }
+  if (values.ntpServers === SEC.NONE) issues.push({ key: 'ntp', level: 'warn', label: 'NTP 서버 없음', text: 'NTP 서버 없음(PTP 로 맞추면 무시)' });
+  else if (values.ntpdRunning === SEC.OFF) issues.push({ key: 'ntpd', level: 'warn', label: 'NTP 멈춤', text: 'NTP 서비스(ntpd) 멈춤' });
+  return { known, values, issues };
+}
+
+/** 클러스터 안 NTP 서버 설정이 갈림 — 읽은 호스트(서버 있음)끼리 가장 많은 값과 다른 호스트. 한 가지뿐이거나 2대 미만이면 null. */
+export function ntpDriftOf(hosts) {
+  const known = hosts.filter((h) => typeof h.ntpServers === 'string' && h.ntpServers !== SEC.NONE);
+  if (known.length < 2) return null;
+  const count = new Map();
+  for (const h of known) count.set(h.ntpServers, (count.get(h.ntpServers) || 0) + 1);
+  if (count.size < 2) return null;
+  const [common, n] = [...count].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
+  const odd = known.filter((h) => h.ntpServers !== common).map((h) => h.name).sort();
+  return { kinds: count.size, common, commonCount: n, odd: odd.slice(0, 10), oddCount: odd.length };
+}
+
+const HEAD = { ssh: 'SSH 가 켜진 호스트', shell: 'ESXi Shell 이 켜진 호스트', ntp: 'NTP 서버가 없는 호스트', ntpd: 'NTP 서비스가 멈춘 호스트' };
+const names = (xs) => `${xs.slice(0, 3).join(', ')}${xs.length > 3 ? ' 외' : ''}`;
+
+/**
+ * 클러스터 볼 것 줄 — 종류마다 한 줄(호스트 수백 대가 SSH 를 켜 둬도 클러스터당 한 줄). hosts = [{ name, deviceId, sec }].
+ * 한 대뿐이면 host·deviceId 를 붙여 화면이 그 서버로 데려간다.
+ */
+export function securityChecks(cluster, hosts, drift = null) {
+  const out = [];
+  const by = new Map();
+  for (const h of hosts) for (const i of h.sec?.issues || []) {
+    if (!by.has(i.key)) by.set(i.key, []);
+    by.get(i.key).push({ h, i });
+  }
+  for (const key of ['ssh', 'shell', 'ntp', 'ntpd']) {
+    const xs = by.get(key);
+    if (!xs) continue;
+    const warn = xs.some((x) => x.i.level === 'warn');
+    const boot = xs.filter((x) => x.i.boot).length;
+    const tail = key === 'ssh' || key === 'shell'
+      ? (warn ? `${boot ? ` · 부팅 때 시작 ${boot}대` : ''} — 작업이 끝났으면 끄세요` : ` — ${SECURE_SETTLE_HOURS}시간 안에 켬(작업 중으로 보임)`)
+      : key === 'ntp' ? ' — 시간이 어긋나면 HA·인증·로그 시각이 틀어집니다(PTP 로 맞추면 무시)' : ' — 시간이 어긋날 수 있습니다';
+    out.push({
+      level: warn ? 'warn' : 'info', kind: 'secure', cluster: cluster.key,
+      ...(xs.length === 1 ? { host: xs[0].h.name, deviceId: xs[0].h.deviceId ?? null } : {}),
+      text: `${cluster.name}: ${HEAD[key]} ${xs.length}대(${names(xs.map((x) => x.h.name))})${tail}.`,
+    });
+  }
+  if (drift) {
+    out.push({ level: 'info', kind: 'secure', cluster: cluster.key, text: `${cluster.name}: NTP 서버 설정이 ${drift.kinds}가지 — ${names(drift.odd)}${drift.oddCount > 3 ? `(${drift.oddCount}대)` : ''} 가 다수(${drift.common}, ${drift.commonCount}대)와 다릅니다.` });
+  }
+  return out;
+}

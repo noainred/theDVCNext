@@ -4,10 +4,12 @@ import Table from './Table.jsx';
 import { Card, ErrorBox } from './ui.jsx';
 import { ago } from './health.jsx';
 
-const FIELD_ORDER = ['vcVersion', 'vcBuild', 'esxiVersion', 'esxiBuild', 'storageVersion', 'netVersion', 'vendor', 'model', 'serial', 'bios', 'bmcFirmware', 'cpuCount', 'memoryGiB', 'certFingerprint'];
+const FIELD_ORDER = ['vcVersion', 'vcBuild', 'esxiVersion', 'esxiBuild', 'storageVersion', 'netVersion', 'vendor', 'model', 'serial', 'bios', 'bmcFirmware', 'cpuCount', 'memoryGiB', 'certFingerprint',
+  'sshRunning', 'sshPolicy', 'shellRunning', 'shellPolicy', 'ntpServers', 'ntpdRunning', 'lockdown'];
 const FIELD = {
   vcVersion: 'vCenter 버전', vcBuild: 'vCenter 빌드', esxiVersion: 'ESXi 버전', esxiBuild: 'ESXi 빌드', storageVersion: '스토리지 OS 버전', netVersion: '네트워크 OS 버전', bios: 'BIOS', bmcFirmware: 'BMC 펌웨어',
   vendor: '제조사', model: '모델', serial: '시리얼', cpuCount: 'CPU 수', memoryGiB: '메모리(GiB)', certFingerprint: '인증서(지문)',
+  sshRunning: 'SSH', sshPolicy: 'SSH 시작 정책', shellRunning: 'ESXi Shell', shellPolicy: 'ESXi Shell 시작 정책', ntpServers: 'NTP 서버', ntpdRunning: 'NTP 서비스', lockdown: '잠금 모드',
 };
 const short = (f, v) => (v == null ? '—' : f === 'certFingerprint' ? `${String(v).slice(0, 17)}…` : v);
 
@@ -33,7 +35,7 @@ export function DeviceConfig({ config, changes, corpId, baselines = [] }) {
   if (!config) return null;
   const keys = FIELD_ORDER.filter((k) => config.values[k] != null);
   return (
-    <Card title="구성(버전·펌웨어)">
+    <Card title="구성(버전·펌웨어·보안)">
       <dl className="kv">
         {keys.map((k) => <React.Fragment key={k}><dt>{FIELD[k]}</dt><dd className="wrap">{config.values[k]}</dd></React.Fragment>)}
         <dt>마지막 반영</dt><dd title={fmtTime(config.updatedAt)}>{ago(config.updatedAt)}</dd>

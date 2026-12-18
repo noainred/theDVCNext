@@ -13,7 +13,23 @@ export const CONFIG_FIELDS = Object.freeze({
   vcVersion: 'vCenter 버전', vcBuild: 'vCenter 빌드', storageVersion: '스토리지 OS 버전', netVersion: '네트워크 OS 버전', esxiVersion: 'ESXi 버전', esxiBuild: 'ESXi 빌드',
   bios: 'BIOS', bmcFirmware: 'BMC 펌웨어', vendor: '제조사', model: '모델', serial: '시리얼',
   cpuCount: 'CPU 수', memoryGiB: '메모리(GiB)', certFingerprint: '인증서(지문)',
+  sshRunning: 'SSH', sshPolicy: 'SSH 시작 정책', shellRunning: 'ESXi Shell', shellPolicy: 'ESXi Shell 시작 정책', ntpServers: 'NTP 서버', ntpdRunning: 'NTP 서비스', lockdown: '잠금 모드',
 });
+
+// ESXi 보안 구성(엣지 0.13.0) — 저장값은 화면·변경 기록에 그대로 보이는 말로 바꿔 둔다(판정은 compute/hostSecurity.js 가 이 상수로 비교).
+export const SEC = Object.freeze({ ON: '켜짐', OFF: '꺼짐', NONE: '없음', BOOT: '부팅 때 시작' });
+const POLICY_KO = { on: SEC.BOOT, off: '수동', automatic: '방화벽 포트 따라' };
+const LOCKDOWN_KO = { lockdownDisabled: '꺼짐', lockdownNormal: '일반', lockdownStrict: '엄격' };
+const NTP_RE = /^[A-Za-z0-9._:%-]{1,128}$/;
+const pick = (map, v) => (typeof v === 'string' && Object.hasOwn(map, v) ? map[v] : null); // 'constructor' 같은 이름이 원형 값을 꺼내지 않게
+const onOff = (v) => (v === true ? SEC.ON : v === false ? SEC.OFF : null);
+/** NTP 서버 목록 — 이름·주소 모양만, 중복 없이 정렬(순서만 바뀐 것은 변경이 아니다), 8개. 빈 목록 = '없음', 모양이 다 틀리면 모름(null). */
+function ntpList(v) {
+  if (!Array.isArray(v)) return null;
+  const xs = [...new Set(v.slice(0, 16).filter((x) => typeof x === 'string').map((x) => x.trim()).filter((x) => NTP_RE.test(x)))].sort().slice(0, 8);
+  if (!xs.length) return v.length ? null : SEC.NONE;
+  return xs.join(', ');
+}
 export const CHANGE_RETENTION_MS = 365 * 24 * 3600 * 1000;
 
 const str = (v, n = 64) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : null);
@@ -24,6 +40,8 @@ export function sanitizeInventory(i) {
   const out = {
     vcVersion: str(i.vcVersion, 32), vcBuild: str(i.vcBuild, 32), esxiVersion: str(i.esxiVersion, 32), esxiBuild: str(i.esxiBuild, 32),
     hwVendor: str(i.hwVendor), hwModel: str(i.hwModel), storageVersion: str(i.storageVersion, 32), netVersion: str(i.netVersion, 32),
+    sshRunning: onOff(i.sshRunning), sshPolicy: pick(POLICY_KO, i.sshPolicy), shellRunning: onOff(i.shellRunning), shellPolicy: pick(POLICY_KO, i.shellPolicy),
+    ntpServers: ntpList(i.ntpServers), ntpdRunning: onOff(i.ntpdRunning), lockdown: pick(LOCKDOWN_KO, i.lockdown),
   };
   return Object.values(out).some((v) => v !== null) ? out : null;
 }
@@ -39,6 +57,8 @@ export function trackedFrom(rep) {
     vendor: hw.manufacturer || inv.hwVendor || null, model: hw.model || inv.hwModel || null, serial: hw.serial || null,
     cpuCount: n(hw.cpuCount), memoryGiB: n(hw.memoryGiB),
     certFingerprint: rep.tls && !rep.tls.error && rep.tls.fingerprint ? rep.tls.fingerprint : null,
+    sshRunning: inv.sshRunning ?? null, sshPolicy: inv.sshPolicy ?? null, shellRunning: inv.shellRunning ?? null, shellPolicy: inv.shellPolicy ?? null,
+    ntpServers: inv.ntpServers ?? null, ntpdRunning: inv.ntpdRunning ?? null, lockdown: inv.lockdown ?? null,
   };
 }
 

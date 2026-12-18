@@ -13,6 +13,7 @@ import { monitoringFor } from '../policy/engine.js';
 import { policiesForCorp, listPolicies } from '../policy/store.js';
 import { effectiveWarrantySql } from '../warranty/warranty.js';
 import { buildMixOf, buildLabel } from '../cluster/builds.js';
+import { hostSecurityOf, ntpDriftOf, securityChecks, SECURE_SINCE_FIELDS } from './hostSecurity.js';
 import { colToTags } from '../tags.js';
 import { inletOf } from '../util/inlet.js';
 
@@ -106,17 +107,28 @@ export function vcenterView(db, vc, at = Date.now()) {
     WHERE d.id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(devIds)).map((r) => [r.id, r]) : []);
   const health = devIds.length ? healthOf(db, [{ id: vc.corp_id }], at) : null;
   // ESXi 버전·빌드(구성 수집)와 마지막 빌드 변경 시각 — 클러스터 빌드 섞임 판정(cluster/builds.js)
+  // 보안 구성(SSH·Shell·NTP·잠금 모드)과 SSH·Shell 이 켜진 시각 — hostSecurity.js
   const esxiOf = new Map();
   if (devIds.length) {
     for (const r of db.prepare('SELECT device_id, data FROM device_config WHERE device_id IN (SELECT value FROM json_each(?))').all(JSON.stringify(devIds))) {
       let d = null;
       try { d = JSON.parse(r.data); } catch { d = null; }
-      if (d) esxiOf.set(r.device_id, { version: typeof d.esxiVersion === 'string' ? d.esxiVersion : null, build: typeof d.esxiBuild === 'string' ? d.esxiBuild : null, changedAt: null });
+      if (d) esxiOf.set(r.device_id, { version: typeof d.esxiVersion === 'string' ? d.esxiVersion : null, build: typeof d.esxiBuild === 'string' ? d.esxiBuild : null, changedAt: null, cfg: d, changed: {} });
     }
-    for (const r of db.prepare("SELECT device_id, MAX(ts) AS ts FROM config_changes WHERE field = 'esxiBuild' AND device_id IN (SELECT value FROM json_each(?)) GROUP BY device_id").all(JSON.stringify(devIds))) {
-      if (esxiOf.has(r.device_id)) esxiOf.get(r.device_id).changedAt = r.ts;
+    const fields = JSON.stringify(['esxiBuild', ...SECURE_SINCE_FIELDS]);
+    for (const r of db.prepare('SELECT device_id, field, MAX(ts) AS ts FROM config_changes WHERE field IN (SELECT value FROM json_each(?)) AND device_id IN (SELECT value FROM json_each(?)) GROUP BY device_id, field').all(fields, JSON.stringify(devIds))) {
+      const e = esxiOf.get(r.device_id);
+      if (!e) continue;
+      if (r.field === 'esxiBuild') e.changedAt = r.ts;
+      else e.changed[r.field] = r.ts;
     }
   }
+  const secOf = (id) => {
+    const e = id == null ? null : esxiOf.get(id);
+    if (!e) return null;
+    const s = hostSecurityOf(e.cfg, e.changed, at);
+    return s.known ? { issues: s.issues, lockdown: s.values.lockdown, ntpServers: s.values.ntpServers } : null;
+  };
   const deviceOf = (id) => {
     const r = id == null ? null : devRows.get(id);
     if (!r) return { state: null, hw: null };
@@ -141,6 +153,7 @@ export function vcenterView(db, vc, at = Date.now()) {
       cpuPct: pct(h.cpuUsed, h.cpuTotal), memPct: pct(h.memUsedMb, h.memTotalMb), memTotalMb: h.memTotalMb ?? null,
       ...deviceOf(h.deviceId), vmsOn: on.length, vcpuOn: on.reduce((a, m) => a + (m.cpu || 0), 0), vms,
       esxi: h.deviceId != null && esxiOf.has(h.deviceId) ? { version: esxiOf.get(h.deviceId).version, build: esxiOf.get(h.deviceId).build } : null,
+      sec: secOf(h.deviceId),
     };
   };
   const out = clusters.map((c) => {
@@ -150,7 +163,7 @@ export function vcenterView(db, vc, at = Date.now()) {
     return {
       key: c.key, name: c.name, ha: c.ha, admission: c.admission, drs: c.drs, drsMode: c.drsMode, status: c.status,
       cpuPct: c.cpuPct, cpuN1: c.cpuN1, memPct: c.memPct, memN1: c.memN1, hostCount: c.hostCount, activeCount: c.activeCount, overcommit: c.overcommit,
-      balance: balanceOf(hosts), forecast: c.forecast ?? null, build, hosts,
+      balance: balanceOf(hosts), forecast: c.forecast ?? null, build, ntpDrift: ntpDriftOf(hosts.map((h) => ({ name: h.name, ntpServers: h.sec?.ntpServers ?? null }))), hosts,
     };
   });
   const loose = [...byHost.keys()].filter((h) => !placed.has(h)).sort();
@@ -199,6 +212,7 @@ function vcenterChecks(clusters, rows, sync, at, datastores = []) {
         ? { level: 'warn', kind: 'build', cluster: c.key, text: `${c.name}: ESXi 빌드가 ${b.groups.length}종 섞여 있습니다 — 최신 ${buildLabel(b.groups[0])} ${b.groups[0].count}대, 뒤처진 호스트 ${b.behindCount}대(${b.behind.slice(0, 3).join(', ')}${b.behindCount > 3 ? ' 외' : ''}) · ${when}.` }
         : { level: 'info', kind: 'build', cluster: c.key, text: `${c.name}: ESXi 업그레이드 진행 중으로 보입니다 — ${b.behindCount}대가 아직 ${buildLabel(b.groups[0])} 이 아님 · ${when}.` });
     }
+    out.push(...securityChecks(c, c.hosts, c.ntpDrift));
     if (c.ha === false) out.push({ level: 'warn', kind: 'ha', cluster: c.key, text: `${c.name}: vSphere HA 가 꺼져 있습니다 — 호스트가 멈추면 VM 이 다른 호스트에서 다시 켜지지 않습니다.` });
     if (c.overcommit?.known && c.overcommit.high) out.push({ level: 'warn', kind: 'overcommit', cluster: c.key, text: `${c.name}: 과할당 vCPU ${c.overcommit.vcpuRatio ?? '—'}:1 · 메모리 ${c.overcommit.vramPct ?? '—'}% (참고 기준 4:1 · 100%).` });
     if (c.balance?.imbalanced) {

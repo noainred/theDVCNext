@@ -117,6 +117,7 @@ function Bar({ label, v, warnAt = 85 }) {
 }
 
 const BAL_METRIC = { cpu: 'CPU', mem: '메모리' };
+const SEC_KEYS = [['ssh', 'SSH 켜짐'], ['shell', 'ESXi Shell 켜짐'], ['ntp', 'NTP 서버 없음'], ['ntpd', 'NTP 멈춤']];
 function ClusterChips({ c, onBalance, balanceOn, onTrend, trendOn }) {
   if (c.key === null) return <span className="muted small">vCenter 클러스터 목록에 없는 호스트에 놓인 VM</span>;
   const bal = c.balance?.imbalanced ? c.balance[c.balance.metric] : null;
@@ -128,6 +129,7 @@ function ClusterChips({ c, onBalance, balanceOn, onTrend, trendOn }) {
   const n1 = c.memN1 === null || c.memN1 === undefined
     ? <span className="badge warn" title="일하는 호스트가 1대라 1대 장애 시를 계산할 수 없습니다">메모리 {pctText(c.memPct)} · 1대만 일함</span>
     : trend(c.memN1 > 100 ? 'bad' : c.memN1 > 90 ? 'warn' : '', '일하는 호스트 메모리 사용량 합 ÷ 가장 큰 호스트를 뺀 용량(추정)', <>메모리 {pctText(c.memPct)} → 1대 장애 시 {pctText(c.memN1)}</>);
+  const secHosts = c.hosts.filter((h) => h.sec?.issues.length);
   const oc = c.overcommit?.known && c.overcommit.vcpuRatio !== null
     ? <span className={`badge ${c.overcommit.high ? 'warn' : ''}`} title="켜진 VM vCPU 합 ÷ 일하는 호스트 물리 코어 합">vCPU {c.overcommit.vcpuRatio}:1{c.overcommit.vcpuRatioN1 !== null && ` → ${c.overcommit.vcpuRatioN1}:1`}</span> : null;
   return (
@@ -148,6 +150,13 @@ function ClusterChips({ c, onBalance, balanceOn, onTrend, trendOn }) {
           ESXi 빌드 {c.build.groups.length}종{c.build.level === 'info' ? ' · 업그레이드 중' : ''}
         </span>
       )}
+      {secHosts.length > 0 && (
+        <span className={`badge ${secHosts.some((h) => h.sec.issues.some((i) => i.level === 'warn')) ? 'warn' : ''}`}
+          title={`ESXi 보안 구성 — ${SEC_KEYS.map(([k, l]) => [l, c.hosts.filter((h) => h.sec?.issues.some((i) => i.key === k)).length]).filter(([, n]) => n).map(([l, n]) => `${l} ${n}대`).join(' · ')}`}>
+          보안 구성 {secHosts.length}대
+        </span>
+      )}
+      {c.ntpDrift && <span className="badge" title={`다수 ${c.ntpDrift.common} (${c.ntpDrift.commonCount}대) · 다른 호스트 ${c.ntpDrift.odd.join(', ')}${c.ntpDrift.oddCount > c.ntpDrift.odd.length ? ' 외' : ''}`}>NTP 설정 {c.ntpDrift.kinds}가지</span>}
       {bal && (
         <button type="button" className={`badge warn cmp-bal-btn ${balanceOn ? 'on' : ''}`} aria-pressed={balanceOn} onClick={() => onBalance(balanceOn ? null : c.key)}
           title="같은 클러스터 호스트끼리 사용률 차이가 큽니다 — 누르면 어느 VM 을 어디로 옮기면 되는지(추정) 봅니다">
@@ -165,6 +174,9 @@ function HostCard({ h, focus, dsFocus, picked, onPick, mode, services, isOut, on
   const tag = h.maintenance ? <span className="badge warn">유지보수</span> : h.connection && h.connection !== 'connected' ? <span className="badge bad">{h.connection}</span>
     : h.cores ? <span className="muted small">{h.cores}코어 · {gb(h.memTotalMb)}</span> : null;
   const behind = h.buildBehind ? <span className="badge" title={`ESXi ${h.esxi.version || ''} (${h.esxi.build}) — 클러스터 최신 빌드보다 뒤`}>빌드 뒤처짐</span> : null;
+  // ESXi 보안 구성(SSH·Shell·NTP) — 첫 항목 이름 + 나머지 수, 참고(방금 켬)는 옅게
+  const secI = h.sec?.issues || [];
+  const sec = secI.length ? <a className={`badge ${secI.some((i) => i.level === 'warn') ? 'warn' : ''}`} href={`#/compute/server${q({ id: h.deviceId })}`} title={secI.map((i) => i.text).join('\n')}>{secI[0].label}{secI.length > 1 && ` +${secI.length - 1}`}</a> : null;
   // 장비 상태(보고 끊김·장애)·Redfish 하드웨어 — 물리 서버 화면과 같은 판정. 누르면 그 서버 화면으로.
   const down = h.state === 'down' || h.state === 'stale';
   const hwBad = h.hw && h.hw.tone !== 'ok';
@@ -174,10 +186,11 @@ function HostCard({ h, focus, dsFocus, picked, onPick, mode, services, isOut, on
         {h.deviceId ? <a href={`#/compute/server${q({ id: h.deviceId })}`} title="물리 서버 화면(하드웨어·이벤트·VM)"><b>{h.name}</b></a> : <b>{h.name}</b>}
         {tag}
       </div>
-      {(down || hwBad || behind) && (
+      {(down || hwBad || behind || sec) && (
         <div className="chips cmp-host-hw">
           {down && <span className="badge bad">{STATE_LABEL[h.state]}</span>}
           {behind}
+          {sec}
           {hwBad && <a className={`badge ${h.hw.tone}`} href={`#/compute/server${q({ id: h.deviceId })}`} title="Redfish 하드웨어 — 누르면 구성 요소">하드웨어 {h.hw.tone === 'bad' ? '위험' : '경고'}{h.hw.issues.length > 0 && ` · ${h.hw.issues.map((x) => x.label).join('·')}`}</a>}
         </div>
       )}
@@ -460,7 +473,8 @@ function VmDetail({ vm, host, cluster, services, vcId }) {
 }
 
 const FLEET_SHOW = 4;
-const FLEET_ACT = { balance: '이동안', runway: '추이', n1: '추이', ds: '데이터스토어', hw: '물리 서버', host: '물리 서버' };
+const SERVER_KINDS = new Set(['hw', 'host', 'secure']); // 한 서버로 데려가는 볼 것
+const FLEET_ACT = { balance: '이동안', runway: '추이', n1: '추이', ds: '데이터스토어', hw: '물리 서버', host: '물리 서버', secure: '물리 서버' };
 /** vCenter 전체에서 볼 것 — 문제·주의만(서버 compute.js fleetChecks, '이 vCenter 에서 볼 것' 과 같은 판정). 줄을 누르면 그 vCenter 의 그 자리(패널)로. */
 function FleetChecks({ corpId, cur, vcCount, onOpen }) {
   const [d, err] = useLoad(`/api/compute/checks${q({ corpId })}`);
@@ -484,7 +498,7 @@ function FleetChecks({ corpId, cur, vcCount, onOpen }) {
               <span className={`cmp-dot l-${k.level}`} aria-hidden="true" />
               <span className="cmp-fleet-vc">{k.corpCode} › {k.vcenterName}</span>
               <span className="cmp-fleet-t small">{k.text}</span>
-              <span className="cmp-fleet-go small">{FLEET_ACT[k.kind] && (k.kind !== 'hw' && k.kind !== 'host' || k.deviceId) ? `${FLEET_ACT[k.kind]} ›` : '열기 ›'}</span>
+              <span className="cmp-fleet-go small">{FLEET_ACT[k.kind] && (!SERVER_KINDS.has(k.kind) || k.deviceId) ? `${FLEET_ACT[k.kind]} ›` : '열기 ›'}</span>
             </button>
           </li>
         ))}
@@ -522,7 +536,7 @@ function VirtualTab({ corpId, vcId, initialOut, initialBal, initialTrend, initia
   }, [cur]); // eslint-disable-line react-hooks/exhaustive-deps
   // 전체 볼 것 한 줄 → 하드웨어·호스트 장애는 물리 서버 화면, 나머지는 그 vCenter 의 그 패널(지금 vCenter 면 주소를 바꾸지 않고 바로)
   const openCheck = (k) => {
-    if ((k.kind === 'hw' || k.kind === 'host') && k.deviceId) { window.location.hash = `#/compute/server${q({ id: k.deviceId })}`; return; }
+    if (SERVER_KINDS.has(k.kind) && k.deviceId) { window.location.hash = `#/compute/server${q({ id: k.deviceId })}`; return; }
     const extra = k.kind === 'balance' ? { bal: k.cluster } : k.kind === 'runway' || k.kind === 'n1' ? { trend: k.cluster } : k.kind === 'ds' ? { ds: k.ds } : {};
     if (String(k.vcenterId) !== cur) { onGo({ vc: String(k.vcenterId), ...extra }); return; }
     if (extra.bal) setBalKey(extra.bal);
@@ -649,7 +663,8 @@ function VirtualTab({ corpId, vcId, initialOut, initialBal, initialTrend, initia
                 <div key={i} className="cmp-check"><span className={`cmp-dot l-${k.level}`} aria-hidden="true" />
                   <span>{k.text}{k.kind === 'balance' && <> <button type="button" className="link-btn small" onClick={() => setBalKey(k.cluster)}>이동안 보기</button></>}
                     {(k.kind === 'runway' || k.kind === 'n1') && <> <button type="button" className="link-btn small" onClick={() => setTrendKey(k.cluster)}>추이 보기</button></>}
-                    {k.kind === 'ds' && d.datastores.some((x) => x.key === k.ds) && <> <button type="button" className="link-btn small" onClick={() => setDsFocus(k.ds)}>추이·쓰는 VM 보기</button></>}</span></div>
+                    {k.kind === 'ds' && d.datastores.some((x) => x.key === k.ds) && <> <button type="button" className="link-btn small" onClick={() => setDsFocus(k.ds)}>추이·쓰는 VM 보기</button></>}
+                    {SERVER_KINDS.has(k.kind) && k.deviceId && <> <a className="small" href={`#/compute/server${q({ id: k.deviceId })}`}>서버 보기</a></>}</span></div>
               ))
                 : <p className="good-text small" style={{ margin: 0 }}>클러스터 여유·HA·과할당·쏠림·유지보수 모두 이상 없습니다.</p>}
             </div>
@@ -782,6 +797,20 @@ const PART_TONE_TEXT = { ok: '정상', warn: '경고', bad: '위험' };
 const durText = (a, b) => { const m = Math.max(1, Math.round(((b || Date.now()) - a) / 60000)); return m < 60 ? `${m}분` : m < 1440 ? `${Math.round(m / 6) / 10}시간` : `${Math.round(m / 144) / 10}일`; };
 const daysText = (days, ymd) => (ymd ? `${ymd}${days !== null ? ` (${days < 0 ? `${-days}일 지남` : `${days}일 남음`})` : ''}` : '—');
 
+/** ESXi 보안 구성 줄(엣지 0.13.0) — 값과 판정(hostSecurity.js). 걸린 항목은 주황. */
+function SecRows({ sec }) {
+  const v = sec.values;
+  const hit = (...ks) => (sec.issues.some((i) => ks.includes(i.key)) ? 'warn-text-inline' : '');
+  const svc = (run, pol) => `${run ?? '—'}${run && pol ? ` (${pol})` : ''}`;
+  return (
+    <>
+      <dt>SSH · Shell</dt><dd className={hit('ssh', 'shell')}>SSH {svc(v.sshRunning, v.sshPolicy)} · Shell {svc(v.shellRunning, v.shellPolicy)}</dd>
+      <dt>NTP</dt><dd className={`wrap ${hit('ntp', 'ntpd')}`}>{v.ntpServers ?? '—'} · 서비스 {v.ntpdRunning ?? '—'}</dd>
+      <dt>잠금 모드</dt><dd>{v.lockdown ?? '—'}</dd>
+    </>
+  );
+}
+
 function ServerPage({ id }) {
   const [d, err] = useLoad(id ? `/api/compute/servers/${encodeURIComponent(id)}` : null);
   const [allEv, setAllEv] = useState(false);
@@ -827,9 +856,10 @@ function ServerPage({ id }) {
           ) : <p className="muted small" style={{ margin: 0 }}>하드웨어(Redfish) 보고가 없습니다 — 엣지 REDFISH 설정에 BMC 를 넣으면 채워집니다.</p>}
         </section>
         <section className="card">
-          <h3 style={{ marginTop: 0 }}>구성·수명</h3>
+          <h3 style={{ marginTop: 0 }}>{host?.security ? '구성·보안·수명' : '구성·수명'}</h3>
           <dl className="cmp-dl">
             <dt>BIOS·BMC</dt><dd>{[hw?.bios, hw?.bmcFirmware].filter(Boolean).join(' · ') || '—'}</dd>
+            {host?.security && <SecRows sec={host.security} />}
             <dt>보증</dt><dd className={s.warrantyDays !== null && s.warrantyDays <= d.soonDays ? 'warn-text-inline' : ''}>{daysText(s.warrantyDays, s.warrantyUntil)}</dd>
             <dt>EOL</dt><dd className={s.eolDays !== null && s.eolDays <= d.soonDays ? 'warn-text-inline' : ''}>{daysText(s.eolDays, s.eolDate)}</dd>
             {d.baselines.map((b) => (
