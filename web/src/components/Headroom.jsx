@@ -15,7 +15,7 @@ const pct = (v) => (v === null || v === undefined ? '—' : `${v}%`);
 const SHOW_DCS = 6;
 
 /** 클러스터 표 — 자리 많은 순(서버 정렬). count 대가 다 들어가면 '들어감'. */
-function HeadroomTable({ rows, count, corpId }) {
+export function HeadroomTable({ rows, count, corpId = '' }) {
   return (
     <Table rows={rows} rowKey={(r) => `${r.vcenterId}|${r.key}`} limit={10} empty="클러스터 정보를 보낸 vCenter 가 없습니다." columns={[
       { key: 'cluster', title: '클러스터', render: (r) => (

@@ -65,6 +65,12 @@ const RS_ONLY = /(?<![a-z])right\s*-?\s*siz(?:e|ed|ing)(?![a-z])|크기\s*맞추
 const DS_TOPIC = /데이터\s*스토어|(?<![a-z])datastores?(?![a-z])/;
 const DS_FULL = /가득\s*(?:찰|차는|참)|언제\s*(?:차|가득)|(?:용량\s*)?예측|(?<![a-z])(?:forecast|full)(?![a-z])/;
 const DS_WORDS = /용량\s*(?:부족|높은|많이\s*찬)|가득\s*찬|꽉\s*찬|접근\s*(?:불가|안\s*되는)|문제\s*(?:있는)?/g;
+// VM 놓을 곳 — '4 vCPU 16GB VM 10대 놓을 곳'·'VM 올릴 수 있는 클러스터'·'남은 자리'. 크기는 숫자+단위(4vcpu·4코어·4c / 16gb·16g·16기가·메모리 16), 대수는 '10대'.
+const HR_TOPIC = /(?:놓을|올릴|배치할|넣을|만들)\s*(?:수\s*있는\s*)?(?:곳|자리|클러스터)|남은\s*자리|자리\s*(?:있는|남은)|더\s*(?:들어갈|놓을|넣을)\s*수|(?<![a-z])headroom(?![a-z])/;
+const HR_CPU = /(?<![\d.])(\d{1,3})\s*(?:vcpu|v\s+cpu|cpu|코어|core|c)(?![a-z])|(?<![a-z])v?cpu\s*(\d{1,3})(?![\d.])/g;
+const HR_MEM = /(?<![\d.])(\d{1,4})\s*(?:gib|gb|g|기가)(?![a-z])|메모리\s*(\d{1,4})(?:\s*(?:gib|gb|g|기가))?(?![\d.])/g;
+const HR_COUNT = /(?<![\d.])(\d{1,4})\s*대(?![가-힣])/g;
+export const HR_DEFAULT = Object.freeze({ vcpu: 4, memGb: 16 });
 // 줄일 수 있는 것 — 여유 호스트(capacity/reclaim.js). '클러스터' 보다 먼저 본다('여유 호스트 있는 클러스터').
 const RC_TOPIC = /줄일\s*수\s*있는|뺄\s*수\s*있는\s*호스트|여유\s*(?:있는\s*)?호스트|남는\s*호스트|(?<![a-z])reclaim(?![a-z])/;
 export const RUNWAY_ASK_DAYS = 90;
@@ -135,6 +141,22 @@ export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now(
   // 태그(key:value) — 먼저 떼어 내야 다른 규칙과 섞이지 않는다.
   q = q.replace(/(?<=\s)(-?[a-z0-9][a-z0-9_.\-/]{0,40}:(?:\*|[a-z0-9_.\-/]{1,40}))(?=\s)/g, (m) => { out.tags.push(m); return ' '; });
   if (out.tags.length) say('태그', out.tags.join(' '));
+
+  // VM 놓을 곳(용량 › VM 놓을 곳 찾기와 같은 계산) — 크기(4 vCPU · 16GB)·대수 낱말이 지표 조건('cpu 16')으로 읽히지 않게 가장 먼저 뗀다.
+  if (HR_TOPIC.test(q)) {
+    out.topic = 'headroom'; say('대상', 'VM 을 놓을 수 있는 클러스터(추정)');
+    const num = (re, lo, hi) => {
+      let v = null;
+      q = q.replace(re, (m, a, b) => { const n = Number(a ?? b); if (v === null && Number.isInteger(n) && n >= lo && n <= hi) v = n; return ' '; });
+      return v;
+    };
+    const vcpu = num(HR_CPU, 1, 128); const memGb = num(HR_MEM, 1, 4096); const count = num(HR_COUNT, 1, 1000);
+    out.hrSize = { vcpu: vcpu ?? HR_DEFAULT.vcpu, memGb: memGb ?? HR_DEFAULT.memGb };
+    out.hrCount = count ?? 1;
+    say('크기', `${out.hrSize.vcpu} vCPU · ${out.hrSize.memGb}GB${vcpu === null || memGb === null ? ' (말하지 않은 것은 기본 4 vCPU · 16GB)' : ''}`);
+    if (out.hrCount > 1) say('대수', `${out.hrCount}대가 다 들어가는 곳`);
+    cut(new RegExp(HR_TOPIC.source, 'g')); cut(/가상\s*머신|(?<![a-z])vms?(?![a-z])|클러스터|(?<![가-힣])(?:곳|자리|어디|있는|짜리|크기|사이즈)(?![가-힣])/g);
+  }
 
   // 과할당 낱말은 지표 낱말보다 먼저 뗀다 — 'vCPU 비율' 의 cpu 를 지표로 읽지 않게.
   const overHit = CL_OVER.test(q);
