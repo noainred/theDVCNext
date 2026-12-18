@@ -19,7 +19,10 @@ export function createApp(db, { webDist = null, secureCookie = false } = {}) {
     res.setHeader('Referrer-Policy', 'no-referrer');
     next();
   });
-  app.use(express.json({ limit: '256kb' }));
+  // CSV 가져오기만 큰 본문(최대 1만 행)을 받는다. 나머지 API 는 256KB.
+  const bigJson = express.json({ limit: '8mb' });
+  const smallJson = express.json({ limit: '256kb' });
+  app.use((req, res, next) => (/^\/api\/corps\/\d+\/devices\/import$/.test(req.path) ? bigJson : smallJson)(req, res, next));
   app.use(sessionMiddleware(db));
 
   // 상태를 바꾸는 요청은 JSON 만 받는다(폼 POST 를 이용한 교차 사이트 요청 차단 — SameSite 쿠키와 이중 방어).

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { get, post, patch, del, label, fmtTime } from '../api.js';
 import Table from '../components/Table.jsx';
 import { ErrorBox, Card, Field } from '../components/ui.jsx';
+import DeviceImport from './DeviceImport.jsx';
 
 const DEVICE_TYPES = ['vcenter', 'esxi_host', 'server', 'storage', 'network', 'san_switch', 'other'];
 const EMPTY_DEV = { datacenterId: '', type: 'server', name: '', mgmtAddress: '', vendor: '', model: '', serial: '', owner: '', status: 'active', notes: '' };
@@ -41,6 +42,7 @@ function Devices({ corp }) {
   const [dcs, setDcs] = useState([]);
   const [filter, setFilter] = useState({ type: '', datacenterId: '', q: '' });
   const [form, setForm] = useState(null);
+  const [importing, setImporting] = useState(false);
   const [error, setError] = useState(null);
   const [msg, setMsg] = useState(null);
   const base = `/api/corps/${corp.id}`;
@@ -77,6 +79,7 @@ function Devices({ corp }) {
     <>
       <ErrorBox error={error} />
       {msg && <div className="ok">{msg}</div>}
+      {importing && <DeviceImport corp={corp} onClose={() => setImporting(false)} onDone={() => load()} />}
       {form && (
         <Card title={form.id ? `장비 수정 — ${form.name}` : '장비 등록'}>
           {dcs.length === 0 && <div className="note">먼저 데이터센터를 등록하세요.</div>}
@@ -120,12 +123,15 @@ function Devices({ corp }) {
               {DEVICE_TYPES.map((t) => <option key={t} value={t}>{label(t)}</option>)}
             </select>
             <input placeholder="이름·주소·시리얼" value={filter.q} onChange={(e) => setFilter({ ...filter, q: e.target.value })} />
+            <a className="btn" href={`${base}/devices/export.csv`} download>CSV 내보내기</a>
+            {corp.canManageDevices && <button onClick={() => setImporting(true)}>CSV 가져오기</button>}
             {corp.canManageDevices && <button className="primary" onClick={() => setForm({ ...EMPTY_DEV, datacenterId: dcs[0]?.id || '' })}>장비 등록</button>}
           </>
         )}
       >
         <Table
           rows={rows}
+          limit={500}
           columns={[
             { key: 'name', title: '이름' },
             { key: 'type', title: '종류', render: (d) => label(d.type) },
