@@ -340,6 +340,17 @@ CREATE TABLE IF NOT EXISTS device_transfers (
   decided_by INTEGER,
   decided_at INTEGER
 );
+CREATE TABLE IF NOT EXISTS violation_states (
+  device_id INTEGER PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+  corp_id INTEGER NOT NULL,
+  policy_ids TEXT NOT NULL,
+  since INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_violation_states_corp ON violation_states(corp_id);
+CREATE TABLE IF NOT EXISTS violation_corps (
+  corp_id INTEGER PRIMARY KEY REFERENCES corporations(id) ON DELETE CASCADE,
+  initialized_at INTEGER NOT NULL
+);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_transfer_pending ON device_transfers(device_id) WHERE status = 'pending';
 CREATE INDEX IF NOT EXISTS idx_transfer_from ON device_transfers(from_corp_id, requested_at);
 CREATE INDEX IF NOT EXISTS idx_transfer_to ON device_transfers(to_corp_id, requested_at);
