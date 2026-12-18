@@ -880,6 +880,8 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
 - 네트워크 질문(#170): 주제 `netdrift`('네트워크 구성 다른 클러스터'·'포트그룹 빠진 호스트'·'VLAN 다른 호스트'·'분산 스위치 빠진 호스트' — 업링크 주제 앞, VM 낱말이 있으면 제외)
   = `portgroups.js` `driftList`(법인 범위 클러스터를 한 번에 읽어 비교, 주의 먼저·이름 조각은 클러스터·포트그룹·어긋난 호스트). VM 주제의 '포트그룹·네트워크·VLAN' 은 이름 조각을
   네트워크 이름으로만 찾고(`listVms` `netLike`, VM 낱말 없이 '포트그룹 X' 도), '네트워크 없는 VM' 은 켜졌는데 nets 가 빈 VM(`noNet`), '네트워크 바뀐 VM' 은 변경 kind `network`.
+- 네트워크 구성 수(#171): `portgroups.js` `driftCounts`(비교한 클러스터·주의 항목이 있는 클러스터) → 컴퓨팅 요약 `netDrift`(클러스터 카드 '네트워크 구성 N'), 아침 요약 컴퓨팅 줄,
+  주간 리포트 lifecycle `driftKnown`·`netDrift`·하이라이트·합계 `clustersNetDrift`.
 
 ## 서비스 (`server/src/service/`, 컴퓨팅 › 서비스 `#/compute/services`)
 

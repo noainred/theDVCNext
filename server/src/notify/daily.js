@@ -75,7 +75,7 @@ export function dailyBriefing(db, corps, at = Date.now()) {
     capacity: { clusterOver: cap.clusters.over, clusterTight: cap.clusters.tight, datastoreHot: cap.datastores.hot, datastoreInaccessible: cap.datastores.inaccessible, soon: cap.datastores.soon + cap.forecasts.soon,
       maintLong: cap.maint.long, maintLongDays: capAll.maintLongDays, clusterOvercommit: cap.clusters.overcommit, clusterImbalanced: cap.clusters.imbalanced, clusterSoon: cap.clusters.soon },
     compute: { hwIssues: cs ? cs.hwIssues : 0, secureWarn: cs ? cs.secureWarn : 0, rebootNeeded: cs ? cs.rebootNeeded : 0, vmOsEol: cs ? cs.vmOsEol : 0,
-      vcApplianceIssues: cs ? cs.vcApplianceIssues : 0, vcBackupIssues: cs ? cs.vcBackupIssues : 0, nicIssues: cs ? cs.nicIssues : 0, rightsizeOver: rs.over, reclaimVcpu: rs.reclaimVcpu, reclaimMemGb: rs.reclaimMemGb, rightsizeUnder: rs.under,
+      vcApplianceIssues: cs ? cs.vcApplianceIssues : 0, vcBackupIssues: cs ? cs.vcBackupIssues : 0, nicIssues: cs ? cs.nicIssues : 0, netDrift: cs ? cs.netDrift : 0, rightsizeOver: rs.over, reclaimVcpu: rs.reclaimVcpu, reclaimMemGb: rs.reclaimMemGb, rightsizeUnder: rs.under,
       servicesBad: svc.filter((x) => x.status === 'bad').length, servicesWarn: svc.filter((x) => x.status === 'warn').length },
     hardware,
     schedule, oncall,
@@ -91,7 +91,7 @@ export function buildDailyPayload(format, b, date) {
     b.capacity.clusterImbalanced && `쏠린 클러스터 ${b.capacity.clusterImbalanced}`].filter(Boolean);
   const c = b.compute || {};
   const cmpParts = [c.servicesBad && `문제 서비스 ${c.servicesBad}`, c.servicesWarn && `주의 서비스 ${c.servicesWarn}`,
-    c.vcApplianceIssues && `vCenter 어플라이언스 이상 ${c.vcApplianceIssues}`, c.vcBackupIssues && `vCenter 파일 백업 실패·오래됨 ${c.vcBackupIssues}`, c.hwIssues && `하드웨어 경고 서버 ${c.hwIssues}`, c.nicIssues && `업링크 끊김·속도 다름 호스트 ${c.nicIssues}`,
+    c.vcApplianceIssues && `vCenter 어플라이언스 이상 ${c.vcApplianceIssues}`, c.vcBackupIssues && `vCenter 파일 백업 실패·오래됨 ${c.vcBackupIssues}`, c.hwIssues && `하드웨어 경고 서버 ${c.hwIssues}`, c.nicIssues && `업링크 끊김·속도 다름 호스트 ${c.nicIssues}`, c.netDrift && `네트워크 구성 다른 클러스터 ${c.netDrift}(포트그룹·VLAN)`,
     c.secureWarn && `보안 구성 주의 호스트 ${c.secureWarn}(SSH·Shell·NTP)`, c.rebootNeeded && `재부팅 필요 호스트 ${c.rebootNeeded}`,
     c.vmOsEol && `지원 끝난 OS VM ${c.vmOsEol}`,
     c.rightsizeUnder && `늘릴 VM ${c.rightsizeUnder}`, c.rightsizeOver && `줄일 VM ${c.rightsizeOver}(vCPU ${c.reclaimVcpu}·메모리 ${c.reclaimMemGb}GB 되찾음, 추정)`].filter(Boolean);

@@ -141,7 +141,7 @@ export const DRIFT_TYPES = Object.freeze({ missing: '포트그룹 일부 호스�
  * → { rows:[{ corpId, corpCode, dc, vcenterId, vcenter, cluster, type, name, level, vms, hosts, text }], total, counts:{ warn, info }, clusters(비교한 클러스터 수) }
  */
 export function driftList(db, corpIds, { type = null, datacenterIds = [], names = [], limit = 200 } = {}, at = Date.now()) {
-  const empty = { rows: [], total: 0, counts: { warn: 0, info: 0 }, clusters: 0 };
+  const empty = { rows: [], total: 0, counts: { warn: 0, info: 0 }, clusters: 0, clustersWarn: 0 };
   if (!corpIds.length) return empty;
   const ids = JSON.stringify(corpIds);
   const cls = db.prepare(`SELECT c.vcenter_id, c.name, c.hosts_json, c.corp_id, v.name AS vcenter, v.datacenter_id, d.code AS dc_code, k.code AS corp_code FROM clusters c
@@ -163,6 +163,7 @@ export function driftList(db, corpIds, { type = null, datacenterIds = [], names 
   const has = (s) => lows.some((x) => s.toLowerCase().includes(x));
   const rows = [];
   let compared = 0;
+  let clustersWarn = 0;
   for (const c of cls) {
     let hs = [];
     try { hs = JSON.parse(c.hosts_json || '[]'); } catch { hs = []; }
@@ -175,6 +176,7 @@ export function driftList(db, corpIds, { type = null, datacenterIds = [], names 
     }), usage, at);
     if (!d) continue;
     compared += 1;
+    if (d.items.some((x) => x.level === 'warn')) clustersWarn += 1;
     for (const x of d.items) {
       if (type && x.type !== type) continue;
       const hosts = x.type === 'vlan' ? (x.odd.length ? x.odd : x.groups.flatMap((g) => g.hosts)) : x.odd.length ? x.odd : x.lack;
@@ -185,5 +187,11 @@ export function driftList(db, corpIds, { type = null, datacenterIds = [], names 
   }
   const rank = { warn: 0, info: 1 };
   rows.sort((a, b) => rank[a.level] - rank[b.level] || (b.vms || 0) - (a.vms || 0) || a.cluster.localeCompare(b.cluster) || a.name.localeCompare(b.name));
-  return { rows: rows.slice(0, limit), total: rows.length, counts: { warn: rows.filter((x) => x.level === 'warn').length, info: rows.filter((x) => x.level === 'info').length }, clusters: compared };
+  return { rows: rows.slice(0, limit), total: rows.length, counts: { warn: rows.filter((x) => x.level === 'warn').length, info: rows.filter((x) => x.level === 'info').length }, clusters: compared, clustersWarn };
+}
+
+/** 요약 수 — 비교한 클러스터 수와 주의 항목이 있는 클러스터 수(컴퓨팅 요약·아침 요약·주간 리포트). */
+export function driftCounts(db, corpIds, at = Date.now()) {
+  const r = driftList(db, corpIds, { limit: 0 }, at);
+  return { known: r.clusters, warn: r.clustersWarn };
 }
