@@ -5,7 +5,7 @@ import { ErrorBox, Card, Field } from '../components/ui.jsx';
 
 const KINDS = [['down', '장애'], ['stale', '보고 끊김'], ['breach:cpu', 'CPU 임계'], ['breach:memory', '메모리 임계'], ['breach:disk', '디스크 임계'], ['breach:ready', 'CPU 준비율 임계'], ['breach:latency', '디스크 지연 임계'], ['hardware', '하드웨어 이상'], ['cert', '인증서 만료 임박'], ['port', '포트 err-disabled'], ['port_errors', '포트 오류 증가'], ['check', '서비스 점검 실패'], ['slo', 'SLO 상태'], ['policy', '정책 위반(법인별 요약)']];
 const FORMATS = [['generic', '일반 JSON'], ['slack', 'Slack'], ['teams', 'Teams']];
-const EMPTY = { name: '', format: 'slack', url: '', targetAll: true, targetCorpIds: [], kinds: [], onOpen: true, onClose: true, groupIncidents: true, ratePerMin: 20, escalateMin: 0, enabled: true };
+const EMPTY = { name: '', format: 'slack', url: '', targetAll: true, targetCorpIds: [], kinds: [], onOpen: true, onClose: true, groupIncidents: true, ratePerMin: 20, escalateMin: 0, tagFilter: '', enabled: true };
 const toggleIn = (list, v) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
 const STATUS = { pending: ['대기', 'warn'], sent: ['보냄', 'good'], failed: ['실패', 'bad'], merged: ['묶음으로 보냄', ''] };
 
@@ -79,6 +79,10 @@ export default function NotifyAdmin({ corps, canEdit }) {
             <input type="number" min="0" max="600" value={form.ratePerMin} onChange={(e) => setForm({ ...form, ratePerMin: e.target.value === '' ? '' : Number(e.target.value) })} />
             <div className="muted small">넘치면 한도 안에서 앞 알림을 보내고 나머지는 한 건의 '알림 묶음' 으로 보냅니다.</div>
           </Field>
+          <Field label="장비 태그 범위(비우면 전부)">
+            <input value={form.tagFilter} onChange={(e) => setForm({ ...form, tagFilter: e.target.value })} placeholder="예: team:db -env:dev" />
+            <div className="muted small">맞는 태그의 장비 이벤트만 보냅니다(팀별 채널). 태그 범위가 있으면 SLO·정책 요약은 보내지 않고, 사건으로 묶지 않고 이벤트마다 보냅니다.</div>
+          </Field>
           <Field label="미확인 재알림(분, 0 = 끔)">
             <input type="number" min="0" max="10080" value={form.escalateMin} onChange={(e) => setForm({ ...form, escalateMin: e.target.value === '' ? '' : Number(e.target.value) })} />
             <div className="muted small">발생한 지 이 시간이 지나도록 아무도 ‘확인’ 하지 않은 열린 이벤트를 이 채널로 한 번 더 보냅니다(최근 24시간 이벤트만). 발생·복구를 끄면 재알림 전용 채널이 됩니다.</div>
@@ -107,6 +111,7 @@ export default function NotifyAdmin({ corps, canEdit }) {
             { key: 'url', title: 'URL' },
             { key: 'kinds', title: '이벤트', sort: (c) => c.kinds.length, render: (c) => (c.kinds.length ? c.kinds.map((k) => KINDS.find(([x]) => x === k)?.[1]).join(', ') : '전부') },
             { key: 'phase', title: '단계', nosort: true, render: (c) => `${[c.onOpen && '발생', c.onClose && '복구', c.escalateMin && `미확인 ${c.escalateMin}분 재알림`].filter(Boolean).join('·')}${c.groupIncidents ? ' · 사건 묶기' : ''}${c.ratePerMin ? ` · 분당 ${c.ratePerMin}건` : ''}` },
+            { key: 'tags', title: '태그 범위', sort: (c) => c.tagFilter || null, render: (c) => (c.tagFilter ? <code>{c.tagFilter}</code> : '—') },
             { key: 'target', title: '대상', sort: (c) => (c.targetAll ? '' : c.targetCorpIds.map(corpCode).join(',')), render: (c) => (c.targetAll ? '전 법인' : c.targetCorpIds.map(corpCode).join(', ')) },
             { key: 'enabled', title: '상태', render: (c) => (c.enabled ? <span className="badge good">사용</span> : <span className="badge">중지</span>) },
             ...(canEdit ? [{
