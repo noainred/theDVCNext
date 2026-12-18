@@ -6,6 +6,7 @@ import { readCorpOr404 } from '../routes/corps.js';
 import { wrap, bad, intId } from '../validate.js';
 import { now } from '../db.js';
 import { listVms, FLAGS, SNAPSHOT_DAYS, OFF_DAYS } from './vms.js';
+import { VLAN_MAX } from './vlan.js';
 import { GUEST_OS_ASOF, OS_SOON_DAYS } from './guestOs.js';
 import { listVmChanges, KINDS, KEEP_DAYS } from './changes.js';
 import { vmServiceMatcher } from '../service/services.js';
@@ -41,6 +42,11 @@ export function vmsRouter(db) {
     if (q.power !== undefined && q.power !== '') { if (!POWER.includes(q.power)) throw bad(`power 는 ${POWER.join(', ')} 중 하나입니다.`); filter.power = q.power; }
     if (q.flag !== undefined && q.flag !== '') { if (!Object.hasOwn(FLAGS, q.flag)) throw bad(`flag 는 ${Object.keys(FLAGS).join(', ')} 중 하나입니다.`); filter.flag = q.flag; }
     if (typeof q.net === 'string' && q.net.trim()) filter.net = q.net.trim().slice(0, 80);
+    if (q.vlan !== undefined && q.vlan !== '') {
+      const v = Number(q.vlan);
+      if (!/^\d{1,4}$/.test(String(q.vlan)) || v > VLAN_MAX) throw bad(`vlan 은 0~${VLAN_MAX} 정수입니다.`);
+      filter.vlan = v;
+    }
     const limit = Math.min(Math.max(Number(q.limit) || 200, 1), 1000);
     if (scope.corpIds !== null && !scope.corpIds.length) {
       return res.json({ rows: [], total: 0, summary: { total: 0 }, sync: [], flags: FLAGS, snapshotDays: SNAPSHOT_DAYS, offDays: OFF_DAYS, osLifeAsOf: GUEST_OS_ASOF, osSoonDays: OS_SOON_DAYS });

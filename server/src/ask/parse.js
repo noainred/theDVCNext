@@ -112,6 +112,8 @@ const DRIFT_KIND = [
 const DRIFT_WORDS = /포트\s*그룹|(?<![a-z])(?:port\s*groups?|vlan|dvs|vds)(?![a-z])|분산\s*스위치|네트워크|구성|설정|빠진|빠짐|없는|다른|다름|안\s*맞는|어긋난|불일치|섞인|일관성|일부|(?<![가-힣])(?:이|가|의|에)(?![가-힣])/g;
 // VM 네트워크(포트그룹) — VM 주제에서 '포트그룹·네트워크·VLAN' 이면 남은 이름 조각을 VM 이름이 아니라 네트워크 이름으로 찾는다. '네트워크 없는 VM' 은 켜졌는데 붙은 네트워크가 없는 VM.
 const VM_NET = /포트\s*그룹|(?<![a-z])(?:port\s*groups?|vlan)(?![a-z])|네트워크/;
+// 'VLAN 120 에 붙은 VM'·'VLAN 120' — 그 VLAN 을 쓰는 분산·표준 포트그룹에 붙은 VM(vms/vlan.js). 0~4094 만.
+const VM_VLAN = /(?<![a-z])vlan\s*(?:id\s*)?(\d{1,4})(?!\d)/;
 const VM_NO_NET = /(?:네트워크|(?<![a-z])vnic(?![a-z]))\s*(?:이|가)?\s*(?:없는|안\s*붙은|빠진|연결\s*안\s*된|끊긴)/;
 // vCenter 하드웨어 센서(hosthw/sensors.js) — '센서 경고 호스트'·'팬 센서 위험'·'온도 센서'. '온도·메모리·CPU·디스크' 를 지표 조건으로, '위험·경고' 를 상태로 읽지 않게 먼저 뗀다.
 const SENSOR_TOPIC = /센서|(?<![a-z])sensors?(?![a-z])/;
@@ -351,10 +353,16 @@ export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now(
   }
   // '포트그룹 dvpg-db' 처럼 VM 낱말 없이 포트그룹만 말해도 그 포트그룹에 붙은 VM
   const pgOnly = /포트\s*그룹|(?<![a-z])port\s*groups?(?![a-z])/.test(q);
-  if (!out.topic && (VM_TOPIC.test(q) || pgOnly || (OS_WORD.test(q) && EOL_WORD.test(q)))) {
+  const vlanHit = VM_VLAN.exec(q);
+  const vlanNo = vlanHit && Number(vlanHit[1]) <= 4094 ? Number(vlanHit[1]) : null;
+  if (!out.topic && (VM_TOPIC.test(q) || pgOnly || vlanNo !== null || (OS_WORD.test(q) && EOL_WORD.test(q)))) {
     out.topic = 'vms'; say('대상', '가상 머신');
     cut(/vmware/g);
     if (VM_NO_NET.test(q)) { out.vmNoNet = true; say('네트워크', '켜졌는데 붙은 네트워크 없음'); cut(new RegExp(VM_NO_NET.source, 'g')); }
+    else if (vlanNo !== null) {
+      out.vmVlan = vlanNo; say('네트워크', `VLAN ${vlanNo} 을 쓰는 포트그룹(분산·표준)에 붙은 VM`);
+      cut(new RegExp(VM_VLAN.source, 'g')); cut(/포트\s*그룹|네트워크|(?<![가-힣])(?:붙은|연결된|쓰는|에|의|있는)(?![가-힣])/g);
+    }
     else if (VM_NET.test(q)) { out.vmNet = true; say('네트워크', '이름 조각으로 찾음(포트그룹)'); cut(new RegExp(VM_NET.source, 'g')); cut(/(?<![가-힣])(?:붙은|연결된|쓰는|에|의)(?![가-힣])/g); }
     for (const [re, flag, label] of VM_FLAGS) if (!out.vmFlag && re.test(q)) { out.vmFlag = flag; say('점검', VM_FLAG_TEXT[flag] || label); cut(new RegExp(re.source, 'g')); }
     for (const [re, power, label] of VM_POWER) if (!out.vmPower && re.test(q)) { out.vmPower = power; say('전원', label); cut(new RegExp(re.source, 'g')); }

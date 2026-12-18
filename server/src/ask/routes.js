@@ -357,10 +357,12 @@ export function answer(db, user, q, at = Date.now()) {
   if (!corps.length) rows = [];
   else if (p.topic === 'vms') {
     // '포트그룹 X VM' 은 이름 조각을 네트워크 이름으로만 찾는다(VM 이름·IP 가 아니라)
-    const net = p.vmNet ? { netLike: p.names?.[0] } : p.vmNoNet ? { noNet: true } : { q: p.names?.[0] };
+    // 'VLAN 120 VM' 은 그 VLAN 을 쓰는 분산·표준 포트그룹에 붙은 VM(vms/vlan.js) — 이름 조각이 함께 오면 VM 이름 등으로 더 거른다
+    const net = p.vmVlan !== undefined ? { vlan: p.vmVlan, q: p.names?.[0] } : p.vmNet ? { netLike: p.names?.[0] } : p.vmNoNet ? { noNet: true } : { q: p.names?.[0] };
     const r = listVms(db, { corpIds: corps.map((c) => c.id), datacenterIds: p.dcIds }, { ...net, power: p.vmPower, flag: p.vmFlag }, SHOW, at);
     rows = r.rows; total = r.total;
     if (p.vmNet || p.vmNoNet) extra = { vmNet: p.vmNet, vmNoNet: p.vmNoNet };
+    if (r.vlan) extra = { vmVlan: r.vlan };
   }
   else if (p.topic === 'datastores') {
     const r = findDatastores(db, corps.map((c) => c.id), { mode: p.infraMode || 'hot', datacenterIds: p.dcIds, name: p.names?.[0], limit: SHOW });

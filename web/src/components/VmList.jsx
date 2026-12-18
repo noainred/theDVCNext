@@ -29,9 +29,10 @@ export function osLifeText(l) {
   return `지원 ${l.endDate}까지`;
 }
 
-export default function VmList({ corpId, datacenterId, vcenterId, hostId, showCorp = false, title = '가상 머신', initialFlag = '', initialQ = '', initialNet = '', hideEmpty = false }) {
+export default function VmList({ corpId, datacenterId, vcenterId, hostId, showCorp = false, title = '가상 머신', initialFlag = '', initialQ = '', initialNet = '', initialVlan = '', hideEmpty = false }) {
   const [q, setQ] = useState(initialQ);
   const [net, setNet] = useState(initialNet); // 네트워크(포트그룹) 이름이 정확히 같은 VM — 가상화·VM 화면에서 넘어옴
+  const [vlan, setVlan] = useState(/^\d{1,4}$/.test(initialVlan) ? initialVlan : ''); // VLAN 번호 — 그 VLAN 포트그룹(분산·표준)에 붙은 VM(서버 vms/vlan.js)
   const [qApplied, setQApplied] = useState(initialQ);
   const [power, setPower] = useState('');
   const [flag, setFlag] = useState(initialFlag);
@@ -52,11 +53,12 @@ export default function VmList({ corpId, datacenterId, vcenterId, hostId, showCo
     if (power) p.set('power', power);
     if (flag) p.set('flag', flag);
     if (net) p.set('net', net);
+    if (vlan) p.set('vlan', vlan);
     p.set('limit', limit);
     const my = ++seq.current;
     setError(null);
     get(`/api/vms?${p}`).then((r) => { if (my === seq.current) setD(r); }, (e) => { if (my === seq.current) setError(e); });
-  }, [corpId, datacenterId, vcenterId, hostId, qApplied, power, flag, net, limit]);
+  }, [corpId, datacenterId, vcenterId, hostId, qApplied, power, flag, net, vlan, limit]);
 
   if (error && !d) return hideEmpty ? null : <Card title={title}><ErrorBox error={error} /></Card>;
   if (!d) return hideEmpty ? null : <Card title={title}><div className="muted">불러오는 중…</div></Card>;
@@ -117,7 +119,8 @@ export default function VmList({ corpId, datacenterId, vcenterId, hostId, showCo
         <div className="seg" role="group" aria-label="전원">
           {POWER.map(([k, t]) => <button key={k || 'all'} className={power === k ? 'on' : ''} aria-pressed={power === k} onClick={() => { setPower(k); setLimit(200); }}>{t}</button>)}
         </div>
-        {net && <button type="button" className="chip on" onClick={() => { setNet(''); setLimit(200); }} title="네트워크 거르기 풀기">네트워크 {net} ✕</button>}
+        {net && <button type="button" className="chip on" onClick={() => { setNet(''); setLimit(200); }} title="네트워크 거르기 풀기">네트워크 {net} · {d.total}대 ✕</button>}
+        {vlan && <button type="button" className="chip on" onClick={() => { setVlan(''); setLimit(200); }} title={d?.vlan ? `분산 포트그룹 ${d.vlan.dvpgPgs}개(vCenter ${d.vlan.dvpgVcs}곳) · 표준 포트그룹 ${d.vlan.stdPgs}개(호스트 ${d.vlan.stdHosts}대) — 트렁크는 세지 않음` : 'VLAN 거르기 풀기'}>VLAN {vlan} · {d.total}대 ✕</button>}
       </div>
       <Table rows={d.rows} rowKey={(v) => `${v.vcenterId}-${v.key}`} columns={columns} empty="조건에 맞는 VM 이 없습니다." />
       {d.total > d.rows.length && (

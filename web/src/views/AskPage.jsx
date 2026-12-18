@@ -25,7 +25,7 @@ import { batchBadge, dueText, SvcChips } from '../components/RefreshPlan.jsx';
 
 const EXAMPLES = [
   'CPU 80% 넘는 ESXi 몇 대?', '보고 끊긴 장비', '어제 장애 이벤트', '열린 사건', '메모리 상위 10',
-  '디스크 가득 찰 장비', '평소와 다른 장비', '정책 위반 서버', 'env:prod 장애 장비', '인증서 만료 임박', '보증·EOL 임박 장비', '최근 30일 구성 변경', '버전 기준 미달 ESXi', 'SLO 어때', '스토리지 용량', 'err-disabled 포트', '서비스 점검 실패', '스냅숏 오래된 VM', 'Tools 꺼진 VM', 'N+1 부족 클러스터', '쏠린 클러스터', '여유가 바닥날 클러스터', '가득 찰 데이터스토어', '오래된 유지보수 모드 호스트', '확인 안 된 vCenter 경보', '문제 있는 서비스', '여유 호스트', '서비스 SLO', '어제 옮긴 VM', '과하게 잡힌 VM', '4 vCPU 16GB VM 10대 놓을 곳', 'SSH 켜진 호스트', '지원 끝난 OS VM', 'vCenter 백업', '교체할 서버', '업링크 끊긴 호스트', '스토리지 경로 끊긴 호스트', '센서 경고 호스트', '네트워크 구성 다른 클러스터', '네트워크 없는 VM',
+  '디스크 가득 찰 장비', '평소와 다른 장비', '정책 위반 서버', 'env:prod 장애 장비', '인증서 만료 임박', '보증·EOL 임박 장비', '최근 30일 구성 변경', '버전 기준 미달 ESXi', 'SLO 어때', '스토리지 용량', 'err-disabled 포트', '서비스 점검 실패', '스냅숏 오래된 VM', 'Tools 꺼진 VM', 'N+1 부족 클러스터', '쏠린 클러스터', '여유가 바닥날 클러스터', '가득 찰 데이터스토어', '오래된 유지보수 모드 호스트', '확인 안 된 vCenter 경보', '문제 있는 서비스', '여유 호스트', '서비스 SLO', '어제 옮긴 VM', '과하게 잡힌 VM', '4 vCPU 16GB VM 10대 놓을 곳', 'SSH 켜진 호스트', '지원 끝난 OS VM', 'vCenter 백업', '교체할 서버', '업링크 끊긴 호스트', '스토리지 경로 끊긴 호스트', '센서 경고 호스트', '네트워크 구성 다른 클러스터', '네트워크 없는 VM', 'VLAN 120 에 붙은 VM',
 ];
 const pct = (v) => (v === null || v === undefined ? '—' : `${Math.round(v * 10) / 10}%`);
 const num = (v, u) => (v === null || v === undefined ? '—' : `${Math.round(v)}${u}`);
@@ -318,7 +318,7 @@ export default function AskPage({ q }) {
   return (
     <>
       <div className="head"><div><h2>질문</h2>
-      <p className="sub muted">포탈 안에서 규칙으로 해석합니다(외부로 보내지 않음). 법인·데이터센터 코드, 장비 종류, 상태(장애·보고 끊김·임계 초과·하드웨어 이상), 지표 조건(CPU 80% 이상), 태그(env:prod), 기간(오늘·어제·지난 3시간), 개수·상위 N, 주제(인증서·보증·EOL·구성 변경·버전 기준 미달·SLO·스토리지 용량·스위치 포트·서비스 점검·가상 머신·데이터스토어·클러스터 N+1·과할당·쏠림·여유가 바닥날 때·유지보수 모드 호스트·vCenter 경보·서비스·서비스 SLO·여유 호스트·VM 변경·VM 크기 맞추기·VM 놓을 곳·ESXi 보안 구성(SSH·Shell·NTP)·지원 끝난 게스트 OS·vCenter 어플라이언스·파일 백업·서버 교체 계획·물리 NIC 업링크·스토리지 경로(멀티패스)·하드웨어 센서·호스트끼리 다른 네트워크 구성·VM 네트워크(포트그룹))를 알아듣습니다.</p></div></div>
+      <p className="sub muted">포탈 안에서 규칙으로 해석합니다(외부로 보내지 않음). 법인·데이터센터 코드, 장비 종류, 상태(장애·보고 끊김·임계 초과·하드웨어 이상), 지표 조건(CPU 80% 이상), 태그(env:prod), 기간(오늘·어제·지난 3시간), 개수·상위 N, 주제(인증서·보증·EOL·구성 변경·버전 기준 미달·SLO·스토리지 용량·스위치 포트·서비스 점검·가상 머신·데이터스토어·클러스터 N+1·과할당·쏠림·여유가 바닥날 때·유지보수 모드 호스트·vCenter 경보·서비스·서비스 SLO·여유 호스트·VM 변경·VM 크기 맞추기·VM 놓을 곳·ESXi 보안 구성(SSH·Shell·NTP)·지원 끝난 게스트 OS·vCenter 어플라이언스·파일 백업·서버 교체 계획·물리 NIC 업링크·스토리지 경로(멀티패스)·하드웨어 센서·호스트끼리 다른 네트워크 구성·VM 네트워크(포트그룹·VLAN 번호))를 알아듣습니다.</p></div></div>
       <div className="asklarge"><AskBox initial={q} /></div>
       <div className="chips ask-examples">{EXAMPLES.map((x) => <a key={x} className="chip" href={`#/ask?q=${encodeURIComponent(x)}`}>{x}</a>)}</div>
       <ErrorBox error={error} />
@@ -371,6 +371,12 @@ export default function AskPage({ q }) {
                   <p className="muted small">같은 클러스터에서 포트그룹을 받은 ESXi 호스트 2대 이상끼리 비교했습니다(클러스터 {d.driftClusters}곳 · 엣지 0.18.0 이상, 10분마다) — 주의 {d.driftCounts.warn} · 참고 {d.driftCounts.info}.
                     표준 포트그룹이 일부 호스트에만 있거나 VLAN 이 다르면, 그 이름을 쓰는 켜진 VM 이 있을 때 주의(옮기거나 HA 로 다시 켤 때 실패하거나 다른 VLAN 에 붙음), 없으면 참고입니다. 분산 스위치는 연결 여부만 봅니다.</p>
                 </>
+              )}
+              {d.topic === 'vms' && d.vmVlan && (
+                <p className="muted small">VLAN {d.vmVlan.vlan} 을 쓰는 포트그룹 — 분산 {d.vmVlan.dvpgPgs}개(vCenter {d.vmVlan.dvpgVcs}곳) · 표준 {d.vmVlan.stdPgs}개(호스트 {d.vmVlan.stdHosts}대) — 에 붙은 VM 입니다.
+                  분산 포트그룹은 VLAN 을 받은 vCenter {d.vmVlan.knownVcs}곳(엣지 0.23.0 이상), 표준 포트그룹은 호스트 {d.vmVlan.knownHosts}대(엣지 0.18.0 이상) 기준입니다.
+                  {d.vmVlan.trunks > 0 && ` 트렁크(범위·4095)로 이 VLAN 을 지나게 둔 포트그룹 ${d.vmVlan.trunks}개는 VM 이 직접 태그를 붙이는지 알 수 없어 세지 않았습니다.`}
+                  {' '}<a href={`#/compute/vms?vlan=${d.vmVlan.vlan}`}>VM 목록에서 보기</a></p>
               )}
               {d.topic === 'vms' && (d.vmNet || d.vmNoNet) && (
                 <p className="muted small">{d.vmNoNet ? '켜져 있는데 붙은 네트워크(vNIC 연결)가 없는 VM 입니다.' : '이름 조각이 붙은 네트워크(포트그룹) 이름에 들어 있는 VM 입니다.'} 네트워크는 엣지 0.17.0 이상이 VM 목록에 함께 보냅니다 — 그 전 VM 은 빠집니다.</p>
