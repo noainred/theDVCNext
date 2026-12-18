@@ -44,6 +44,7 @@ export default function ComputePage({ tab, corps, query }) {
   const corpId = query.get('corpId') || '';
   const [sum, , reloadSum] = useLoad(`/api/compute/summary${q({ corpId })}`);
   const go = (t, extra = {}) => { window.location.hash = `#/compute/${t}${q({ corpId, ...extra })}`; };
+  const hostsHref = (col) => `#/compute/servers${q({ corpId, view: 'hosts', col })}`;
   const setCorp = (v) => { window.location.hash = `#/compute/${tab}${q({ corpId: v })}`; };
   const TABS = [
     ['services', '서비스', sum ? n0(sum.services) : ''],
@@ -83,11 +84,11 @@ export default function ComputePage({ tab, corps, query }) {
           <div className={`stat ${sum.clusterIssues || sum.clusterImbalanced || sum.netDrift ? 'warn' : ''}`}><div className="l">클러스터</div><div className="v">{n0(sum.clusters)}{sum.clusterIssues > 0 && <small> N+1 문제 {sum.clusterIssues}</small>}{sum.clusterImbalanced > 0 && <small> 쏠림 {sum.clusterImbalanced}</small>}
             {sum.netDrift > 0 && <small title="같은 클러스터 호스트끼리 포트그룹·VLAN·분산 스위치 연결이 달라 VM 을 옮기거나 HA 로 다시 켤 때 실패할 수 있는 클러스터 — 가상화 탭 '볼 것'"> 네트워크 구성 {sum.netDrift}</small>}</div></div>
           <div className="stat"><div className="l">ESXi 호스트</div><div className="v">{n0(sum.hosts)}{sum.maintHosts > 0 && <small className="warn-text-inline"> 유지보수 {sum.maintHosts}</small>}
-            {sum.secureWarn > 0 && <small className="warn-text-inline" title="SSH·ESXi Shell 이 오래 켜져 있거나 NTP 가 없는·멈춘 호스트 — 가상화 탭 '볼 것'"> 보안 구성 {sum.secureWarn}</small>}
-            {sum.nicIssues > 0 && <small className="warn-text-inline" title="물리 NIC 업링크가 끊겼거나(모두·이중화·일부) 속도가 다른 호스트 — 가상화 탭 '볼 것'"> 업링크 {sum.nicIssues}</small>}
-            {sum.sensorIssues > 0 && <small className="warn-text-inline" title="vCenter 하드웨어 센서(전원·팬·온도·메모리 등)가 노랑·빨강인 호스트(엣지 0.21.0+) — 가상화 탭 '볼 것'"> 센서 {sum.sensorIssues}</small>}
-            {sum.pathIssues > 0 && <small className="warn-text-inline" title="스토리지 경로(멀티패스)가 끊긴 호스트 — 모든 경로가 끊긴 LUN 이 있거나 경로 일부가 끊김(엣지 0.20.0+). 가상화 탭 '볼 것'"> 스토리지 경로 {sum.pathIssues}</small>}
-            {sum.rebootNeeded > 0 && <small title="설치한 패치·구성이 재부팅 뒤에 적용되는 호스트 — 가상화 탭 '볼 것'"> 재부팅 필요 {sum.rebootNeeded}</small>}</div></div>
+            {sum.secureWarn > 0 && <small> <a className="warn-text-inline" href={hostsHref('sec')} title="SSH·ESXi Shell 이 오래 켜져 있거나 NTP 가 없는·멈춘 호스트 — 누르면 ESXi 점검표">보안 구성 {sum.secureWarn}</a></small>}
+            {sum.nicIssues > 0 && <small> <a className="warn-text-inline" href={hostsHref('nic')} title="물리 NIC 업링크가 끊겼거나(모두·이중화·일부) 속도가 다른 호스트 — 누르면 ESXi 점검표">업링크 {sum.nicIssues}</a></small>}
+            {sum.sensorIssues > 0 && <small> <a className="warn-text-inline" href={hostsHref('sensor')} title="vCenter 하드웨어 센서(전원·팬·온도·메모리 등)가 노랑·빨강인 호스트(엣지 0.21.0+) — 누르면 ESXi 점검표">센서 {sum.sensorIssues}</a></small>}
+            {sum.pathIssues > 0 && <small> <a className="warn-text-inline" href={hostsHref('path')} title="스토리지 경로(멀티패스)가 끊긴 호스트 — 모든 경로가 끊긴 LUN 이 있거나 경로 일부가 끊김(엣지 0.20.0+). 누르면 ESXi 점검표">스토리지 경로 {sum.pathIssues}</a></small>}
+            {sum.rebootNeeded > 0 && <small> <a href={hostsHref('boot')} title="설치한 패치·구성이 재부팅 뒤에 적용되는 호스트 — 누르면 ESXi 점검표">재부팅 필요 {sum.rebootNeeded}</a></small>}</div></div>
           <div className="stat"><div className="l">VM</div><div className="v">{n0(sum.vms)}<small> 켜짐 {n0(sum.vmsOn)}</small>
             {sum.vmConnBad > 0 && <small> <a className="bad-text" href={`#/compute/vms${q({ corpId, flag: 'conn' })}`} title="vCenter 관리 연결이 고아·접근 불가·잘못됨인 VM(엣지 0.19.0+)">연결 이상 {sum.vmConnBad}</a></small>}
             {sum.vmMemReclaim > 0 && <small> <a className="warn-text-inline" href={`#/compute/vms${q({ corpId, flag: 'memReclaim' })}`} title="호스트가 메모리를 회수 중(벌룬·호스트 스왑)인 켜진 VM(엣지 0.19.0+)">메모리 회수 {sum.vmMemReclaim}</a></small>}
@@ -97,7 +98,8 @@ export default function ComputePage({ tab, corps, query }) {
       )}
       {tab === 'vm' ? <VmPage vcId={query.get('vc') || ''} vmKey={query.get('key') || ''} />
         : tab === 'server' ? <ServerPage id={query.get('id') || ''} />
-        : tab === 'servers' ? <ServersTab key={corpId} corpId={corpId} filter={query.get('f') || 'all'} onFilter={(f) => go('servers', { f: f === 'all' ? '' : f })} />
+        : tab === 'servers' ? <ServersTab key={corpId} corpId={corpId} filter={query.get('f') || 'all'} onFilter={(f) => go('servers', { f: f === 'all' ? '' : f })}
+          view={query.get('view') || ''} col={query.get('col') || ''} onView={(v, c) => go('servers', { view: v, col: c })} />
         : tab === 'vms' ? (
           <>
             <div className="seg cmp-vmview" role="group" aria-label="보기">
@@ -1306,8 +1308,53 @@ function ServerDetail({ s }) {
   );
 }
 
-function ServersTab({ corpId, filter, onFilter }) {
-  const [d, err] = useLoad(`/api/compute/servers${q({ corpId })}`);
+// ESXi 호스트 점검표 — 호스트 한 줄 × 신호 칸(장비·BMC 하드웨어·vCenter 센서·업링크·스토리지 경로·보안·재부팅·빌드·네트워크 구성).
+// 칸 판정은 서버 compute.js hostCells(각 모듈 판정 그대로). 머리 칩으로 그 칸이 문제·주의인 호스트만 본다(주소 ?col=).
+const HM_TONE = { bad: '문제', warn: '주의', info: '참고', ok: '정상', stale: '오래됨' };
+function HmCell({ c }) {
+  if (!c) return <span className="muted small" title="이 값을 받지 못함(엣지 버전·설정·BMC 계정)">—</span>;
+  return <span className={`hx-cell t-${c.tone}`} title={c.title || HM_TONE[c.tone]}>{c.text}</span>;
+}
+// 좁은 화면 요약 칩 — 칸 글자만으로 뜻이 모자라는 칸에 앞말을 붙인다('이중화 끊김' → '업링크 이중화 끊김')
+const SUM_PREFIX = { state: '장비', hw: 'BMC', nic: '업링크', path: '스토리지', boot: '재부팅', build: '빌드', net: '네트워크' };
+const sumText = (k, text) => (SUM_PREFIX[k] && !text.startsWith(SUM_PREFIX[k]) ? `${SUM_PREFIX[k]} ${text}` : text);
+function HostMatrix({ corpId, col, onCol }) {
+  const [d, err] = useLoad(`/api/compute/hosts${q({ corpId })}`);
+  const [all, setAll] = useState(false);
+  if (err) return <ErrorBox error={err} />;
+  if (!d) return <div className="muted">불러오는 중…</div>;
+  if (!d.rows.length) return <div className="card muted">볼 수 있는 클러스터 ESXi 호스트가 없습니다.</div>;
+  const hit = (r) => (col ? r.cells[col] && (r.cells[col].tone === 'bad' || r.cells[col].tone === 'warn') : all || r.issues > 0);
+  const rows = d.rows.filter(hit);
+  const rank = { bad: 0, warn: 1, info: 2, ok: 3, stale: 4 };
+  return (
+    <div className="card">
+      <header><h3>ESXi 호스트 점검표 <span className="muted small">호스트 {d.counts.hosts}대 · 문제 {d.counts.bad} · 주의 {d.counts.warn} — 칸에 마우스를 올리면 내용, 호스트를 누르면 물리 서버 화면</span></h3></header>
+      <div className="chips hx-cols">
+        <button type="button" className={`cmp-chip ${!col && !all ? 'on' : ''}`} aria-pressed={!col && !all} onClick={() => { onCol(''); setAll(false); }}>문제·주의 있는 호스트 <b>{d.rows.filter((r) => r.issues > 0).length}</b></button>
+        <button type="button" className={`cmp-chip ${!col && all ? 'on' : ''}`} aria-pressed={!col && all} onClick={() => { onCol(''); setAll(true); }}>전체 <b>{d.counts.hosts}</b></button>
+        {d.columns.map((c) => {
+          const n = d.counts.byCell[c.key];
+          if (!n.bad && !n.warn) return null;
+          return <button key={c.key} type="button" className={`cmp-chip ${col === c.key ? 'on' : ''}`} aria-pressed={col === c.key} onClick={() => onCol(col === c.key ? '' : c.key)}>{c.label} <b className={n.bad ? 'bad-text' : 'warn-text-inline'}>{n.bad + n.warn}</b></button>;
+        })}
+      </div>
+      <Table rows={rows} rowKey={(r) => `${r.vcenterId}|${r.name}`} limit={40} empty="조건에 맞는 호스트가 없습니다." columns={[
+        { key: 'name', title: '호스트', sort: (r) => r.name, render: (r) => (
+          <div className="hx-host">{r.deviceId ? <a href={`#/compute/server${q({ id: r.deviceId })}`}><b>{r.name}</b></a> : <b>{r.name}</b>}
+            <div className="muted small"><a href={`#/compute/virtual${q({ vc: r.vcenterId })}`}>{r.vcenter}</a> › {r.cluster}{r.vmsOn ? ` · 켜진 VM ${r.vmsOn}` : ''}</div>
+            {r.issues > 0 && <div className="hx-sum">{d.columns.filter((c) => r.cells[c.key] && (r.cells[c.key].tone === 'bad' || r.cells[c.key].tone === 'warn')).map((c) => <HmCell key={c.key} c={{ ...r.cells[c.key], text: sumText(c.key, r.cells[c.key].text) }} />)}</div>}</div>
+        ) },
+        ...d.columns.map((c) => ({ key: c.key, title: c.label, sort: (r) => (r.cells[c.key] ? rank[r.cells[c.key].tone] : null), render: (r) => <HmCell c={r.cells[c.key]} /> })),
+      ]} />
+      <p className="muted small" style={{ margin: '6px 0 0' }}>— 는 값을 받지 못한 칸입니다(엣지 버전·수집 설정·BMC 계정). 정상으로 세지 않습니다. 같은 판정이 가상화 탭 ‘볼 것’ 과 물리 서버 화면에 쓰입니다.</p>
+    </div>
+  );
+}
+
+const SRV_VIEWS = [['', '서버 칸'], ['hosts', 'ESXi 점검표']];
+function ServersTab({ corpId, filter, onFilter, view = '', col = '', onView }) {
+  const [d, err] = useLoad(view === 'hosts' ? null : `/api/compute/servers${q({ corpId })}`);
   const [picked, setPicked] = useState(null);
   const [mode, setMode] = useState('tone');
   const [focus, setFocus] = useState(null); // 값 보기에서 고른 칸(구간 번호 · 'none')
@@ -1319,12 +1366,19 @@ function ServersTab({ corpId, filter, onFilter }) {
     for (const s of all) { const b = srvBucket(s, mode); o[b === -1 ? 'none' : b] += 1; }
     return o;
   }, [all, mode]);
+  const viewSeg = (
+    <span className="seg cmp-mode srv-view" role="group" aria-label="보기">
+      {SRV_VIEWS.map(([k, l]) => <button key={k || 'tiles'} type="button" className={view === k ? 'on' : ''} aria-pressed={view === k} onClick={() => onView(k, '')}>{l}</button>)}
+    </span>
+  );
+  if (view === 'hosts') return <>{viewSeg}<HostMatrix corpId={corpId} col={col} onCol={(c) => onView('hosts', c)} /></>;
   if (err) return <ErrorBox error={err} />;
   if (!d) return <div className="muted">불러오는 중…</div>;
   if (!all.length) return <div className="card muted">볼 수 있는 물리 서버(ESXi 호스트·서버 장비)가 없습니다.</div>;
   const sel = all.find((s) => s.id === picked) || all.find((s) => toneOf(s) === 'bad') || all[0];
   return (
     <>
+      {viewSeg}
       <div className="chips cmp-filters">
         {SERVER_FILTERS.map(([k, l]) => <button key={k} type="button" className={`cmp-chip ${filter === k ? 'on' : ''}`} aria-pressed={filter === k} onClick={() => onFilter(k)}>{l} <b>{d.counts[k]}</b></button>)}
       </div>

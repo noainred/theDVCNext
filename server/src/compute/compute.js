@@ -375,6 +375,77 @@ export function fleetChecks(db, corps, at = Date.now()) {
   return { items: sorted.slice(0, FLEET_CHECKS_MAX), vcenters, counts, total: sorted.length, truncated: sorted.length > FLEET_CHECKS_MAX };
 }
 
+// ESXi 호스트 점검표 — 호스트마다 신호 칸(장비 상태 · BMC 하드웨어 · vCenter 센서 · 업링크 · 스토리지 경로 · 보안 구성 · 재부팅 · ESXi 빌드 · 네트워크 구성).
+// 판정은 vcenterView 가 이미 붙인 값 그대로(각 모듈 하나) — 여기서는 칸 하나의 색·짧은 글만 고른다. 모르는 칸은 null(정상으로 세지 않는다).
+export const HOST_CELLS = Object.freeze([['state', '장비'], ['hw', 'BMC 하드웨어'], ['sensor', 'vCenter 센서'], ['nic', '업링크'], ['path', '스토리지 경로'],
+  ['sec', '보안 구성'], ['boot', '재부팅'], ['build', 'ESXi 빌드'], ['net', '네트워크 구성']]);
+const CELL_RANK = { bad: 4, warn: 3, info: 2, ok: 1, stale: 0 };
+const more = (xs) => (xs.length > 1 ? ` +${xs.length - 1}` : '');
+const LEVEL_RANK = { bad: 3, warn: 2, info: 1 };
+/** 나쁜 것 먼저(같으면 원래 순서) — 칸 글자는 가장 나쁜 항목 이름 */
+const worstFirst = (xs) => xs.map((x, i) => [x, i]).sort((a, b) => (LEVEL_RANK[b[0].level] || 0) - (LEVEL_RANK[a[0].level] || 0) || a[1] - b[1]).map(([x]) => x);
+/** 판정 결과(tone·issues) 칸 — stale 이면 '오래됨', 문제가 없으면 정상 */
+function issueCell(x, okText = '정상') {
+  if (!x) return null;
+  if (x.stale) return { tone: 'stale', text: '오래됨', title: '60분 넘게 새 값 없음 — 판정하지 않음' };
+  if (!x.issues.length) return { tone: 'ok', text: okText, title: null };
+  const xs = worstFirst(x.issues);
+  const top = xs[0].level in LEVEL_RANK ? xs[0].level : 'info';
+  return { tone: top, text: `${xs[0].label}${xs[0].count ? ` ${xs[0].count}` : ''}${more(xs)}`, title: xs.map((i) => i.text).join('\n') };
+}
+/** 순수 — vcenterView 의 호스트 한 대(+ 그 클러스터) → 칸들 */
+export function hostCells(h, cluster) {
+  const conn = h.connection && h.connection !== 'connected' ? h.connection : null;
+  const state = h.state === 'down' ? { tone: 'bad', text: '장애', title: '장비 장애로 보고됨' }
+    : h.state === 'stale' ? { tone: 'bad', text: '보고 끊김', title: '엣지 보고가 끊김' }
+      : conn ? { tone: 'bad', text: conn === 'notResponding' ? '응답 없음' : conn === 'disconnected' ? '연결 끊김' : conn, title: `vCenter 연결 상태 ${conn}` }
+        : h.maintenance ? { tone: 'info', text: '유지보수', title: 'vCenter 유지보수 모드' }
+          : h.state ? { tone: 'ok', text: '정상', title: null } : null;
+  const hw = !h.hw ? null : h.hw.tone === 'ok' ? { tone: 'ok', text: '정상', title: null }
+    : { tone: h.hw.tone, text: `${h.hw.tone === 'bad' ? '위험' : '경고'}${h.hw.issues.length ? ` · ${h.hw.issues.map((x) => x.label).join('·')}` : ''}`, title: 'Redfish 하드웨어' };
+  const secI = worstFirst(h.sec?.issues || []);
+  const sec = !h.sec ? null : !secI.length ? { tone: 'ok', text: '정상', title: null }
+    : { tone: secI[0].level === 'warn' ? 'warn' : 'info', text: `${secI[0].label}${more(secI)}`, title: secI.map((i) => i.text).join('\n') };
+  const boot = !h.boot ? null : h.boot.rebootRequired ? { tone: 'warn', text: '필요', title: '설치한 패치·구성이 재부팅 뒤에 적용됨' }
+    : h.boot.recent ? { tone: 'info', text: '최근 재부팅', title: null } : { tone: 'ok', text: h.boot.uptimeDays !== null && h.boot.uptimeDays !== undefined ? `가동 ${h.boot.uptimeDays}일` : '정상', title: null };
+  const build = !h.esxi?.build ? null : h.buildBehind ? { tone: 'warn', text: '뒤처짐', title: `ESXi ${h.esxi.version || ''} (${h.esxi.build}) — 클러스터 최신 빌드보다 뒤` }
+    : { tone: 'ok', text: h.esxi.version || h.esxi.build, title: `빌드 ${h.esxi.build}` };
+  const net = h.netOdd?.length ? { tone: 'warn', text: `${h.netOdd[0]}${more(h.netOdd)}`, title: '같은 클러스터 다른 호스트와 포트그룹·VLAN·분산 스위치 연결이 다름' }
+    : cluster?.netDrift ? { tone: 'ok', text: '같음', title: null } : null;
+  return { state, hw, sensor: issueCell(h.sensor), nic: issueCell(h.nic), path: issueCell(h.path), sec, boot, build, net };
+}
+
+/**
+ * ESXi 호스트 점검표 — 볼 수 있는 vCenter 의 클러스터 호스트마다 칸들. 나쁜 칸이 있는 호스트 먼저(가장 나쁜 칸 → 문제·주의 칸 수 → 이름).
+ * → { columns:[{ key, label }], rows:[{ vcenterId, vcenter, corpCode, datacenterCode, cluster, clusterKey, name, deviceId, vmsOn, worst, issues, cells }],
+ *     counts:{ hosts, bad, warn, byCell:{ key:{ bad, warn, known } } } }
+ * 조회 때 계산(vCenter 마다 vcenterView — fleetChecks 와 같은 비용). 화면이 열 때 한 번 부른다.
+ */
+export function hostMatrix(db, corps, at = Date.now()) {
+  const rows = [];
+  for (const v of vcenterList(db, corps, at)) {
+    const view = vcenterView(db, { id: v.id, corp_id: v.corpId }, at);
+    for (const c of view.clusters) {
+      if (c.key === null) continue; // '클러스터 밖' 은 VM 목록의 호스트 이름뿐이라 칸을 채울 수 없다
+      for (const h of c.hosts) {
+        const cells = hostCells(h, c);
+        const tones = Object.values(cells).filter(Boolean).map((x) => x.tone);
+        const worst = tones.reduce((m, t) => (CELL_RANK[t] > CELL_RANK[m] ? t : m), 'stale');
+        rows.push({ vcenterId: v.id, vcenter: v.name, corpCode: v.corpCode, datacenterCode: v.datacenterCode, cluster: c.name, clusterKey: c.key,
+          name: h.name, deviceId: h.deviceId ?? null, vmsOn: h.vmsOn ?? 0, worst: tones.length ? worst : null, issues: tones.filter((t) => t === 'bad' || t === 'warn').length, cells });
+      }
+    }
+  }
+  rows.sort((a, b) => (CELL_RANK[b.worst] ?? -1) - (CELL_RANK[a.worst] ?? -1) || b.issues - a.issues || a.name.localeCompare(b.name, 'en', { numeric: true }));
+  const byCell = {};
+  for (const [k] of HOST_CELLS) {
+    const xs = rows.map((r) => r.cells[k]).filter(Boolean);
+    byCell[k] = { bad: xs.filter((x) => x.tone === 'bad').length, warn: xs.filter((x) => x.tone === 'warn').length, known: xs.length };
+  }
+  return { columns: HOST_CELLS.map(([key, label]) => ({ key, label })), rows,
+    counts: { hosts: rows.length, bad: rows.filter((r) => r.worst === 'bad').length, warn: rows.filter((r) => r.worst === 'warn').length, byCell } };
+}
+
 // 흡기 온도 판정은 util/inlet.js 하나(정제·롤업과 공유) — 기존 import 경로를 위해 다시 내보낸다.
 export { inletOf };
 
