@@ -61,6 +61,7 @@ export default function Home({ me, views = [], onViewsChange = () => {} }) {
       )}
       <SloCard />
       <CertSummary />
+      <BaselineSummary />
       <InfraSummary />
       <Card title="인사이트 — 이상 탐지 · 용량 예측">
         <Insights url="/api/insights" showCorp />
@@ -96,6 +97,26 @@ export default function Home({ me, views = [], onViewsChange = () => {} }) {
         />
       </Card>
     </>
+  );
+}
+
+/** 버전 기준 미달 — 기준선이 있고 미달 장비가 있는 법인만 한 줄씩. 기준선이 없거나 모두 맞으면 그리지 않는다. */
+function BaselineSummary() {
+  const [d, setD] = useState(null);
+  useEffect(() => { get('/api/baselines/summary').then(setD, () => setD(null)); }, []);
+  if (!d?.baselines.length) return null;
+  const rows = d.corps.map((c) => ({ ...c, below: c.items.reduce((a, x) => a + x.below, 0), worst: c.items.map((x, i) => ({ ...x, name: d.baselines[i].name })).filter((x) => x.below).sort((a, b) => b.below - a.below) }))
+    .filter((c) => c.below > 0);
+  if (!rows.length) return null;
+  return (
+    <Card title={`버전 기준 미달 ${rows.reduce((a, c) => a + c.below, 0)}건`} actions={<a className="btn" href="#/ask?q=%EB%B2%84%EC%A0%84%20%EA%B8%B0%EC%A4%80%20%EB%AF%B8%EB%8B%AC">장비 목록</a>}>
+      <div className="chips">
+        {rows.map((c) => (
+          <a key={c.corpId} className="badge warn" href={`#/corps/${c.corpId}/ops`} title={c.worst.map((x) => `${x.name}: ${x.below}대`).join('\n')}>{c.corpCode} {c.below}건</a>
+        ))}
+      </div>
+      <p className="muted small" style={{ margin: '6px 0 0' }}>중앙이 정한 최소 버전·펌웨어보다 낮은 장비(기준선마다 셈 — 한 장비가 두 기준에 미달이면 2건). 법인을 누르면 미달 장비가 보입니다.</p>
+    </Card>
   );
 }
 

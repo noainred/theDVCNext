@@ -7,7 +7,7 @@
 //   범위: 장비 종류 · 제조사/모델(부분 일치, 대소문자 무시) · 태그 범위. 제조사·모델을 정했는데 장비의 값을 모르면 범위 밖으로 본다.
 //   이벤트·알림은 만들지 않는다(펌웨어는 계획 작업이라 화면 목록으로 충분 — 정책 위반처럼 법인 화면에서 본다).
 import express from 'express';
-import { requireAuth, requireCentral, requireCentralAdmin } from '../auth/access.js';
+import { requireAuth, requireCentralAdmin, readableCorpIds } from '../auth/access.js';
 import { readCorpOr404 } from '../routes/corps.js';
 import { audit } from '../audit.js';
 import { now } from '../db.js';
@@ -167,10 +167,12 @@ export function baselinesRouter(db) {
     res.json({ ok: true });
   }));
 
-  /** 전 법인 요약 — 법인 × 기준선 미달 수(중앙 역할). */
-  r.get('/baselines/summary', requireCentral, wrap((_req, res) => {
+  /** 법인 × 기준선 미달 수 — 조회 범위 법인만(중앙은 전부, 법인 사용자는 소속 법인). */
+  r.get('/baselines/summary', wrap((req, res) => {
     const bs = list(true).map(forEval);
-    const corps = db.prepare('SELECT id, code, name FROM corporations ORDER BY code').all();
+    if (!bs.length) return res.json({ baselines: [], corps: [] }); // 기준선이 없으면 장비를 읽지 않는다(현황 화면이 매번 부른다)
+    const ids = readableCorpIds(req.user);
+    const corps = db.prepare('SELECT id, code, name FROM corporations ORDER BY code').all().filter((c) => ids === null || ids.includes(c.id));
     const rowsOut = corps.map((c) => {
       const rows = corpRows(db, c.id);
       return { corpId: c.id, corpCode: c.code, corpName: c.name, items: bs.map((b) => { const e = evaluateBaseline(b, rows, 0); return { id: b.id, inScope: e.inScope, below: e.belowCount, unknown: e.unknownCount }; }) };
