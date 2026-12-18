@@ -188,6 +188,27 @@ CREATE TABLE IF NOT EXISTS incidents (
   notified_count INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_incidents_corp ON incidents(corp_id, closed_at);
+-- 데이터스토어별 용량 — vCenter 보고에 실린 목록(보고마다 vCenter 단위로 통째 바꿈)과 날마다 가장 높은 사용률(120일, 추세용).
+CREATE TABLE IF NOT EXISTS datastores (
+  vcenter_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  ds_key TEXT NOT NULL,
+  corp_id INTEGER NOT NULL,
+  name TEXT NOT NULL,
+  type TEXT,
+  capacity_gb REAL, free_gb REAL, uncommitted_gb REAL, used_pct REAL,
+  accessible INTEGER,
+  maintenance TEXT,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (vcenter_id, ds_key)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_datastores_corp ON datastores(corp_id);
+CREATE TABLE IF NOT EXISTS datastore_daily (
+  vcenter_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  ds_key TEXT NOT NULL,
+  day TEXT NOT NULL,
+  used_pct REAL NOT NULL,
+  PRIMARY KEY (vcenter_id, ds_key, day)
+) WITHOUT ROWID;
 -- 가상 머신 목록 — 엣지가 vCenter 에서 읽어 보낸 VM(바뀌었을 때·1시간마다). vCenter 장비 단위로 통째 바꾼다(없어진 VM 은 지움).
 -- power_since 는 전원 상태가 바뀌는 것을 본 시각(처음 본 VM 은 NULL — '처음 본 때부터' 로 센다).
 CREATE TABLE IF NOT EXISTS vms (

@@ -11,6 +11,8 @@
 //                  이번 보고에 점검 결과가 없으면 그대로(엣지가 못 본 것은 판단하지 않는다).
 //   log          : 엣지 syslog 요약에서 이번 주기 심각(emerg·alert·crit) 로그가 1건 이상 → 열림(값 = 건수, 최신값, 내용 = 가장 심각한 패턴),
 //                  요약이 왔는데 0건이면 닫힘. syslog 를 켜지 않은 엣지(요약 없음)는 판단하지 않는다.
+//   datastore    : vCenter 보고의 데이터스토어 중 사용률이 datastore(기본 85%, 0 = 끔) 이상이거나 접근 불가(유지보수 제외)인 곳이 있으면 열림
+//                  (값 = 넘은 곳 최고 사용률, 최신값), 없으면 닫힘. 데이터스토어 목록이 없는 보고는 판단하지 않는다(datastore/datastores.js).
 //   forecast     : 보고가 아니라 인사이트 주기(10분)가 연다 — insight/forecastEvents.js(용량 예측상 fullDays 안에 100%).
 //   stale        : 보고가 '수집 주기 × 3' 넘게 없으면 주기 점검(sweepStale)이 연다. 다음 보고가 오면 닫힌다.
 // '판단할 수 없음' 은 열지도 닫지도 않는다 — 못 읽은 값을 정상으로도 장애로도 세지 않는다.
@@ -26,6 +28,7 @@ import { mutedMap } from '../monitor/downtime.js';
 import { assignIncident, closeIncidentIfDone } from '../incident/incidents.js';
 import { getAlerting } from '../settings.js';
 import { markSuppressed } from '../dependency/dependency.js';
+import { datastorePct, datastoreCondition, datastoreDetail } from '../datastore/datastores.js';
 
 export const EVENT_RETENTION_MS = 90 * 24 * 3600 * 1000;
 
@@ -82,6 +85,13 @@ export function diffConditions(report, thresholds, openKinds) {
       else update.push({ kind: 'log', value: lg.critical });
     } else if (has('log')) close.push('log');
   }
+  if (report.datastores) {
+    const c = datastoreCondition(report.datastores, datastorePct(thresholds));
+    if (c.over.length || c.inaccessible.length) {
+      if (!has('datastore')) open.push({ kind: 'datastore', value: c.max, threshold: datastorePct(thresholds) || null, detail: datastoreDetail(c), acute: c.inaccessible.length > 0 });
+      else update.push({ kind: 'datastore', value: c.max });
+    } else if (has('datastore')) close.push('datastore');
+  }
   if (report.state === 'down') { if (!has('down')) open.push({ kind: 'down', value: null, threshold: null, detail: report.detail || '' }); }
   else if (report.state === 'up' && has('down')) close.push('down');
   if (has('stale')) close.push('stale');
@@ -118,6 +128,10 @@ export function falseKinds(report, thresholds) {
   if (report.logs && report.logs.critical === 0) out.push('log');
   if (thresholds?.portErrors == null || (report.network?.errorsDelta != null && report.network.errorsDelta < thresholds.portErrors)) out.push('port_errors');
   if (report.hardware?.health === 'ok') out.push('hardware');
+  if (report.datastores) {
+    const c = datastoreCondition(report.datastores, datastorePct(thresholds));
+    if (!c.over.length && !c.inaccessible.length) out.push('datastore');
+  }
   for (const m of COND_METRICS) {
     const th = thresholds?.[m];
     const v = condValue(report, m);
@@ -193,8 +207,10 @@ export function applyEvents(db, corpId, items, devices, resolve, at) {
       const f = o.kind === 'cert' ? null : flap(deviceId, o.kind);
       const info = ins.run(corpId, deviceId, o.kind, startedAt, value, o.threshold, String(o.detail).slice(0, 200), isMuted ? 1 : 0, f ? 1 : 0);
       const eventId = Number(info.lastInsertRowid);
-      // 인증서 만료는 장애 묶음(사건)에 넣지 않는다 — 몇 주씩 열려 있는 예고성 이벤트라 같은 시각 장애와 상관이 없다.
-      changes.push({ eventId, phase: 'open', muted: isMuted, flap: f, incident: o.kind === 'cert' ? null : assignIncident(db, eventId, corpId, deviceId, at) });
+      // 인증서 만료·데이터스토어 용량은 장애 묶음(사건)에 넣지 않는다 — 몇 주씩 열려 있는 예고성 이벤트라 같은 시각 장애와 상관이 없다.
+      // 데이터스토어 접근 불가로 열린 것(acute)은 장애라 사건에 넣는다.
+      const noIncident = o.kind === 'cert' || (o.kind === 'datastore' && !o.acute);
+      changes.push({ eventId, phase: 'open', muted: isMuted, flap: f, incident: noIncident ? null : assignIncident(db, eventId, corpId, deviceId, at) });
       opened += 1;
     }
     for (const k of d.close) {
@@ -204,7 +220,7 @@ export function applyEvents(db, corpId, items, devices, resolve, at) {
       closed += 1;
     }
     for (const u of d.update) {
-      if (u.kind === 'cert' || u.kind === 'port' || u.kind === 'check' || u.kind === 'log') updSet.run(u.value, cur.get(u.kind).id);
+      if (u.kind === 'cert' || u.kind === 'port' || u.kind === 'check' || u.kind === 'log' || u.kind === 'datastore') updSet.run(u.value, cur.get(u.kind).id);
       else upd.run(u.value, u.value, cur.get(u.kind).id);
     }
   }
@@ -253,4 +269,4 @@ export function pruneEvents(db, at = Date.now()) {
     .run(at - EVENT_RETENTION_MS).changes;
 }
 
-export const KIND_LABEL = { down: '장애', stale: '보고 끊김', 'breach:cpu': 'CPU 임계 초과', 'breach:memory': '메모리 임계 초과', 'breach:disk': '디스크 임계 초과', 'breach:ready': 'CPU 준비율 임계 초과', 'breach:latency': '디스크 지연 임계 초과', hardware: '하드웨어 이상', cert: '인증서 만료 임박', forecast: '용량 가득 참 예고', port: '스위치 포트 err-disabled', port_errors: '스위치 포트 오류 증가', check: '서비스 점검 실패', log: '심각 로그(syslog)' };
+export const KIND_LABEL = { down: '장애', stale: '보고 끊김', 'breach:cpu': 'CPU 임계 초과', 'breach:memory': '메모리 임계 초과', 'breach:disk': '디스크 임계 초과', 'breach:ready': 'CPU 준비율 임계 초과', 'breach:latency': '디스크 지연 임계 초과', hardware: '하드웨어 이상', cert: '인증서 만료 임박', forecast: '용량 가득 참 예고', port: '스위치 포트 err-disabled', port_errors: '스위치 포트 오류 증가', check: '서비스 점검 실패', log: '심각 로그(syslog)', datastore: '데이터스토어 용량' };

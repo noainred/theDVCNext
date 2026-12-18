@@ -32,7 +32,7 @@ export function sealLegacyUrls(db) {
 }
 
 export const FORMATS = Object.freeze(['generic', 'slack', 'teams']);
-export const EVENT_KINDS = Object.freeze(['down', 'stale', 'breach:cpu', 'breach:memory', 'breach:disk', 'breach:ready', 'breach:latency', 'hardware', 'cert', 'forecast', 'port', 'port_errors', 'check', 'slo', 'policy', 'agent', 'log']);
+export const EVENT_KINDS = Object.freeze(['down', 'stale', 'breach:cpu', 'breach:memory', 'breach:disk', 'breach:ready', 'breach:latency', 'hardware', 'cert', 'forecast', 'port', 'port_errors', 'check', 'slo', 'policy', 'agent', 'log', 'datastore']);
 const BACKOFF_MIN = [1, 5, 15, 60];
 export const MAX_ATTEMPTS = 5;
 export const SEND_TIMEOUT_MS = 10000;

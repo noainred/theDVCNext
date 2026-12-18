@@ -13,6 +13,16 @@ function inventoryOf(name, seed, i) {
   return null;
 }
 
+// 데모 데이터스토어(합성) — vCenter 마다 4곳. 첫 법인 첫 vCenter 의 작은 로컬 데이터스토어 한 곳은 90% 넘게 차 있다(합계로는 가려지는 예).
+function datastoresOf(name, seed, vi, at) {
+  const grow = ((at / 86400000) % 30) / 30; // 30일 주기로 조금씩 차오름
+  const list = [['vsan', 'vsan', 40960, 0.55], ['nfs-01', 'NFS', 10240, 0.62], ['vmfs-01', 'VMFS', 20480, 0.48], ['local-01', 'VMFS', 900, seed === 0 && vi === 0 ? 0.9 : 0.35]];
+  return list.map(([n, type, cap, base], i) => {
+    const used = Math.min(0.99, base + grow * 0.04 + rnd(seed * 13 + i) * 0.02);
+    return { key: `datastore-${seed}${vi}${i}`, name: `${name.replace('-vc-01', '')}-${n}`, type, capacityGb: cap, freeGb: Math.round(cap * (1 - used) * 10) / 10, uncommittedGb: Math.round(cap * 0.3), accessible: true, maintenance: 'normal' };
+  });
+}
+
 /** names 의 장비마다 보고 한 줄. end 는 '지금' 기준(장애 구간 계산용). */
 export function demoDevices(names, seed, at, end = at, { outage = true } = {}) {
   const hour = new Date(at).getUTCHours() + new Date(at).getUTCMinutes() / 60;
@@ -26,6 +36,7 @@ export function demoDevices(names, seed, at, end = at, { outage = true } = {}) {
       memory: down ? null : Math.round(55 + (i % 4) * 7 + rnd(k + 1) * 6),
       disk: down ? null : Math.round(40 + i * 1.5 + rnd(k + 2) * 2),
       ...(inventoryOf(name, seed, i) ? { inventory: inventoryOf(name, seed, i) } : {}),
+      ...(name.includes('-vc-') && !down ? { datastores: datastoresOf(name, seed, names.filter((n) => n.includes('-vc-')).indexOf(name), at) } : {}),
     };
   });
 }

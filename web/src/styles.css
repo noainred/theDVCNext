@@ -312,3 +312,8 @@ button.chip { cursor: pointer; font-family: inherit; line-height: 22px; }
 button.chip.on { background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; }
 .vm-filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
 .vm-filters input { flex: 1 1 220px; max-width: 360px; min-width: 0; }
+/* 데이터스토어 사용률 막대 */
+.ds-used { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.ds-bar { display: inline-block; width: 72px; height: 8px; background: #eef2f6; border-radius: 4px; overflow: hidden; }
+.ds-fill { display: block; height: 100%; border-radius: 4px; }
+.ds-fill.good { background: #12b76a; } .ds-fill.warn { background: #f79009; } .ds-fill.bad { background: #f04438; }

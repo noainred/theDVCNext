@@ -39,7 +39,7 @@ export const label = (k) => LABEL[k] || k;
 export const valueUnit = (kind) => (kind === 'breach:latency' ? 'ms' : kind === 'cert' || kind === 'forecast' ? '일' : kind === 'port' || kind === 'check' ? '개' : kind === 'port_errors' || kind === 'log' ? '건' : '%');
 /** 이벤트 값 표기 — 인증서는 '남은 N일 / 경고 M일'. */
 export function eventValueText(e) {
-  if (e.value == null) return '—';
+  if (e.value == null) return e.kind === 'datastore' ? '접근 불가' : '—';
   const u = valueUnit(e.kind);
   const v = Math.round(e.value * 10) / 10;
   if (e.kind === 'cert') return v < 0 ? `${-v}일 지남` : `${v}일 남음${e.threshold != null ? ` / 경고 ${e.threshold}일` : ''}`;

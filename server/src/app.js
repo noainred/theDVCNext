@@ -35,6 +35,7 @@ import { inventoryRouter } from './inventory/routes.js';
 import { sloRouter } from './slo/routes.js';
 import { baselinesRouter } from './baseline/baselines.js';
 import { vmsRouter } from './vms/routes.js';
+import { datastoresRouter } from './datastore/routes.js';
 import { bindKey } from './auth/secretBox.js';
 import { needsOtpEnrollment } from './auth/access.js';
 import { sealLegacyUrls } from './notify/notify.js';
@@ -135,6 +136,7 @@ export function createApp(db, { webDist = null, secureCookie = false, secretKey 
   app.use('/api', sloRouter(db));
   app.use('/api', baselinesRouter(db));
   app.use('/api', vmsRouter(db));
+  app.use('/api', datastoresRouter(db));
   app.use('/api', overviewRouter(db));
   app.use('/api', (_req, res) => res.status(404).json({ error: 'not_found' }));
 
