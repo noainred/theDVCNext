@@ -80,10 +80,10 @@ for (const c of CORPS) {
       }
     }
   }
-  // 서비스(합성) — 법인 관리자가 만든다. 첫 서비스는 핵심 등급.
+  // 서비스(합성) — 법인 관리자가 만든다. 첫 서비스는 핵심 등급·가용성 목표 99.9%, 둘째는 99%, 나머지는 목표 없음.
   const svcIds = {};
   for (const [si, key] of DEMO_SERVICES[CORPS.indexOf(c)].entries()) {
-    svcIds[key] = (await call(tok, 'POST', '/api/services', { corpId: corp.id, name: key.toUpperCase(), key, tier: si === 0 ? 1 : 2, owner: `${c.code} ${key.toUpperCase()} 운영팀`, vmPatterns: [`${lc}-*-${key}-*`], alertLevel: si === 0 ? 'bad' : 'off' })).id;
+    svcIds[key] = (await call(tok, 'POST', '/api/services', { corpId: corp.id, name: key.toUpperCase(), key, tier: si === 0 ? 1 : 2, owner: `${c.code} ${key.toUpperCase()} 운영팀`, vmPatterns: [`${lc}-*-${key}-*`], alertLevel: si === 0 ? 'bad' : 'off', sloTarget: si === 0 ? 99.9 : si === 1 ? 99 : null, sloDays: 30 })).id;
   }
   // 의존(합성) — SHOP 은 ERP 를, CRM 은 SHOP 을, MES 는 ERP 를 쓴다(있는 것끼리만).
   for (const [user, dep] of [['shop', 'erp'], ['crm', 'shop'], ['mes', 'erp']]) {
@@ -126,7 +126,8 @@ db.prepare('UPDATE host_maintenance SET since = ?').run(end - 5 * 86400000);
   for (const c of corps) {
     for (const sv of buildServices(db, [c], end).services) {
       const start = end - 7 * DAY;
-      const tailFrom = end - (3 + k) * 3600000;
+      // 지금 '문제' 는 합성 장애(마지막 40분, demoData.js)에서 온 것이라 그 길이만큼, '주의' 는 몇 시간째인 것으로.
+      const tailFrom = end - (sv.status === 'bad' ? 40 * 60000 : (3 + k) * 3600000);
       const episodes = [[1.3 + k * 0.7, 'warn', 70 + k * 15], [3.6 + k * 0.4, k % 2 ? 'bad' : 'warn', 35 + k * 5], [5.2, k % 3 ? 'warn' : 'bad', 25]]
         .map(([d, st, min]) => [start + d * DAY, st, min * 60000]).filter(([from]) => from < tailFrom - 3600000).sort((x, y) => x[0] - y[0]);
       let at = start;

@@ -3,6 +3,7 @@
 //   GET    /api/services/:id         상세(역할 · 실행 위치 · 저장소 · 살펴볼 것 · 직접 지정)
 //   GET    /api/services/:id/history?days=1|7|30  상태 기록(구간 · 상태별 시간 · 바뀐 때)
 //   GET    /api/services/names?corpId=  그 법인 서비스 이름만(쓰는 서비스 고르기용)
+//   GET    /api/services/slos?corpId=   가용성 목표를 정한 서비스만 — SLO 결과(SLO 화면용, 구성원 판정 없이 가볍게)
 //   POST   /api/services/preview     저장 전 미리보기 { corpId, id?, key?, vmPatterns } — 조회 권한만 있으면 된다(저장하지 않음)
 //   POST   /api/services · PATCH/DELETE /api/services/:id
 //   쓰기는 그 법인 관리자·운영자(canManageDevices — 장비 쓰기와 같은 범위, 중앙 역할만으로는 쓰기 없음). 볼 수 없는 법인 것은 404, 보기만 되면 403.
@@ -18,6 +19,7 @@ import {
   TIERS, KEY_RE, MAX_PATTERNS, MAX_PINS, MAX_DEPS, MAX_SERVICES_PER_CORP,
 } from './services.js';
 import { stripsFor, serviceHistory, ALERT_LEVELS } from './history.js';
+import { serviceSlos, sloTargetOf, sloDaysInput } from './slo.js';
 
 /** 이름 → 키 후보(영문 소문자·숫자·_ . -). 한글뿐이면 빈 문자열. 정규식 반복 없이 한 글자씩. */
 export function slugOf(name) {
@@ -118,6 +120,8 @@ export function serviceInput(b, cur) {
     pinNames: has('pinNames') ? pinNamesOf(b.pinNames) : null, // null = 그대로 둠
     dependsOn: has('dependsOn') ? depIdsOf(b.dependsOn) : null, // null = 그대로 둠
     alertLevel: has('alertLevel') ? alertLevelOf(b.alertLevel) : cur ? cur.alert_level || 'off' : 'off',
+    sloTarget: has('sloTarget') ? sloTargetOf(b.sloTarget, bad) : cur ? cur.slo_target ?? null : null,
+    sloDays: has('sloDays') ? sloDaysInput(b.sloDays, bad) : cur ? cur.slo_days || 30 : 30,
   };
 }
 
@@ -150,6 +154,8 @@ function serviceOr404(db, user, idRaw, writable = false) {
   return row;
 }
 
+const sloRow = (x) => ({ id: x.id, slo_target: x.sloTarget, slo_days: x.sloDays });
+
 export function serviceRouter(db) {
   const r = express.Router();
   r.use(requireAuth);
@@ -161,8 +167,9 @@ export function serviceRouter(db) {
     const deviceIds = new Set();
     for (const s of services) for (const role of s.roles) for (const d of role.devices) deviceIds.add(d.id);
     const strips = stripsFor(db, services.map((x) => x.id));
+    const slos = serviceSlos(db, services.map(sloRow));
     res.json({
-      services: services.map((x) => ({ ...summarize(x), strip: strips.get(x.id) })).sort(byBadness),
+      services: services.map((x) => ({ ...summarize(x), strip: strips.get(x.id), slo: slos.get(x.id) || null })).sort(byBadness),
       unassigned: suggestGroups(unassigned, corpCode),
       totals: { services: services.length, vms: totalVms, vmsAssigned: totalVms - unassigned.length, devices: deviceIds.size, bad: services.filter((s) => s.status === 'bad').length, warn: services.filter((s) => s.status === 'warn').length },
       writableCorps: corps.filter((c) => canManageDevices(req.user, c.id)).map((c) => ({ id: c.id, code: c.code })),
@@ -175,11 +182,23 @@ export function serviceRouter(db) {
     res.json({ services: db.prepare('SELECT id, key, name, tier FROM services WHERE corp_id = ? ORDER BY tier, name').all(corp.id).map((r) => ({ ...r })) });
   }));
 
+  r.get('/services/slos', wrap((req, res) => {
+    const corps = scopeCorps(db, req.user, req.query.corpId);
+    const code = new Map(corps.map((c) => [c.id, c.code]));
+    const rows = db.prepare(`SELECT id, corp_id, key, name, tier, slo_target, slo_days FROM services
+      WHERE slo_target IS NOT NULL AND corp_id IN (SELECT value FROM json_each(?)) ORDER BY corp_id, tier, name`).all(JSON.stringify(corps.map((c) => c.id)));
+    const slos = serviceSlos(db, rows);
+    res.json({
+      services: rows.map((r) => ({ id: r.id, corpId: r.corp_id, corpCode: code.get(r.corp_id) || '', key: r.key, name: r.name, tier: r.tier, tierText: TIERS[r.tier] || '', ...slos.get(r.id) })),
+    });
+  }));
+
   r.get('/services/:id(\\d+)', wrap((req, res) => {
     const row = serviceOr404(db, req.user, req.params.id);
     const corp = db.prepare('SELECT id, code, name FROM corporations WHERE id = ?').get(row.corp_id);
     const svc = buildServices(db, [corp], Date.now(), { onlyId: row.id }).services[0];
-    res.json({ service: svc, pins: pinsOf(db, row.id), canWrite: canManageDevices(req.user, row.corp_id), tiers: TIERS });
+    const slo = serviceSlos(db, [row], Date.now(), { daily: true }).get(row.id) || null;
+    res.json({ service: { ...svc, slo }, pins: pinsOf(db, row.id), canWrite: canManageDevices(req.user, row.corp_id), tiers: TIERS });
   }));
 
   r.get('/services/:id(\\d+)/history', wrap((req, res) => {
@@ -214,14 +233,14 @@ export function serviceRouter(db) {
     try {
       id = tx(db, () => {
         const t = now();
-        const newId = Number(db.prepare(`INSERT INTO services (corp_id, key, name, tier, owner, note, vm_patterns, alert_level, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-          .run(corp.id, x.key, x.name, x.tier, x.owner, x.note, JSON.stringify(x.patterns), x.alertLevel, req.user.id, t, t).lastInsertRowid);
+        const newId = Number(db.prepare(`INSERT INTO services (corp_id, key, name, tier, owner, note, vm_patterns, alert_level, slo_target, slo_days, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .run(corp.id, x.key, x.name, x.tier, x.owner, x.note, JSON.stringify(x.patterns), x.alertLevel, x.sloTarget, x.sloDays, req.user.id, t, t).lastInsertRowid);
         if (pins.length) savePins(db, newId, corp.id, pins);
         if (deps.length) saveDeps(db, newId, corp.id, deps);
         return newId;
       });
     } catch (e) { mapUnique(e, `이 법인에 key '${x.key}' 인 서비스가 이미 있습니다.`); }
-    audit(db, req.user, 'service.create', { corpId: corp.id, target: x.name, detail: { key: x.key, patterns: x.patterns, pins: pins.length, dependsOn: deps, alertLevel: x.alertLevel } });
+    audit(db, req.user, 'service.create', { corpId: corp.id, target: x.name, detail: { key: x.key, patterns: x.patterns, pins: pins.length, dependsOn: deps, alertLevel: x.alertLevel, ...(x.sloTarget !== null ? { sloTarget: x.sloTarget, sloDays: x.sloDays } : {}) } });
     res.status(201).json({ id });
   }));
 
@@ -232,15 +251,15 @@ export function serviceRouter(db) {
     const deps = x.dependsOn ? checkDeps(db, row.corp_id, row.id, x.dependsOn) : null;
     try {
       tx(db, () => {
-        db.prepare('UPDATE services SET key = ?, name = ?, tier = ?, owner = ?, note = ?, vm_patterns = ?, updated_at = ? WHERE id = ?')
-          .run(x.key, x.name, x.tier, x.owner, x.note, JSON.stringify(x.patterns), now(), row.id);
+        db.prepare('UPDATE services SET key = ?, name = ?, tier = ?, owner = ?, note = ?, vm_patterns = ?, slo_target = ?, slo_days = ?, updated_at = ? WHERE id = ?')
+          .run(x.key, x.name, x.tier, x.owner, x.note, JSON.stringify(x.patterns), x.sloTarget, x.sloDays, now(), row.id);
         // 알림 기준을 바꾸면 열린 알림은 조용히 닫고 다음 판정(5분 안)에서 새 기준으로 다시 본다 — '끔' 이 '복구' 로 보내지지 않게.
         if (x.alertLevel !== (row.alert_level || 'off')) db.prepare('UPDATE services SET alert_level = ?, alert_open_at = NULL WHERE id = ?').run(x.alertLevel, row.id);
         if (pins) savePins(db, row.id, row.corp_id, pins);
         if (deps) saveDeps(db, row.id, row.corp_id, deps);
       });
     } catch (e) { mapUnique(e, `이 법인에 key '${x.key}' 인 서비스가 이미 있습니다.`); }
-    audit(db, req.user, 'service.update', { corpId: row.corp_id, target: x.name, detail: { key: x.key, patterns: x.patterns, ...(pins ? { pins: pins.length } : {}), ...(deps ? { dependsOn: deps } : {}), ...(x.alertLevel !== (row.alert_level || 'off') ? { alertLevel: x.alertLevel } : {}) } });
+    audit(db, req.user, 'service.update', { corpId: row.corp_id, target: x.name, detail: { key: x.key, patterns: x.patterns, ...(pins ? { pins: pins.length } : {}), ...(deps ? { dependsOn: deps } : {}), ...(x.alertLevel !== (row.alert_level || 'off') ? { alertLevel: x.alertLevel } : {}), ...(x.sloTarget !== (row.slo_target ?? null) || x.sloDays !== (row.slo_days || 30) ? { sloTarget: x.sloTarget, sloDays: x.sloDays } : {}) } });
     res.json({ ok: true });
   }));
 

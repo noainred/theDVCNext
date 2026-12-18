@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { post, patch, del, label } from '../api.js';
 import { ErrorBox, Field } from '../components/ui.jsx';
 import { n0, pctText, useLoad, q, STATE_LABEL } from './computeShared.js';
+import { SloBadge, Budget, pctText as sloPct, burnText } from './SloPage.jsx';
 
 // 컴퓨팅 › 서비스 — 여러 종류의 서버(VM · 물리 서버 · 스토리지 …)를 업무 단위로 한 화면에.
 // 목록: 서비스 카드(구성원 칸 — VM 은 원, 물리 장비는 네모) · 서비스 미지정 VM 묶음('서비스로 만들기').
@@ -42,6 +43,14 @@ function Strip({ cells }) {
   );
 }
 
+const SLO_TONE = { breached: 'bad', at_risk: 'warn', ok: 'ok', no_data: 'none' };
+const budgetShort = (b) => (b == null ? '' : b < 0 ? ' · 예산 초과' : ` · 예산 ${Math.round(b * 100)}%`);
+/** 카드 한 줄 — 가용성 / 목표 · 남은 예산. 기록이 없으면 '기록 모으는 중'. */
+function SloLine({ slo }) {
+  const text = slo.status === 'no_data' ? `SLO ${slo.target}% · 기록 모으는 중` : `SLO ${sloPct(slo.availability)} / ${slo.target}%${budgetShort(slo.budgetRemaining)}`;
+  return <span className={`svc-slo t-${SLO_TONE[slo.status]}`} title={`최근 ${slo.days}일 가용성(정상·주의 = 가용) — 목표 ${slo.target}%`}><i aria-hidden="true" />{text}</span>;
+}
+
 function ServiceCard({ s, showCorp, onOpen }) {
   const others = s.insightCount - (s.topInsight && s.topInsight.level !== 'info' ? 1 : 0);
   return (
@@ -54,6 +63,7 @@ function ServiceCard({ s, showCorp, onOpen }) {
       </span>
       <Squares list={s.squares} more={s.moreSquares} />
       {s.strip && <Strip cells={s.strip} />}
+      {s.slo && <SloLine slo={s.slo} />}
       <span className="small muted">VM {n0(s.counts.vms)}{s.counts.devices > 0 && ` · 장비 ${s.counts.devices}`} · 호스트 {n0(s.counts.hosts)}{s.where.length > 0 && ` · ${s.where.join(' · ')}`}</span>
       <span className="small muted">켜진 VM vCPU {n0(s.resources.vcpuOn)} · 메모리 {n0(s.resources.memGbOn)}GB</span>
       {s.topInsight
@@ -232,6 +242,7 @@ function ServiceForm({ initial, writable, onCancel, onSaved }) {
   const [f, setF] = useState({
     corpId: initial.corpId, name: initial.name || '', key: initial.key || '', tier: initial.tier || 2, owner: initial.owner || '', note: initial.note || '',
     patterns: (initial.patterns || []).join('\n'), pins: (initial.pinNames || []).join('\n'), deps: initial.dependsOn || [], alertLevel: initial.alertLevel || 'off',
+    sloTarget: initial.sloTarget == null ? '' : String(initial.sloTarget), sloDays: initial.sloDays || 30,
   });
   const [names] = useLoad(`/api/services/names?corpId=${f.corpId}`);
   const depChoices = (names?.services || []).filter((x) => x.id !== initial.id);
@@ -254,7 +265,7 @@ function ServiceForm({ initial, writable, onCancel, onSaved }) {
   const save = async (e) => {
     e.preventDefault();
     setBusy(true); setErr(null);
-    const body = { name: f.name, key: f.key.trim(), tier: Number(f.tier), owner: f.owner, note: f.note, vmPatterns: lines(f.patterns), pinNames: lines(f.pins), dependsOn: names ? f.deps.filter((id) => depChoices.some((x) => x.id === id)) : undefined, alertLevel: f.alertLevel }; // 목록을 못 읽었으면 보내지 않음(그대로 둠)
+    const body = { name: f.name, key: f.key.trim(), tier: Number(f.tier), owner: f.owner, note: f.note, vmPatterns: lines(f.patterns), pinNames: lines(f.pins), dependsOn: names ? f.deps.filter((id) => depChoices.some((x) => x.id === id)) : undefined, alertLevel: f.alertLevel, sloTarget: f.sloTarget.trim() === '' ? null : f.sloTarget.trim(), sloDays: Number(f.sloDays) }; // 쓰는 서비스: 목록을 못 읽었으면 보내지 않음(그대로 둠)
     try {
       if (editing) { await patch(`/api/services/${initial.id}`, body); onSaved(initial.id); } else { const r = await post('/api/services', { ...body, corpId: f.corpId }); onSaved(r.id); }
     } catch (x) { setErr(x); setBusy(false); }
@@ -272,6 +283,8 @@ function ServiceForm({ initial, writable, onCancel, onSaved }) {
         <Field label="등급"><select value={f.tier} onChange={set('tier')}>{TIER_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
         <Field label="담당"><input value={f.owner} onChange={set('owner')} maxLength={60} placeholder="예: ERP 운영팀" /></Field>
         <Field label="알림 (종류 '서비스 상태' 채널로)"><select value={f.alertLevel} onChange={set('alertLevel')}>{ALERT_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
+        <Field label="가용성 목표 % (비우면 없음)"><input value={f.sloTarget} onChange={set('sloTarget')} inputMode="decimal" placeholder="예: 99.9" /></Field>
+        <Field label="목표 기간"><select value={f.sloDays} onChange={set('sloDays')}>{[7, 14, 30].map((v) => <option key={v} value={v}>최근 {v}일</option>)}</select></Field>
       </div>
       <div className="svc-form-2">
         <Field label="VM 이름 패턴 (줄마다 하나, * 는 아무 글자)"><textarea rows={3} value={f.patterns} onChange={set('patterns')} placeholder="kr-*-erp-*" /></Field>
@@ -316,6 +329,31 @@ const HIST_DAYS = [[1, '1일'], [7, '7일'], [30, '30일']];
 const pctOf = (ms, total) => (total ? Math.round((ms / total) * 1000) / 10 : 0);
 const hm = (ms) => { const m = Math.round(ms / 60000); return m < 60 ? `${m}분` : m < 1440 ? `${Math.floor(m / 60)}시간${m % 60 ? ` ${m % 60}분` : ''}` : `${Math.floor(m / 1440)}일 ${Math.floor((m % 1440) / 60)}시간`; };
 const when = (ms, days) => new Date(ms).toLocaleString('ko-KR', days > 1 ? { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit' });
+
+const minText = (m) => (m >= 120 ? `${Math.round(m / 6) / 10}시간` : `${m}분`);
+/** 가용성 목표 — 가용성 · 오류 예산(분) · 소진 속도 · 일별 칸. 계산은 서버(service/slo.js)가 상태 기록으로 한다. */
+function SloBox({ slo }) {
+  const tone = (x) => (x.availability == null ? 'none' : x.availability < slo.target ? 'bad' : 'good');
+  return (
+    <div className="svc-hist svc-slobox">
+      <div className="svc-hist-h">
+        <b>가용성 목표 {slo.target}%</b><span className="muted small">최근 {slo.days}일</span><SloBadge s={slo.status} />
+        {slo.coverage < 0.95 && <span className="muted small" title="기간 중 상태 기록이 있는 시간 — 기록이 짧으면 가용성이 쉽게 출렁입니다">기록 {Math.round(slo.coverage * 100)}%만 있음</span>}
+      </div>
+      <div className="svc-slo-kpis">
+        <div><span className="muted small">가용성</span><b>{sloPct(slo.availability)}</b></div>
+        <div><span className="muted small">오류 예산</span><Budget b={slo.budgetRemaining} />{slo.minutes > 0 && <span className="muted small">허용 {minText(slo.allowedMinutes)} 중 {minText(slo.badMinutes)} 씀</span>}</div>
+        <div><span className="muted small">소진 속도</span><b>{burnText(slo.burn1h)} <span className="muted small">1시간</span> · {burnText(slo.burn6h)} <span className="muted small">6시간</span></b></div>
+      </div>
+      {slo.daily && (
+        <div className="daystrip" role="img" aria-label={`일별 가용성 ${slo.daily.length}일 — 목표 미만 ${slo.daily.filter((x) => tone(x) === 'bad').length}일`}>
+          {slo.daily.map((x) => <span key={x.day} className={`day ${tone(x)}`} title={`${x.day} · ${x.availability == null ? '기록 없음' : `${x.availability}%`}`} />)}
+        </div>
+      )}
+      <p className="muted small" style={{ margin: 0 }}>정상·주의 = 가용, 문제 = 불가, 기록 없는 시간은 빼고 셉니다. 소진 속도 1× 는 기간 끝에 예산을 딱 다 쓰는 속도입니다. 점검 시간의 ‘문제’ 도 셉니다.</p>
+    </div>
+  );
+}
 
 /** 상태 기록 — 기간 띠(구간 너비 = 시간) · 상태별 비율 · 바뀐 때 목록. 판정은 5분마다라 바뀐 시각은 ±5분. */
 function StatusHistory({ id }) {
@@ -386,7 +424,7 @@ function ServiceDetail({ id, onBack }) {
     <>
       <button type="button" className="link-btn" onClick={onBack}>← 서비스 목록</button>
       {editing && (
-        <ServiceForm initial={{ id: s.id, corpId: s.corpId, name: s.name, key: s.key, tier: s.tier, owner: s.owner, note: s.note, patterns: s.patterns, pinNames: d.pins.filter((p) => p.present).map((p) => p.name), dependsOn: (s.dependsOn || []).map((x) => x.id), alertLevel: s.alertLevel }}
+        <ServiceForm initial={{ id: s.id, corpId: s.corpId, name: s.name, key: s.key, tier: s.tier, owner: s.owner, note: s.note, patterns: s.patterns, pinNames: d.pins.filter((p) => p.present).map((p) => p.name), dependsOn: (s.dependsOn || []).map((x) => x.id), alertLevel: s.alertLevel, sloTarget: s.sloTarget, sloDays: s.sloDays }}
           writable={[]} onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); reload(); }} />
       )}
       <section className="card svc-detail">
@@ -418,6 +456,7 @@ function ServiceDetail({ id, onBack }) {
         )}
         {s.insights.map((x, i) => <div key={i} className={`svc-insight l-${x.level}`}><span className="svc-ins-tag">{x.level === 'bad' ? '문제' : x.level === 'warn' ? '주의' : '참고'}</span><span>{x.text}</span></div>)}
         {!s.insights.length && <div className="svc-insight l-ok"><span className="svc-ins-tag">정상</span><span>쏠림·장애·저장소 모두 이상 없습니다.</span></div>}
+        {s.slo ? <SloBox slo={s.slo} /> : d.canWrite && <p className="muted small" style={{ margin: '0 0 8px' }}>가용성 목표가 없습니다 — ‘고치기’ 에서 정하면 상태 기록으로 오류 예산을 셉니다.</p>}
         <StatusHistory id={s.id} />
         {focus && <div className="svc-focus small">밝게 보는 중: <b>{focus.kind === 'host' ? s.hosts.find((h) => h.key === focus.key)?.name : s.datastores.find((x) => x.focusKey === focus.key)?.name}</b> <button type="button" className="link-btn" onClick={() => setFocus(null)}>모두 보기</button></div>}
         <div className="svc-lanes">

@@ -31,6 +31,7 @@ import { listMaintHosts } from '../hostmaint/hostmaint.js';
 import { listVcAlarms } from '../vcalarm/alarms.js';
 import { getAlerting } from '../settings.js';
 import { buildServices, summarize, byBadness } from '../service/services.js';
+import { serviceSlos } from '../service/slo.js';
 
 const SHOW = 200;
 const HW_BAD = new Set(['warning', 'critical']);
@@ -228,6 +229,15 @@ function askSlos(db, corps, at) {
       rows.push({ ...r, sloId: s.id, sloName: s.name, target: s.target, windowDays: s.window_days, corpCode: c.code, corpName: c.name });
     }
   }
+  // 서비스 SLO(가용성 목표를 정한 서비스) — 같은 표에 '서비스 이름' 으로
+  const corpOf = new Map(corps.map((c) => [c.id, c]));
+  const svc = db.prepare('SELECT id, corp_id, name, slo_target, slo_days FROM services WHERE slo_target IS NOT NULL AND corp_id IN (SELECT value FROM json_each(?))')
+    .all(JSON.stringify(corps.map((c) => c.id)));
+  const res = serviceSlos(db, svc, at);
+  for (const x of svc) {
+    const r = res.get(x.id);
+    rows.push({ ...r, kind: 'service', sloId: `s${x.id}`, sloName: `서비스 ${x.name}`, href: `#/compute/services?svc=${x.id}`, windowDays: r.days, corpId: x.corp_id, corpCode: corpOf.get(x.corp_id).code, corpName: corpOf.get(x.corp_id).name });
+  }
   return rows.sort((a, b) => SLO_ORDER[a.status] - SLO_ORDER[b.status] || (a.budgetRemaining ?? 9) - (b.budgetRemaining ?? 9));
 }
 
@@ -335,7 +345,7 @@ export function answer(db, user, q, at = Date.now()) {
   else if (p.topic === 'lifecycle') rows = askLifecycle(db, p, corps, at, q);
   else if (p.topic === 'changes') rows = askChanges(db, p, corps, at);
   else if (p.topic === 'baselines') rows = belowRows(db, corps, deviceFilter(p));
-  else if (p.topic === 'slos') rows = askSlos(db, corps, at);
+  else if (p.topic === 'slos') rows = askSlos(db, corps, at).filter((r) => !p.sloService || r.kind === 'service');
   else if (p.topic === 'storage') rows = askStorage(db, p, corps, at);
   else if (p.topic === 'ports') rows = askPorts(db, p, corps, at);
   else if (p.topic === 'checks') rows = askChecks(db, p, corps, at);

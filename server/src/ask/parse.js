@@ -30,8 +30,9 @@ const STATES = [
   [/임계\s*(?:치\s*)?(?:초과|넘)|(?<![a-z])breach(?:ing)?(?![a-z])/, 'breaching', '임계 초과'],
   [/정상(?!\s*범위)|(?<![a-z])(?:up|healthy)(?![a-z])/, 'up', '정상'],
 ];
+const SLO_WORDS = /(?<![a-z])slos?(?![a-z])|가용성\s*목표|오류\s*예산|에러\s*버짓/;
 const TOPICS = [
-  [/(?<![a-z])slos?(?![a-z])|가용성\s*목표|오류\s*예산|에러\s*버짓/, 'slos', 'SLO'],
+  [SLO_WORDS, 'slos', 'SLO'],
   [/인증서|(?<![a-z])(?:certs?|certificates?|tls|ssl)(?![a-z])/, 'certs', 'TLS 인증서'],
   [/보증|워런티|단종|지원\s*종료|수명\s*주기|(?<![a-z])(?:warranty|eol|end\s*of\s*life|lifecycle)(?![a-z])/, 'lifecycle', '보증·EOL'],
   [/버전\s*기준(?:\s*(?:미달|미만|이하))?|기준\s*(?:버전\s*)?(?:미달|미만|이하|안\s*맞)|패치\s*(?:안\s*된|미적용|누락|안\s*한|필요)|(?:펌웨어|bios|바이오스|빌드)\s*(?:가\s*)?(?:낮은|오래된|구버전)|구버전|(?<![a-z])baselines?(?![a-z])/, 'baselines', '버전 기준 미달'],
@@ -107,7 +108,7 @@ function kstMidnight(t) { return Math.floor((t + KST) / DAY) * DAY - KST; }
  */
 export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now()) {
   let q = ` ${String(qRaw || '').slice(0, MAX_LEN).toLowerCase().replace(/[?？!.,，、]/g, ' ').replace(/\s+/g, ' ').trim()} `;
-  const out = { topic: null, vmFlag: null, vmPower: null, infraMode: null, haOff: false, maintLong: false, alarmStatus: null, alarmUnacked: false, svcStatus: null, count: false, corpIds: [], dcIds: [], types: [], states: [], conds: [], top: null, tags: [], since: null, until: null, open: false, interpretation: [], unknown: [] };
+  const out = { topic: null, vmFlag: null, vmPower: null, infraMode: null, haOff: false, maintLong: false, alarmStatus: null, alarmUnacked: false, svcStatus: null, sloService: false, count: false, corpIds: [], dcIds: [], types: [], states: [], conds: [], top: null, tags: [], since: null, until: null, open: false, interpretation: [], unknown: [] };
   const say = (k, v) => out.interpretation.push({ k, v });
   const cut = (re) => { q = q.replace(re, ' '); };
 
@@ -144,7 +145,12 @@ export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now(
   if (/몇\s*(?:대|개|건|곳)|개수|갯수|숫자|how\s*many|count|총\s*몇|얼마나\s*(?:많|있)/.test(q)) { out.count = true; cut(/몇\s*(?:대|개|건|곳)|개수|갯수|숫자|how\s*many|count|총\s*몇|얼마나\s*(?:많|있)/g); }
   if (/열린|열려|진행\s*중|미해결|해결\s*안|(?<![a-z])open(?![a-z])|아직/.test(q)) { out.open = true; say('상태', '열린 것만'); cut(/열린|열려\s*있는|열려|진행\s*중인?|미해결|해결\s*안\s*된|(?<![a-z])open(?![a-z])|아직/g); }
 
-  if (SV_TOPIC.test(q) && !VM_TOPIC.test(q)) {
+  // '서비스 SLO'·'서비스 오류 예산' 은 SLO 주제(서비스 것만)로 — 서비스 주제보다 먼저.
+  if (SV_TOPIC.test(q) && SLO_WORDS.test(q)) {
+    out.topic = 'slos'; out.sloService = true; say('대상', '서비스 SLO');
+    cut(new RegExp(SV_TOPIC.source, 'g')); cut(new RegExp(SLO_WORDS.source, 'g'));
+  }
+  if (!out.topic && SV_TOPIC.test(q) && !VM_TOPIC.test(q)) {
     out.topic = 'services'; say('대상', '서비스');
     cut(new RegExp(SV_TOPIC.source, 'g'));
     for (const [re, st, label] of SV_STATUS) if (!out.svcStatus && re.test(q)) { out.svcStatus = st; say('상태', label); cut(new RegExp(re.source, 'g')); }
