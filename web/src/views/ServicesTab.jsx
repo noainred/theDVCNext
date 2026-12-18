@@ -652,6 +652,73 @@ function StatusHistory({ id }) {
 
 // 서비스 상세 보기 — 구성(기본: 구성원·실행 위치·저장소) · 가용성(SLO·상태 기록·점검) · 자원(크기 추이·사용률) · 변경(VM)
 export const SVC_VIEWS = [['map', '구성'], ['avail', '가용성'], ['res', '자원'], ['chg', '변경']];
+// 호스트 열 머리 — 첫 DNS 낱말의 끝 두 조각(kr-icn1-esx-01 → esx-01). 전체 이름은 title 로.
+const shortHost = (n) => { const first = String(n).split('.')[0]; const p = first.split('-'); return p.length > 2 ? p.slice(-2).join('-') : first; };
+/**
+ * 배치 — 역할(행) × 호스트(열, 클러스터별 묶음). 한 칸에 그 역할 VM 이 그 호스트에 몇 대 있는지 점으로.
+ * 같은 역할이 한 호스트에 몰린 칸(서버 판정 hosts[].concentrated)은 주황 테두리, 장애 호스트 열은 붉게. 호스트 머리를 누르면 아래 목록에서 그 위 구성원만 밝게.
+ */
+function Placement({ s, focus, onPick }) {
+  const vmRoles = s.roles.filter((r) => r.kind === 'vm' && r.vms.length);
+  if (!vmRoles.length || !s.hosts.length) return null;
+  const groups = [];
+  const gi = new Map();
+  for (const h of s.hosts) {
+    const g = `${h.vcenterId}|${h.cluster || ''}`;
+    if (!gi.has(g)) { gi.set(g, groups.length); groups.push({ key: g, name: h.cluster || '클러스터 밖', vcenter: h.vcenter, hosts: [] }); }
+    groups[gi.get(g)].hosts.push(h);
+  }
+  for (const g of groups) g.hosts.sort((a, b) => a.name.localeCompare(b.name));
+  const cols = groups.flatMap((g) => g.hosts);
+  const known = new Set(cols.map((h) => h.key));
+  const cell = new Map();
+  let unplaced = 0;
+  for (const r of vmRoles) {
+    for (const v of r.vms) {
+      const hk = `${v.vcenterId}|${v.host}`;
+      if (!known.has(hk)) { unplaced += 1; continue; }
+      const k = `${r.label}|${hk}`;
+      if (!cell.has(k)) cell.set(k, []);
+      cell.get(k).push(v);
+    }
+  }
+  const devices = s.roles.filter((r) => r.kind !== 'vm').reduce((a, r) => a + r.devices.length, 0);
+  const isOn = (h) => focus?.kind === 'host' && focus.key === h.key;
+  return (
+    <div className="svc-place">
+      <h4>배치 <span className="muted">— 역할 × 호스트. 점 하나 = VM 한 대, 주황 테두리 = 같은 역할이 한 호스트에 몰림. 호스트를 누르면 아래에서 그 위 구성원만 밝게</span></h4>
+      <div className="svc-place-scroll">
+        <div className="svc-place-grid" style={{ gridTemplateColumns: `minmax(80px, 120px) repeat(${cols.length}, minmax(56px, 1fr))` }}>
+          <div />
+          {groups.map((g) => <div key={g.key} className="svc-pl-group" style={{ gridColumn: `span ${g.hosts.length}` }} title={`${g.vcenter} › ${g.name}`}>{g.name}</div>)}
+          <div />
+          {cols.map((h) => (
+            <button key={h.key} type="button" className={`svc-pl-host t-${h.tone} ${isOn(h) ? 'on' : ''}`} aria-pressed={isOn(h)} onClick={() => onPick('host', h.key)}
+              title={`${h.name} · ${h.cluster || '클러스터 밖'}${h.state !== 'up' ? ` · ${STATE_LABEL[h.state] || h.state}` : ''}${h.maint ? ' · 유지보수' : ''}${h.cpu !== null ? ` · CPU ${Math.round(h.cpu)}%` : ''} · 이 서비스 VM ${h.count}대`}>
+              <span>{shortHost(h.name)}</span>{(h.state === 'down' || h.state === 'stale' || h.maint) && <small>{h.maint ? '유지보수' : STATE_LABEL[h.state]}</small>}
+            </button>
+          ))}
+          {vmRoles.map((r) => (
+            <React.Fragment key={r.label}>
+              <div className="svc-pl-role" title={`${r.label} — VM ${r.vms.length}대`}><b>{r.label}</b><span className="muted">{r.vms.length}</span></div>
+              {cols.map((h) => {
+                const vms = cell.get(`${r.label}|${h.key}`) || [];
+                const hot = vms.some((v) => h.concentrated.includes(v.role));
+                return (
+                  <div key={h.key} className={`svc-pl-cell ${hot ? 'hot' : ''} ${isOn(h) ? 'on' : ''} ${h.tone === 'bad' ? 'down' : ''}`} title={hot ? `${shortHost(h.name)} 에 같은 역할 VM 이 몰려 있습니다` : undefined}>
+                    {vms.map((v) => <a key={v.key} href={`#/compute/vm?vc=${v.vcenterId}&key=${encodeURIComponent(v.key)}`} className={`svc-pl-vm t-${v.tone}`} title={`${v.name}${v.power !== 'on' ? ' · 꺼짐' : ''}`} aria-label={v.name} />)}
+                  </div>
+                );
+              })}
+            </React.Fragment>
+          ))}
+        </div>
+      </div>
+      {(devices > 0 || unplaced > 0) && <p className="muted small" style={{ margin: '4px 0 0' }}>{[devices > 0 && `물리 장비 ${devices}대는 호스트가 없어 아래 목록에만 있습니다`, unplaced > 0 && `호스트를 모르는 VM ${unplaced}대는 빠졌습니다`].filter(Boolean).join(' · ')}.</p>}
+    </div>
+  );
+}
+
 function ServiceDetail({ id, view, onView, onBack }) {
   const sub = SVC_VIEWS.some(([k]) => k === view) ? view : 'map';
   const [d, err, reload] = useLoad(`/api/services/${id}`);
@@ -744,6 +811,7 @@ function ServiceDetail({ id, view, onView, onBack }) {
         {sub === 'chg' && (d.changes ? <ChangesBox c={d.changes} /> : <p className="muted small">VM 변경 기록이 없습니다(VM 목록을 두 번 이상 받아야 비교합니다).</p>)}
         {sub === 'map' && d.spread?.length > 0 && <SpreadBox plans={d.spread} corpId={s.corpId} />}
         {sub === 'map' && focus && <div className="svc-focus small">밝게 보는 중: <b>{focus.kind === 'host' ? s.hosts.find((h) => h.key === focus.key)?.name : s.datastores.find((x) => x.focusKey === focus.key)?.name}</b> <button type="button" className="link-btn" onClick={() => setFocus(null)}>모두 보기</button></div>}
+        {sub === 'map' && <Placement s={s} focus={focus} onPick={pick} />}
         {sub === 'map' && <div className="svc-lanes">
           <div className="svc-lane">
             <h4>구성원 {n0(memberCount)} <span className="muted">— 역할별</span></h4>
