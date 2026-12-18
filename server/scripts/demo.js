@@ -9,6 +9,8 @@ import { createApp } from '../src/app.js';
 import { ensureInitialAdmin } from '../src/bootstrap.js';
 import { refreshInsights } from '../src/insight/insights.js';
 import { demoDevices, demoVms, DEMO_SERVICES } from './demoData.js';
+import { buildServices } from '../src/service/services.js';
+import { reasonOf } from '../src/service/history.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dbFile = process.env.DB_FILE || path.resolve(here, '../data/dvc.db');
@@ -110,6 +112,30 @@ for (const a of agents) {
 }
 // 유지보수 모드 호스트(합성) — 5일 전부터였던 것으로 돌려 '오래됨' 을 바로 볼 수 있게(보고로는 하루 전까지만 거슬러 갈 수 있다).
 db.prepare('UPDATE host_maintenance SET since = ?').run(end - 5 * 86400000);
+// 서비스 상태 기록 지난 7일(합성) — 상태 띠를 바로 볼 수 있게. 대부분 정상에 서비스마다 주의·문제 몇 번, 마지막 몇 시간은 지금 판정 그대로.
+//   지난 구간의 사유는 '데모 합성 기록' 으로 적어 실제 판정과 섞이지 않게 한다. 그 뒤는 서버가 5분마다 이어 적는다.
+{
+  const ins = db.prepare('INSERT INTO service_status_seg (service_id, corp_id, status, start_at, end_at, reason) VALUES (?, ?, ?, ?, ?, ?)');
+  const corps = db.prepare('SELECT id, code, name FROM corporations ORDER BY id').all();
+  let k = 0;
+  for (const c of corps) {
+    for (const sv of buildServices(db, [c], end).services) {
+      const start = end - 7 * DAY;
+      const tailFrom = end - (3 + k) * 3600000;
+      const episodes = [[1.3 + k * 0.7, 'warn', 70 + k * 15], [3.6 + k * 0.4, k % 2 ? 'bad' : 'warn', 35 + k * 5], [5.2, k % 3 ? 'warn' : 'bad', 25]]
+        .map(([d, st, min]) => [start + d * DAY, st, min * 60000]).filter(([from]) => from < tailFrom - 3600000).sort((x, y) => x[0] - y[0]);
+      let at = start;
+      for (const [from, st, len] of episodes) {
+        ins.run(sv.id, c.id, 'ok', at, from, null);
+        ins.run(sv.id, c.id, st, from, from + len, '데모 합성 기록');
+        at = from + len;
+      }
+      if (sv.status === 'ok') ins.run(sv.id, c.id, 'ok', at, end, null);
+      else { ins.run(sv.id, c.id, 'ok', at, tailFrom, null); ins.run(sv.id, c.id, sv.status, tailFrom, end, reasonOf(sv)); }
+      k += 1;
+    }
+  }
+}
 // 실시간 보고(npm run demo:live)가 쓸 엣지 토큰 — DB 옆, 소유자만 읽기
 fs.writeFileSync(`${dbFile}.demo-agents.json`, JSON.stringify(agents), { mode: 0o600 });
 await refreshInsights(db);

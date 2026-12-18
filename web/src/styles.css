@@ -466,3 +466,21 @@ a.svc-mem:hover { border-color: #98a2b3; text-decoration: none; }
 .svc-sugg-row code { flex: 1 1 auto; min-width: 0; } .svc-sugg-n { flex: none; white-space: nowrap; } .svc-sugg-row .small-btn { flex: none; margin-left: auto; }
 .inc-svcs { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; } .inc-svcs a.badge:hover { text-decoration: none; filter: brightness(.96); }
 a.badge { text-decoration: none; } a.badge:hover { filter: brightness(.95); }
+
+/* 서비스 상태 기록 — 띠(카드 24시간 48칸)·기간 띠(상세) */
+.svc-strip { display: grid; grid-template-columns: repeat(48, minmax(0, 1fr)); gap: 1px; height: 6px; }
+.svc-strip i, .svc-hist-bar i, .svc-hist-pct i { display: block; border-radius: 1px; }
+.h-ok { background: #75e0a7; } .h-warn { background: #f79009; } .h-bad { background: #d92d20; } .h-none { background: #eaecf0; }
+.h-text-ok { color: #067647; } .h-text-warn { color: #b54708; } .h-text-bad { color: #b42318; }
+.svc-hist { border: 1px solid #eaecf0; border-radius: 8px; padding: 10px 12px; margin: 4px 0 12px; }
+.svc-hist-h { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.svc-hist-pct { display: flex; gap: 4px 12px; flex-wrap: wrap; color: #475467; }
+.svc-hist-pct span { display: inline-flex; align-items: center; gap: 4px; }
+.svc-hist-pct i { width: 10px; height: 10px; }
+.svc-hist-bar { position: relative; height: 18px; background: #eaecf0; border-radius: 4px; overflow: hidden; }
+.svc-hist-bar i { position: absolute; top: 0; bottom: 0; border-radius: 0; box-shadow: inset -1px 0 0 #fff; }
+.svc-hist-axis { display: flex; justify-content: space-between; margin-top: 3px; }
+.svc-hist-list { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 3px; }
+.svc-hist-list li { display: grid; grid-template-columns: 9.5em 9em minmax(0, 1fr); gap: 8px; align-items: baseline; }
+.svc-hist-why { color: #475467; overflow-wrap: anywhere; min-width: 0; }
+@media (max-width: 760px) { .svc-hist-list li { grid-template-columns: 1fr; gap: 0; padding-bottom: 4px; border-bottom: 1px solid #f2f4f7; } }

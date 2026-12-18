@@ -29,6 +29,19 @@ function Squares({ list, more }) {
   );
 }
 
+const HIST_TEXT = { ok: '정상', warn: '주의', bad: '문제', none: '기록 없음' };
+/** 지난 24시간 상태 띠(칸 = 30분, 칸 안 가장 나쁜 상태). 기록이 하나도 없으면 그리지 않는다(새 서비스 — 5분 안에 생김). */
+function Strip({ cells }) {
+  if (!cells.some(Boolean)) return null;
+  const bad = cells.filter((c) => c === 'bad').length;
+  const warn = cells.filter((c) => c === 'warn').length;
+  return (
+    <span className="svc-strip" role="img" aria-label={`지난 24시간 — 문제 칸 ${bad} · 주의 칸 ${warn}`} title={`지난 24시간(칸 = 30분, 그 30분 중 가장 나쁜 상태) — 문제 ${bad}칸 · 주의 ${warn}칸`}>
+      {cells.map((c, i) => <i key={i} className={`h-${c || 'none'}`} />)}
+    </span>
+  );
+}
+
 function ServiceCard({ s, showCorp, onOpen }) {
   const others = s.insightCount - (s.topInsight && s.topInsight.level !== 'info' ? 1 : 0);
   return (
@@ -40,6 +53,7 @@ function ServiceCard({ s, showCorp, onOpen }) {
         <span className={`svc-tier t${s.tier}`}>{s.tierText}</span>
       </span>
       <Squares list={s.squares} more={s.moreSquares} />
+      {s.strip && <Strip cells={s.strip} />}
       <span className="small muted">VM {n0(s.counts.vms)}{s.counts.devices > 0 && ` · 장비 ${s.counts.devices}`} · 호스트 {n0(s.counts.hosts)}{s.where.length > 0 && ` · ${s.where.join(' · ')}`}</span>
       <span className="small muted">켜진 VM vCPU {n0(s.resources.vcpuOn)} · 메모리 {n0(s.resources.memGbOn)}GB</span>
       {s.topInsight
@@ -184,6 +198,54 @@ function ServiceForm({ initial, writable, onCancel, onSaved }) {
 
 const memberSub = (v) => `${v.host || '호스트 모름'}${v.power !== 'on' ? ' · 꺼짐' : ''}`;
 
+const HIST_DAYS = [[1, '1일'], [7, '7일'], [30, '30일']];
+const pctOf = (ms, total) => (total ? Math.round((ms / total) * 1000) / 10 : 0);
+const hm = (ms) => { const m = Math.round(ms / 60000); return m < 60 ? `${m}분` : m < 1440 ? `${Math.floor(m / 60)}시간${m % 60 ? ` ${m % 60}분` : ''}` : `${Math.floor(m / 1440)}일 ${Math.floor((m % 1440) / 60)}시간`; };
+const when = (ms, days) => new Date(ms).toLocaleString('ko-KR', days > 1 ? { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit' });
+
+/** 상태 기록 — 기간 띠(구간 너비 = 시간) · 상태별 비율 · 바뀐 때 목록. 판정은 5분마다라 바뀐 시각은 ±5분. */
+function StatusHistory({ id }) {
+  const [days, setDays] = useState(1);
+  const [all, setAll] = useState(false);
+  const [d, err] = useLoad(`/api/services/${id}/history?days=${days}`);
+  const span = d ? d.until - d.since : 0;
+  const shown = d ? (all ? d.changes : d.changes.slice(0, 6)) : [];
+  return (
+    <div className="svc-hist">
+      <div className="svc-hist-h">
+        <b>상태 기록</b>
+        <span className="seg" role="group" aria-label="기간">{HIST_DAYS.map(([k, l]) => <button key={k} type="button" className={days === k ? 'on' : ''} onClick={() => { setDays(k); setAll(false); }}>{l}</button>)}</span>
+        {d && <span className="svc-hist-pct small">{['ok', 'warn', 'bad', 'none'].filter((k) => d.ms[k] > 0 && (k !== 'none' || pctOf(d.ms[k], span) >= 0.1)).map((k) => <span key={k}><i className={`h-${k}`} aria-hidden="true" />{HIST_TEXT[k]} {pctOf(d.ms[k], span) || '<0.1'}%</span>)}</span>}
+      </div>
+      <ErrorBox error={err} />
+      {d && (
+        <>
+          <div className="svc-hist-bar" role="img" aria-label={`지난 ${days}일 — 정상 ${pctOf(d.ms.ok, span)}% · 주의 ${pctOf(d.ms.warn, span)}% · 문제 ${pctOf(d.ms.bad, span)}% · 기록 없음 ${pctOf(d.ms.none, span)}%`}>
+            {d.segments.filter((g) => g.to > g.from).map((g, i) => (
+              <i key={i} className={`h-${g.status}`} style={{ left: `${((g.from - d.since) / span) * 100}%`, width: `${Math.max(0.25, ((g.to - g.from) / span) * 100)}%` }}
+                title={`${HIST_TEXT[g.status]} · ${when(g.from, days)} ~ ${when(g.to, days)} (${hm(g.to - g.from)})${g.reason ? `\n${g.reason}` : ''}`} />
+            ))}
+          </div>
+          <div className="svc-hist-axis small muted"><span>{when(d.since, days)}</span><span>{when(d.since + span / 2, days)}</span><span>지금</span></div>
+          {d.changes.length > 0 ? (
+            <ul className="svc-hist-list small">
+              {shown.map((c, i) => (
+                <li key={i}>
+                  <span className="muted">{when(c.at, 7)}</span>
+                  <span>{c.prev ? <span className="muted">{HIST_TEXT[c.prev]} → </span> : <span className="muted">기록 시작 → </span>}<b className={`h-text-${c.status}`}>{HIST_TEXT[c.status]}</b></span>
+                  <span className="svc-hist-why">{c.reason || ''}</span>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="muted small" style={{ margin: '4px 0 0' }}>이 기간에 바뀐 적이 없습니다.</p>}
+          {d.changes.length > 6 && <button type="button" className="link-btn small" onClick={() => setAll(!all)}>{all ? '접기' : `바뀐 때 ${d.changes.length}${d.moreChanges ? '+' : ''}개 모두 보기`}</button>}
+          <p className="muted small" style={{ margin: '4px 0 0' }}>5분마다 판정해 적습니다 — 바뀐 시각은 앞 판정과의 사이(±5분)이고, 포탈이 판정하지 못한 동안은 '기록 없음' 입니다. 30일 보관.</p>
+        </>
+      )}
+    </div>
+  );
+}
+
 function ServiceDetail({ id, onBack }) {
   const [d, err, reload] = useLoad(`/api/services/${id}`);
   const [focus, setFocus] = useState(null); // { kind: 'host'|'ds', key }
@@ -235,6 +297,7 @@ function ServiceDetail({ id, onBack }) {
         </div>
         {s.insights.map((x, i) => <div key={i} className={`svc-insight l-${x.level}`}><span className="svc-ins-tag">{x.level === 'bad' ? '문제' : x.level === 'warn' ? '주의' : '참고'}</span><span>{x.text}</span></div>)}
         {!s.insights.length && <div className="svc-insight l-ok"><span className="svc-ins-tag">정상</span><span>쏠림·장애·저장소 모두 이상 없습니다.</span></div>}
+        <StatusHistory id={s.id} />
         {focus && <div className="svc-focus small">밝게 보는 중: <b>{focus.kind === 'host' ? s.hosts.find((h) => h.key === focus.key)?.name : s.datastores.find((x) => x.focusKey === focus.key)?.name}</b> <button type="button" className="link-btn" onClick={() => setFocus(null)}>모두 보기</button></div>}
         <div className="svc-lanes">
           <div className="svc-lane">
