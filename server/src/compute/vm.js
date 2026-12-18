@@ -68,7 +68,7 @@ export function vmDetail(db, vc, key, at = Date.now()) {
     sameHost: !!r.host_name && v.vcenter_id === vc.id && v.host_name === r.host_name,
   }));
   const together = siblings.filter((x) => x.sameHost && x.power === 'on');
-  if (r.power === 'on' && together.length) add('bad', `같은 역할 VM ${together.map((x) => x.name).slice(0, 3).join(', ')}${together.length > 3 ? ` 외 ${together.length - 3}대` : ''} 가 같은 호스트 ${r.host_name} 에 켜져 있습니다 — 호스트가 멈추면 함께 멈춥니다(DRS 반선호도 규칙 권장).`);
+  if (r.power === 'on' && together.length) checks.push({ level: 'bad', spread: true, text: `같은 역할 VM ${together.map((x) => x.name).slice(0, 3).join(', ')}${together.length > 3 ? ` 외 ${together.length - 3}대` : ''} 가 같은 호스트 ${r.host_name} 에 켜져 있습니다 — 호스트가 멈추면 함께 멈춥니다(DRS 반선호도 규칙 권장).` });
 
   if (r.status === 'red') add('bad', 'vCenter 경보 빨강.');
   else if (r.status === 'yellow') add('warn', 'vCenter 경보 노랑.');
