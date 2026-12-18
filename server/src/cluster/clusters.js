@@ -20,6 +20,8 @@ const str = (v, n) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) 
 const bool = (v) => (typeof v === 'boolean' ? v : null);
 const amount = (v) => { const n = numOrNull(v); return n === null || n < 0 || n > 1e9 ? null : Math.round(n); };
 const r1 = (v) => Math.round(v * 10) / 10;
+// 물리 코어 수(엣지 0.8.0 부터) — 정수 1~4096 만, 그 밖은 모름(null).
+const coreCount = (v) => { const n = numOrNull(v); return n !== null && Number.isInteger(n) && n >= 1 && n <= 4096 ? n : null; };
 export const clusterN1Pct = (thresholds) => (thresholds?.clusterN1 == null ? DEFAULT_CLUSTER_N1 : thresholds.clusterN1);
 
 /** 한 자원(용량 키·사용량 키)의 지금 사용률과 한 대 장애 시 사용률. 판단할 수 없으면 null. */
@@ -65,6 +67,7 @@ export function sanitizeClusters(list) {
       if (!h || typeof h !== 'object' || Array.isArray(h) || !str(h.name, 200)) continue;
       hosts.push({
         name: str(h.name, 200), connection: str(h.connection, 32) || 'unknown', maintenance: h.maintenance === true,
+        cores: coreCount(h.cores),
         cpuTotal: amount(h.cpuTotal), cpuUsed: amount(h.cpuUsed), memTotalMb: amount(h.memTotalMb), memUsedMb: amount(h.memUsedMb),
       });
       if (hosts.length >= MAX_HOSTS) break;
@@ -88,6 +91,64 @@ export function clusterDetail(c) {
   return `호스트 1대 장애 시 메모리 ${c.over.slice(0, 4).map((x) => `${x.name} ${x.memN1}%`).join(' · ')}${c.over.length > 4 ? ` 외 ${c.over.length - 4}` : ''}`;
 }
 
+// 과할당(참고 기준 — 워크로드마다 다르다, 추정): vCPU:pCPU 4:1 넘으면, 켜진 VM 메모리가 물리 메모리의 100% 넘으면 '많음'.
+export const VCPU_RATIO_WARN = 4;
+export const VRAM_PCT_WARN = 100;
+
+/**
+ * 클러스터 과할당 — 켜진 VM 의 vCPU·메모리 합 ÷ 일하는 호스트(연결됨·유지보수 아님)의 물리 코어·메모리 합.
+ *   hosts: 클러스터 호스트(코어 포함) · load: Map(호스트 이름 → { vcpu, vramMb, vms, unknown }) · hasVms: 그 vCenter 의 VM 목록을 받은 적이 있는가.
+ *   VM 은 클러스터의 모든 호스트(유지보수·끊김 포함 — vCenter 가 그 호스트에 켜져 있다고 본 VM)에서 센다.
+ *   일하는 호스트 중 코어(메모리)를 못 읽은 것이 있거나, 켜진 VM 중 vCPU(메모리)를 못 읽은 것이 있으면 그 비율은 판단하지 않는다(null — 부분 합 금지).
+ *   1대 장애 시 = 같은 VM 합 ÷ (용량 합 − 가장 큰 호스트 용량), 일하는 호스트 2대 이상일 때만.
+ */
+export function overcommitOf(hosts, load, hasVms) {
+  if (!hasVms) return { known: false, reason: 'VM 목록 없음' };
+  const active = hosts.filter((h) => h.connection === 'connected' && !h.maintenance);
+  let vcpu = 0; let vramMb = 0; let vms = 0; let unknownCpu = 0; let unknownMem = 0;
+  for (const h of hosts) {
+    const l = load.get(h.name);
+    if (!l) continue;
+    vcpu += l.vcpu; vramMb += l.vramMb; vms += l.vms; unknownCpu += l.unknownCpu; unknownMem += l.unknownMem;
+  }
+  const ratio = (num, caps) => {
+    if (!active.length || caps.some((x) => !(x > 0))) return { now: null, n1: null };
+    const total = caps.reduce((a, x) => a + x, 0);
+    const left = total - Math.max(...caps);
+    return { now: num / total, n1: caps.length >= 2 && left > 0 ? num / left : null };
+  };
+  const cpu = unknownCpu ? { now: null, n1: null } : ratio(vcpu, active.map((h) => h.cores));
+  const mem = unknownMem ? { now: null, n1: null } : ratio(vramMb, active.map((h) => h.memTotalMb));
+  const r2 = (v) => (v === null ? null : Math.round(v * 100) / 100);
+  const pct = (v) => (v === null ? null : r1(v * 100));
+  const out = {
+    known: true, vmsOn: vms, vcpu, vramGb: Math.round(vramMb / 1024), pcores: active.every((h) => h.cores > 0) ? active.reduce((a, h) => a + h.cores, 0) : null,
+    vcpuRatio: r2(cpu.now), vcpuRatioN1: r2(cpu.n1), vramPct: pct(mem.now), vramPctN1: pct(mem.n1), unknownCpu, unknownMem,
+  };
+  out.high = (out.vcpuRatio !== null && out.vcpuRatio > VCPU_RATIO_WARN) || (out.vramPct !== null && out.vramPct > VRAM_PCT_WARN);
+  return out;
+}
+
+/** vCenter 들의 켜진 VM 을 호스트별로 — Map(vcenterId → Map(호스트 이름 → 합)), 그리고 VM 목록을 받은 vCenter 집합. */
+export function vmLoad(db, vcenterIds) {
+  const ids = JSON.stringify([...new Set(vcenterIds)]);
+  const by = new Map();
+  for (const r of db.prepare(`SELECT vcenter_id, host_name, SUM(COALESCE(cpu, 0)) AS vcpu, SUM(COALESCE(mem_mb, 0)) AS mem, COUNT(*) AS n,
+      SUM(cpu IS NULL) AS ucpu, SUM(mem_mb IS NULL) AS umem FROM vms WHERE power = 'on' AND host_name IS NOT NULL AND vcenter_id IN (SELECT value FROM json_each(?)) GROUP BY vcenter_id, host_name`).all(ids)) {
+    if (!by.has(r.vcenter_id)) by.set(r.vcenter_id, new Map());
+    by.get(r.vcenter_id).set(r.host_name, { vcpu: r.vcpu, vramMb: r.mem, vms: r.n, unknownCpu: r.ucpu, unknownMem: r.umem });
+  }
+  const synced = new Set(db.prepare('SELECT vcenter_id FROM vm_sync WHERE vcenter_id IN (SELECT value FROM json_each(?))').all(ids).map((r) => r.vcenter_id));
+  return { by, synced };
+}
+
+/** 클러스터 행들(hosts_json 포함)에 과할당을 붙인다. */
+function withOvercommit(db, rows) {
+  if (!rows.length) return rows;
+  const { by, synced } = vmLoad(db, rows.map((r) => r.vcenter_id));
+  return rows.map((r) => ({ r, oc: overcommitOf(JSON.parse(r.hosts_json), by.get(r.vcenter_id) || new Map(), synced.has(r.vcenter_id)) }));
+}
+
 /** 보고 반영용 기록기 — 호출 쪽 트랜잭션 안에서. vCenter 하나의 클러스터 목록을 통째 바꾼다. */
 export function clusterWriter(db, corpId) {
   const del = db.prepare('DELETE FROM clusters WHERE vcenter_id = ?');
@@ -104,17 +165,18 @@ export function clusterWriter(db, corpId) {
 
 const ORDER = "CASE c.status WHEN 'over' THEN 0 WHEN 'tight' THEN 1 WHEN 'single' THEN 2 WHEN 'unknown' THEN 3 ELSE 4 END, MAX(COALESCE(c.mem_n1, 0), COALESCE(c.cpu_n1, 0)) DESC, c.name";
 const nb = (v) => (v === null ? null : v === 1);
-const clOut = (r, withHosts) => ({
+const clOut = (r, withHosts, overcommit = null) => ({
   vcenterId: r.vcenter_id, key: r.cl_key, name: r.name, ha: nb(r.ha), admission: nb(r.admission), drs: nb(r.drs), drsMode: r.drs_mode,
   hostCount: r.host_count, activeCount: r.active_count, cpuPct: r.cpu_pct, cpuN1: r.cpu_n1, memPct: r.mem_pct, memN1: r.mem_n1, status: r.status, updatedAt: r.updated_at,
   corpId: r.corp_id, corpCode: r.corp_code, vcenterName: r.vcenter_name, datacenterCode: r.dc_code,
   ...(withHosts ? { hosts: JSON.parse(r.hosts_json) } : {}),
+  overcommit,
 });
+const outAll = (db, rows, withHosts) => withOvercommit(db, rows).map(({ r, oc }) => clOut(r, withHosts, oc));
 
 /** vCenter 하나의 클러스터(나쁜 순, 호스트 포함). 호스트 이름이 같은 법인의 ESXi 장비와 맞으면 deviceId 를 붙인다(장비 상세로 가는 링크). */
 export function vcenterClusters(db, vcenterId) {
-  const rows = db.prepare(`SELECT c.*, v.name AS vcenter_name FROM clusters c JOIN devices v ON v.id = c.vcenter_id WHERE c.vcenter_id = ? ORDER BY ${ORDER}`)
-    .all(vcenterId).map((r) => clOut(r, true));
+  const rows = outAll(db, db.prepare(`SELECT c.*, v.name AS vcenter_name FROM clusters c JOIN devices v ON v.id = c.vcenter_id WHERE c.vcenter_id = ? ORDER BY ${ORDER}`).all(vcenterId), true);
   if (!rows.length) return rows;
   const names = [...new Set(rows.flatMap((c) => c.hosts.map((h) => h.name)))];
   const ids = new Map(db.prepare("SELECT id, name FROM devices WHERE corp_id = ? AND type = 'esxi_host' AND name IN (SELECT value FROM json_each(?))")
@@ -125,10 +187,11 @@ export function vcenterClusters(db, vcenterId) {
 
 /** ESXi 장비가 속한 클러스터(같은 법인, 호스트 이름으로 찾음 — 은퇴한 vCenter 제외). 없으면 []. */
 export function hostClusters(db, corpId, hostName) {
-  return db.prepare(`SELECT c.*, v.name AS vcenter_name, k.code AS corp_code, d.code AS dc_code FROM clusters c JOIN devices v ON v.id = c.vcenter_id
+  const rows = db.prepare(`SELECT c.*, v.name AS vcenter_name, k.code AS corp_code, d.code AS dc_code FROM clusters c JOIN devices v ON v.id = c.vcenter_id
     JOIN corporations k ON k.id = c.corp_id LEFT JOIN datacenters d ON d.id = v.datacenter_id
     WHERE c.corp_id = ? AND v.status != 'retired' AND EXISTS (SELECT 1 FROM json_each(c.hosts_json) j WHERE json_extract(j.value, '$.name') = ?) ORDER BY ${ORDER}`)
-    .all(corpId, hostName).map((r) => clOut(r, false));
+    .all(corpId, hostName);
+  return outAll(db, rows, false);
 }
 
 /**
@@ -149,7 +212,6 @@ export function listClusters(db, corpIds, { status = null, haOff = false, datace
   if (datacenterIds.length) { w.push('v.datacenter_id IN (SELECT value FROM json_each(?))'); a.push(JSON.stringify(datacenterIds)); }
   if (name) { w.push("(instr(lower(c.name), ?) > 0 OR instr(lower(v.name), ?) > 0)"); a.push(name.toLowerCase(), name.toLowerCase()); }
   const matched = db.prepare(`SELECT COUNT(*) AS n ${FROM} WHERE ${w.join(' AND ')}`).get(...a).n;
-  const rows = db.prepare(`SELECT c.*, v.name AS vcenter_name, k.code AS corp_code, d.code AS dc_code ${FROM} WHERE ${w.join(' AND ')} ORDER BY ${ORDER} LIMIT ?`)
-    .all(...a, limit).map((r) => clOut(r, false));
+  const rows = outAll(db, db.prepare(`SELECT c.*, v.name AS vcenter_name, k.code AS corp_code, d.code AS dc_code ${FROM} WHERE ${w.join(' AND ')} ORDER BY ${ORDER} LIMIT ?`).all(...a, limit), false);
   return { summary, matched, rows };
 }

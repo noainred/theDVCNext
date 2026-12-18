@@ -80,6 +80,9 @@ CENTRAL_URL=https://dvc.example.com AGENT_TOKEN=dvce_xxx node edge/agent.js
 - **유지보수 모드**(엣지 0.7.0): ESXi 호스트 장비 보고에 `vcMaintenance`(vCenter `runtime.inMaintenanceMode`, 참/거짓)를 싣습니다. 못 읽은 호스트는 싣지 않습니다.
   중앙은 유지보수 모드인 동안 그 호스트의 알림을 보내지 않고(설정으로 끔), 오래 유지보수 모드인 호스트를 용량 화면에 보입니다. 따로 켤 설정은 없습니다.
 
+- **클러스터 과할당**(엣지 0.8.0): 클러스터 호스트마다 물리 코어 수(`summary.hardware.numCpuCores`)를 `cores` 로 함께 싣습니다. 중앙은 VM 목록의 켜진 VM vCPU·메모리와
+  맞춰 vCPU:pCPU 와 메모리 할당률을 계산합니다. 따로 켤 설정은 없습니다(0.7.0 이하 엣지는 코어가 없어 vCPU 비율이 '—').
+
 vCenter 에 없는 장비는 관리 주소 TCP 도달 여부로 판단합니다. 그 밖의 지표는 `METRICS_FILE` 로 넘길 수 있습니다.
 
 ## 서버 하드웨어 수집(Redfish)

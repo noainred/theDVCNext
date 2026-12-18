@@ -31,7 +31,7 @@ function clustersOf(name, seed, vi, names, at) {
   const wobble = (k) => (rnd(seed * 31 + vi * 7 + k + Math.floor(at / STEP)) - 0.5) * 0.02;
   const memF = seed === 0 && vi === 0 ? 0.8 : seed === 1 && vi === 0 ? 0.7 : 0.55;
   const host = (h, j, cores, mhz, memMb, f, maint = false) => ({
-    name: h, connection: 'connected', maintenance: maint, cpuTotal: cores * mhz, cpuUsed: maint ? 0 : Math.round(cores * mhz * (0.42 + wobble(j + 50))),
+    name: h, connection: 'connected', maintenance: maint, cores, cpuTotal: cores * mhz, cpuUsed: maint ? 0 : Math.round(cores * mhz * (0.42 + wobble(j + 50))),
     memTotalMb: memMb, memUsedMb: maint ? 0 : Math.round(memMb * (f + wobble(j))),
   });
   return [
