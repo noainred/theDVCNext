@@ -46,29 +46,37 @@ export function storageOut(row, at) {
   };
 }
 
+/** 법인 스토리지 용량 — 장비별 + 합계(오래된 값·못 읽은 값은 합계에 넣지 않고 따로 센다). policies 는 그 법인 감시 정책. */
+export function corpStorage(db, corpId, at, policies) {
+  const resolve = monitoringFor(policies);
+  const rows = db.prepare(
+    `SELECT s.*, d.name, d.type, d.tags, dc.code AS dc_code, h.health AS hw_health
+       FROM device_storage s JOIN devices d ON d.id = s.device_id JOIN datacenters dc ON dc.id = d.datacenter_id
+       LEFT JOIN device_hardware h ON h.device_id = s.device_id
+      WHERE s.corp_id = ? AND d.status != 'retired' ORDER BY d.name`,
+  ).all(corpId);
+  const total = { usedBytes: 0, totalBytes: 0, counted: 0, excluded: 0, over: 0 };
+  const items = rows.map((row) => {
+    const s = storageOut(row, at);
+    const diskThreshold = resolve(colToTags(row.tags)).thresholds.disk ?? null;
+    if (s && !s.stale && s.usedBytes !== null && s.totalBytes !== null) {
+      total.usedBytes += s.usedBytes; total.totalBytes += s.totalBytes; total.counted += 1;
+      if (diskThreshold !== null && s.usedPct !== null && s.usedPct >= diskThreshold) total.over += 1;
+    } else total.excluded += 1;
+    return { deviceId: row.device_id, name: row.name, type: row.type, dc: row.dc_code, health: HEALTH.has(row.hw_health) ? row.hw_health : null, diskThreshold, ...(s || { error: '저장값을 읽지 못함' }) };
+  });
+  items.sort((a, b) => (b.usedPct ?? -1) - (a.usedPct ?? -1) || a.name.localeCompare(b.name));
+  return { total: { ...total, usedPct: total.counted ? pct(total.usedBytes, total.totalBytes) : null }, items };
+}
+
 export function storageRouter(db) {
   const r = express.Router();
   r.use(requireAuth);
 
-  /** 법인 스토리지 용량 — 장비별 + 합계(오래된 값·못 읽은 값은 합계에 넣지 않고 따로 센다). */
+  /** 법인 스토리지 용량. */
   r.get('/corps/:corpId/storage', wrap((req, res) => {
     const c = readCorpOr404(db, req.user, req.params.corpId);
-    const at = now();
-    const rows = db.prepare(
-      `SELECT s.*, d.name, d.type, d.tags, dc.code AS dc_code, h.health AS hw_health
-         FROM device_storage s JOIN devices d ON d.id = s.device_id JOIN datacenters dc ON dc.id = d.datacenter_id
-         LEFT JOIN device_hardware h ON h.device_id = s.device_id
-        WHERE s.corp_id = ? AND d.status != 'retired' ORDER BY d.name`,
-    ).all(c.id);
-    const resolve = monitoringFor(policiesForCorp(db, c.id));
-    const total = { usedBytes: 0, totalBytes: 0, counted: 0, excluded: 0 };
-    const items = rows.map((row) => {
-      const s = storageOut(row, at);
-      if (s && !s.stale && s.usedBytes !== null && s.totalBytes !== null) { total.usedBytes += s.usedBytes; total.totalBytes += s.totalBytes; total.counted += 1; } else total.excluded += 1;
-      return { deviceId: row.device_id, name: row.name, type: row.type, dc: row.dc_code, health: HEALTH.has(row.hw_health) ? row.hw_health : null, diskThreshold: resolve(colToTags(row.tags)).thresholds.disk ?? null, ...(s || { error: '저장값을 읽지 못함' }) };
-    });
-    items.sort((a, b) => (b.usedPct ?? -1) - (a.usedPct ?? -1) || a.name.localeCompare(b.name));
-    res.json({ total: { ...total, usedPct: total.counted ? pct(total.usedBytes, total.totalBytes) : null }, items });
+    res.json(corpStorage(db, c.id, now(), policiesForCorp(db, c.id)));
   }));
 
   return r;

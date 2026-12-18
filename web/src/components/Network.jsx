@@ -67,3 +67,18 @@ export function CorpNetwork({ corp }) {
     </Card>
   );
 }
+
+/** 질문 결과 — 여러 법인의 스위치. */
+export function PortRows({ rows }) {
+  return (
+    <Table rows={rows} rowKey={(r) => `${r.corpId}-${r.deviceId}`} limit={50} empty="조건에 맞는 스위치가 없습니다." columns={[
+      { key: 'corpCode', title: '법인' },
+      { key: 'name', title: '장비', render: (r) => <a href={`#/corps/${r.corpId}/devices/${r.deviceId}`}>{r.name}</a> },
+      { key: 'health', title: '환경', sort: (r) => ({ critical: 0, warning: 1, ok: 2 })[r.health], render: (r) => <Hb h={r.health} /> },
+      { key: 'errDisabled', title: 'err-disabled', sort: (r) => r.ports?.errDisabled ?? null, render: (r) => (r.ports?.errDisabled ? <b className="bad-text">{r.ports.errDisabled} — {r.errDisabled.slice(0, 3).join(', ')}</b> : n(r.ports?.errDisabled)) },
+      { key: 'errorsDelta', title: '오류 증가', render: (r) => (r.errorsDelta == null ? '—' : `+${r.errorsDelta}`) },
+      { key: 'ports', title: '포트', nosort: true, render: (r) => portsText(r.ports) },
+      { key: 'observedAt', title: '수집', render: (r) => <span className={r.stale ? 'warn-fact' : ''} title={fmtTime(r.observedAt)}>{ago(r.observedAt)}</span> },
+    ]} />
+  );
+}

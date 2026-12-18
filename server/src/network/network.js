@@ -33,29 +33,36 @@ export function networkOut(row, at) {
   return { ...d, observedAt: row.observed_at, stale: at - row.observed_at > STALE_MS };
 }
 
+/** 법인 스위치 포트 현황 — err-disabled·오류 증가 많은 순. */
+export function corpNetwork(db, corpId, at) {
+  const rows = db.prepare(
+    `SELECT n.*, d.name, d.type, dc.code AS dc_code, h.health AS hw_health, s.cpu, s.memory
+       FROM device_network n JOIN devices d ON d.id = n.device_id JOIN datacenters dc ON dc.id = d.datacenter_id
+       LEFT JOIN device_hardware h ON h.device_id = n.device_id LEFT JOIN device_status s ON s.device_id = n.device_id
+      WHERE n.corp_id = ? AND d.status != 'retired'`,
+  ).all(corpId);
+  const total = { up: 0, down: 0, adminDown: 0, errDisabled: 0, switches: rows.length, stale: 0, errorsDelta: null };
+  const items = rows.map((row) => {
+    const n = networkOut(row, at);
+    if (!n || n.stale) total.stale += 1;
+    else {
+      if (n.ports) for (const k of ['up', 'down', 'adminDown', 'errDisabled']) total[k] += n.ports[k] || 0;
+      if (n.errorsDelta != null) total.errorsDelta = (total.errorsDelta || 0) + n.errorsDelta;
+    }
+    return { deviceId: row.device_id, name: row.name, type: row.type, dc: row.dc_code, health: row.hw_health ?? null, cpu: row.cpu, memory: row.memory, ...(n || { error: '저장값을 읽지 못함' }) };
+  });
+  items.sort((a, b) => (b.ports?.errDisabled || 0) - (a.ports?.errDisabled || 0) || (b.errorsDelta || 0) - (a.errorsDelta || 0) || a.name.localeCompare(b.name));
+  return { total, items };
+}
+
 export function networkRouter(db) {
   const r = express.Router();
   r.use(requireAuth);
 
-  /** 법인 스위치 포트 현황 — err-disabled·오류 증가 많은 순. */
+  /** 법인 스위치 포트 현황. */
   r.get('/corps/:corpId/network', wrap((req, res) => {
     const c = readCorpOr404(db, req.user, req.params.corpId);
-    const at = now();
-    const rows = db.prepare(
-      `SELECT n.*, d.name, d.type, dc.code AS dc_code, h.health AS hw_health, s.cpu, s.memory
-         FROM device_network n JOIN devices d ON d.id = n.device_id JOIN datacenters dc ON dc.id = d.datacenter_id
-         LEFT JOIN device_hardware h ON h.device_id = n.device_id LEFT JOIN device_status s ON s.device_id = n.device_id
-        WHERE n.corp_id = ? AND d.status != 'retired'`,
-    ).all(c.id);
-    const total = { up: 0, down: 0, adminDown: 0, errDisabled: 0, switches: rows.length, stale: 0 };
-    const items = rows.map((row) => {
-      const n = networkOut(row, at);
-      if (!n || n.stale) total.stale += 1;
-      else if (n.ports) for (const k of ['up', 'down', 'adminDown', 'errDisabled']) total[k] += n.ports[k] || 0;
-      return { deviceId: row.device_id, name: row.name, type: row.type, dc: row.dc_code, health: row.hw_health ?? null, cpu: row.cpu, memory: row.memory, ...(n || { error: '저장값을 읽지 못함' }) };
-    });
-    items.sort((a, b) => (b.ports?.errDisabled || 0) - (a.ports?.errDisabled || 0) || (b.errorsDelta || 0) - (a.errorsDelta || 0) || a.name.localeCompare(b.name));
-    res.json({ total, items });
+    res.json(corpNetwork(db, c.id, now()));
   }));
 
   return r;

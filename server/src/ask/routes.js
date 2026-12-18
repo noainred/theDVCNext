@@ -18,6 +18,8 @@ import { tlsOut, certState } from '../cert/tls.js';
 import { DEFAULT_CERT_DAYS } from '../edge/events.js';
 import { CONFIG_FIELDS } from '../inventory/inventory.js';
 import { evaluateSlo } from '../slo/slo.js';
+import { corpStorage } from '../storage/storage.js';
+import { corpNetwork } from '../network/network.js';
 import { parseQuestion, MAX_LEN } from './parse.js';
 
 const SHOW = 200;
@@ -111,6 +113,38 @@ function askCerts(db, p, corps, at) {
   return rows.sort((a, b) => (a.daysLeft ?? 1e9) - (b.daysLeft ?? 1e9) || a.name.localeCompare(b.name));
 }
 
+/** 스토리지 용량 — 사용률 높은 순. 법인 화면과 같은 corpStorage 로 만든다. */
+function askStorage(db, p, corps, at) {
+  const match = deviceFilter(p);
+  const rows = [];
+  for (const c of corps) {
+    const dcOf = new Map(db.prepare('SELECT id, datacenter_id, tags FROM devices WHERE corp_id = ?').all(c.id).map((d) => [d.id, d]));
+    for (const x of corpStorage(db, c.id, at, policiesForCorp(db, c.id)).items) {
+      const d = dcOf.get(x.deviceId);
+      if (!match({ datacenterId: d?.datacenter_id, type: x.type, name: x.name, tags: colToTags(d?.tags) })) continue;
+      rows.push({ corpId: c.id, corpCode: c.code, ...x, pools: undefined, poolCount: x.pools?.length ?? null });
+    }
+  }
+  return rows.sort((a, b) => (b.usedPct ?? -1) - (a.usedPct ?? -1));
+}
+
+/** 스위치 포트 — 기본은 err-disabled·오류 증가·환경 이상이 있는 스위치만, '정상' 을 물으면 전부. */
+function askPorts(db, p, corps, at) {
+  const match = deviceFilter(p);
+  const rows = [];
+  for (const c of corps) {
+    const dcOf = new Map(db.prepare('SELECT id, datacenter_id, tags FROM devices WHERE corp_id = ?').all(c.id).map((d) => [d.id, d]));
+    for (const x of corpNetwork(db, c.id, at).items) {
+      const d = dcOf.get(x.deviceId);
+      if (!match({ datacenterId: d?.datacenter_id, type: x.type, name: x.name, tags: colToTags(d?.tags) })) continue;
+      const problem = (x.ports?.errDisabled || 0) > 0 || (x.errorsDelta || 0) > 0 || x.health === 'warning' || x.health === 'critical';
+      if (!p.states.includes('up') && !problem) continue;
+      rows.push({ corpId: c.id, corpCode: c.code, ...x });
+    }
+  }
+  return rows;
+}
+
 /** 구성 변경 — 기간을 말하지 않으면 최근 7일. */
 function askChanges(db, p, corps, at) {
   const match = deviceFilter(p);
@@ -195,8 +229,8 @@ export function josa(word, a, b) {
   return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? a : b;
 }
 
-const NOUN = { devices: '장비', violations: '정책 위반 장비', events: '이벤트', incidents: '사건', anomalies: '평소와 다른 지표', forecasts: '용량 예측', certs: '인증서', changes: '구성 변경', slos: 'SLO 결과' };
-const UNIT = { devices: '대', violations: '대', events: '건', incidents: '건', anomalies: '건', forecasts: '건', certs: '건', changes: '건', slos: '건' };
+const NOUN = { devices: '장비', violations: '정책 위반 장비', events: '이벤트', incidents: '사건', anomalies: '평소와 다른 지표', forecasts: '용량 예측', certs: '인증서', changes: '구성 변경', slos: 'SLO 결과', storage: '스토리지', ports: '스위치' };
+const UNIT = { devices: '대', violations: '대', events: '건', incidents: '건', anomalies: '건', forecasts: '건', certs: '건', changes: '건', slos: '건', storage: '대', ports: '대' };
 
 export function answer(db, user, q, at = Date.now()) {
   const scope = scopeOf(db, user);
@@ -214,6 +248,8 @@ export function answer(db, user, q, at = Date.now()) {
   else if (p.topic === 'certs') rows = askCerts(db, p, corps, at);
   else if (p.topic === 'changes') rows = askChanges(db, p, corps, at);
   else if (p.topic === 'slos') rows = askSlos(db, corps, at);
+  else if (p.topic === 'storage') rows = askStorage(db, p, corps, at);
+  else if (p.topic === 'ports') rows = askPorts(db, p, corps, at);
   else rows = askInsights(db, p, corpIds, p.topic);
   const total = rows.length;
   const noun = NOUN[p.topic];
