@@ -136,5 +136,15 @@ test('가상화 화면·물리 서버·볼 것·요약 수·아침 요약·주�
     const lc = w.corporations[0].compute.lifecycle;
     assert.deepEqual([lc.sensorKnown, lc.sensorBad, lc.sensorIssues, w.totals.hostsSensorIssues], [2, 1, 1, 1]);
     assert.ok(w.corporations[0].highlights.some((h) => h.tone === 'bad' && /vCenter 하드웨어 센서가 노랑·빨강인 ESXi 호스트 1대\(빨강 1대\)/.test(h.text)));
+    // 질문(#178) — '센서 위험 호스트'·종류(전원·팬)·수준·이름 조각·범위. '전원·메모리' 를 지표·장비 상태로 읽지 않는다
+    const ask = async (tk, qq) => (await t.call(tk, 'POST', '/api/ask', { q: qq })).body;
+    let a = await ask(tok.krview, '센서 위험 호스트');
+    assert.deepEqual([a.topic, a.total, a.sensorLevel, a.sensorType, a.sensorKnown, a.unknown, a.text], ['sensors', 1, 'red', null, 2, [], '하드웨어 센서가 걸린 ESXi 호스트 1대를 찾았습니다.']);
+    assert.deepEqual(a.rows.map((r) => [r.name, r.tone, r.red, r.yellow, r.items.map((x) => [x.state, x.kind]), r.corpCode]), [['esx-b', 'bad', 1, 0, [['red', '전원']], 'KR']]);
+    a = await ask(tok.krview, '전원 센서 이상 ESXi 몇 대?');
+    assert.deepEqual([a.topic, a.count, a.total, a.sensorType, a.unknown], ['sensors', true, 1, 'power', []]);
+    assert.deepEqual([(await ask(tok.krview, '팬 센서 경고')).total, (await ask(tok.krview, '센서 경고 호스트')).total, (await ask(tok.krview, '메모리 센서')).total], [0, 0, 0]);
+    assert.equal((await ask(tok.krview, '센서 이상 호스트 esx-a')).total, 0);
+    assert.equal((await ask(tok.usadmin, '센서 위험 호스트')).total, 0);
   } finally { await t.close(); }
 });

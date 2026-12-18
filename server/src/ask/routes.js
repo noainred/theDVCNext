@@ -39,6 +39,7 @@ import { headroomView } from '../capacity/headroom.js';
 import { refreshPlan } from '../compute/refresh.js';
 import { nicList } from '../hostnet/nics.js';
 import { pathList } from '../hoststor/paths.js';
+import { sensorList } from '../hosthw/sensors.js';
 import { driftList } from '../hostnet/portgroups.js';
 import { rightsizeView } from '../capacity/rightsize.js';
 import { listVmChanges, KINDS as VM_CHANGE_KINDS } from '../vms/changes.js';
@@ -339,8 +340,8 @@ export function josa(word, a, b) {
   return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? a : b;
 }
 
-export const NOUN = { devices: '장비', violations: '정책 위반 장비', events: '이벤트', incidents: '사건', anomalies: '평소와 다른 지표', forecasts: '용량 예측', certs: '인증서', lifecycle: '보증·EOL 장비', changes: '구성 변경', baselines: '버전 기준 미달', slos: 'SLO 결과', storage: '스토리지', ports: '스위치', checks: '서비스 점검', vms: '가상 머신', datastores: '데이터스토어', clusters: '클러스터', maint: '유지보수 모드 호스트', vcalarms: 'vCenter 경보', services: '서비스', reclaim: '여유 호스트가 있는 클러스터', vmchanges: 'VM 변경', rightsize: '크기를 맞출 VM', headroom: 'VM 을 놓을 수 있는 클러스터', hostsec: '보안 구성이 걸린 ESXi 호스트', appliance: 'vCenter 어플라이언스', refresh: '교체 대상 물리 서버', nics: '업링크가 걸린 ESXi 호스트', storpaths: '스토리지 경로가 걸린 ESXi 호스트', netdrift: '호스트끼리 다른 네트워크 구성' };
-export const UNIT = { devices: '대', violations: '대', events: '건', incidents: '건', anomalies: '건', forecasts: '건', certs: '건', lifecycle: '대', changes: '건', baselines: '건', slos: '건', storage: '대', ports: '대', checks: '개', vms: '대', datastores: '곳', clusters: '곳', maint: '대', vcalarms: '건', services: '개', reclaim: '곳', vmchanges: '건', rightsize: '대', headroom: '곳', hostsec: '대', appliance: '곳', refresh: '대', nics: '대', storpaths: '대', netdrift: '건' };
+export const NOUN = { devices: '장비', violations: '정책 위반 장비', events: '이벤트', incidents: '사건', anomalies: '평소와 다른 지표', forecasts: '용량 예측', certs: '인증서', lifecycle: '보증·EOL 장비', changes: '구성 변경', baselines: '버전 기준 미달', slos: 'SLO 결과', storage: '스토리지', ports: '스위치', checks: '서비스 점검', vms: '가상 머신', datastores: '데이터스토어', clusters: '클러스터', maint: '유지보수 모드 호스트', vcalarms: 'vCenter 경보', services: '서비스', reclaim: '여유 호스트가 있는 클러스터', vmchanges: 'VM 변경', rightsize: '크기를 맞출 VM', headroom: 'VM 을 놓을 수 있는 클러스터', hostsec: '보안 구성이 걸린 ESXi 호스트', appliance: 'vCenter 어플라이언스', refresh: '교체 대상 물리 서버', nics: '업링크가 걸린 ESXi 호스트', storpaths: '스토리지 경로가 걸린 ESXi 호스트', sensors: '하드웨어 센서가 걸린 ESXi 호스트', netdrift: '호스트끼리 다른 네트워크 구성' };
+export const UNIT = { devices: '대', violations: '대', events: '건', incidents: '건', anomalies: '건', forecasts: '건', certs: '건', lifecycle: '대', changes: '건', baselines: '건', slos: '건', storage: '대', ports: '대', checks: '개', vms: '대', datastores: '곳', clusters: '곳', maint: '대', vcalarms: '건', services: '개', reclaim: '곳', vmchanges: '건', rightsize: '대', headroom: '곳', hostsec: '대', appliance: '곳', refresh: '대', nics: '대', storpaths: '대', sensors: '대', netdrift: '건' };
 
 export function answer(db, user, q, at = Date.now()) {
   const scope = scopeOf(db, user);
@@ -409,6 +410,12 @@ export function answer(db, user, q, at = Date.now()) {
     const r = nicList(db, corps.map((c) => c.id), { key: p.nicKey, datacenterIds: p.dcIds, names: p.names || [], limit: SHOW }, at);
     rows = r.rows.map((x) => ({ ...x, corpCode: code.get(x.corpId) || '' })); total = r.total;
     extra = { nicKnown: r.known, nicKey: p.nicKey };
+  } else if (p.topic === 'sensors') {
+    // 이름 조각은 호스트 이름에 들어 있으면 맞음. 센서를 받은 호스트 수를 함께(엣지 0.21.0 미만이면 0).
+    const code = new Map(corps.map((c) => [c.id, c.code]));
+    const r = sensorList(db, corps.map((c) => c.id), { level: p.sensorLevel, type: p.sensorType, datacenterIds: p.dcIds, names: p.names || [], limit: SHOW }, at);
+    rows = r.rows.map((x) => ({ ...x, corpCode: code.get(x.corpId) || '' })); total = r.total;
+    extra = { sensorKnown: r.known, sensorLevel: p.sensorLevel, sensorType: p.sensorType };
   } else if (p.topic === 'storpaths') {
     // 이름 조각은 호스트 이름에 들어 있으면 맞음. 경로를 받은 호스트 수를 함께(엣지 0.20.0 미만이면 0).
     const code = new Map(corps.map((c) => [c.id, c.code]));

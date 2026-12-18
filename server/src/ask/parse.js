@@ -113,6 +113,21 @@ const DRIFT_WORDS = /포트\s*그룹|(?<![a-z])(?:port\s*groups?|vlan|dvs|vds)(?
 // VM 네트워크(포트그룹) — VM 주제에서 '포트그룹·네트워크·VLAN' 이면 남은 이름 조각을 VM 이름이 아니라 네트워크 이름으로 찾는다. '네트워크 없는 VM' 은 켜졌는데 붙은 네트워크가 없는 VM.
 const VM_NET = /포트\s*그룹|(?<![a-z])(?:port\s*groups?|vlan)(?![a-z])|네트워크/;
 const VM_NO_NET = /(?:네트워크|(?<![a-z])vnic(?![a-z]))\s*(?:이|가)?\s*(?:없는|안\s*붙은|빠진|연결\s*안\s*된|끊긴)/;
+// vCenter 하드웨어 센서(hosthw/sensors.js) — '센서 경고 호스트'·'팬 센서 위험'·'온도 센서'. '온도·메모리·CPU·디스크' 를 지표 조건으로, '위험·경고' 를 상태로 읽지 않게 먼저 뗀다.
+const SENSOR_TOPIC = /센서|(?<![a-z])sensors?(?![a-z])/;
+const SENSOR_RED = /위험|빨강|빨간|심각|(?<![a-z])(?:red|critical)(?![a-z])/;
+const SENSOR_YELLOW = /경고|노랑|노란|주의|(?<![a-z])(?:yellow|warning)(?![a-z])/;
+const SENSOR_TYPE = [
+  [/온도|(?<![a-z])(?:temp|temperature)(?![a-z])/, 'temperature', '온도'],
+  [/(?<![가-힣])팬(?![가-힣])|(?<![a-z])fans?(?![a-z])/, 'fan', '팬'],
+  [/전원\s*(?:공급\s*장치)?|파워|(?<![a-z])(?:psu|power\s*supply|power)(?![a-z])/, 'power', '전원'],
+  [/전압|(?<![a-z])(?:voltage|volt)(?![a-z])/, 'voltage', '전압'],
+  [/메모리|(?<![a-z])(?:dimm|ecc|memory)(?![a-z])/, 'memory', '메모리'],
+  [/프로세서|(?<![a-z])(?:cpu|processor)(?![a-z])/, 'processor', 'CPU'],
+  [/디스크|저장\s*장치|(?<![a-z])(?:disk|storage|raid)(?![a-z])/, 'storage', '저장 장치'],
+  [/배터리|(?<![a-z])battery(?![a-z])/, 'battery', '배터리'],
+];
+const SENSOR_WORDS = /센서|(?<![a-z])sensors?(?![a-z])|위험|빨강|빨간|심각|경고|노랑|노란|주의|하드웨어|이상|문제|(?<![a-z])(?:red|critical|yellow|warning|vcenter)(?![a-z])/g;
 // ESXi 스토리지 경로(멀티패스, hoststor/paths.js) — '스토리지 경로 끊긴 호스트'·'멀티패스 하나뿐'·'HBA 경로'·'APD'. '스토리지' 를 장비 종류로, '이중화 끊긴' 을 NIC 로 읽지 않게 NIC 주제보다 먼저 뗀다.
 const PATH_TOPIC = /멀티\s*패스|(?<![a-z])(?:multi\s*-?\s*path(?:ing)?|vmhba\d{0,4}|hbas?|apd|pdl)(?![a-z])|(?:스토리지|저장소|lun|스토리지\s*lun)\s*(?:의\s*)?경로|경로\s*(?:가\s*)?(?:끊|이중화|하나뿐|하나만|죽은|다운|꺼\s*둔|꺼둔)|(?<![a-z])(?:dead|all)\s*paths?(?:\s*down)?(?![a-z])/;
 const PATH_KEY = [
@@ -193,7 +208,7 @@ function kstMidnight(t) { return Math.floor((t + KST) / DAY) * DAY - KST; }
  */
 export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now()) {
   let q = ` ${String(qRaw || '').slice(0, MAX_LEN).toLowerCase().replace(/[?？!.,，、]/g, ' ').replace(/\s+/g, ' ').trim()} `;
-  const out = { topic: null, driftType: null, vmNet: false, vmNoNet: false, nicKey: null, pathKey: null, rfMonths: null, rfPast: false, rfType: null, secKey: null, apKind: null, apIssues: false, vmFlag: null, vmPower: null, infraMode: null, haOff: false, maintLong: false, alarmStatus: null, alarmUnacked: false, svcStatus: null, sloService: false, vmChangeKind: null, count: false, corpIds: [], dcIds: [], types: [], states: [], conds: [], top: null, tags: [], since: null, until: null, open: false, interpretation: [], unknown: [] };
+  const out = { topic: null, driftType: null, vmNet: false, vmNoNet: false, nicKey: null, pathKey: null, sensorLevel: null, sensorType: null, rfMonths: null, rfPast: false, rfType: null, secKey: null, apKind: null, apIssues: false, vmFlag: null, vmPower: null, infraMode: null, haOff: false, maintLong: false, alarmStatus: null, alarmUnacked: false, svcStatus: null, sloService: false, vmChangeKind: null, count: false, corpIds: [], dcIds: [], types: [], states: [], conds: [], top: null, tags: [], since: null, until: null, open: false, interpretation: [], unknown: [] };
   const say = (k, v) => out.interpretation.push({ k, v });
   const cut = (re) => { q = q.replace(re, ' '); };
 
@@ -232,6 +247,16 @@ export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now(
     if (out.apIssues) say('보기', '문제·주의만');
     cut(new RegExp(AP_TOPIC.source, 'g')); cut(new RegExp(AP_ISSUE.source, 'g'));
     cut(/(?:vcenter|브이센터|v센터)|백업|상태|(?<![가-힣])(?:것|한|된|있는|난|어때|어떤가요?)(?![가-힣])/g);
+  }
+
+  if (!out.topic && SENSOR_TOPIC.test(q)) {
+    out.topic = 'sensors'; say('대상', 'ESXi 하드웨어 센서(vCenter 경유)');
+    const red = SENSOR_RED.test(q); const yellow = SENSOR_YELLOW.test(q);
+    out.sensorLevel = red && !yellow ? 'red' : yellow && !red ? 'yellow' : null;
+    say('항목', out.sensorLevel === 'red' ? '위험(빨강)' : out.sensorLevel === 'yellow' ? '경고(노랑)' : '위험·경고');
+    for (const [re, type, label] of SENSOR_TYPE) if (!out.sensorType && re.test(q)) { out.sensorType = type; say('종류', label); }
+    for (const [re] of SENSOR_TYPE) cut(new RegExp(re.source, 'g'));
+    cut(SENSOR_WORDS); cut(/esxi|호스트|(?<![a-z])hosts?(?![a-z])|서버(?!\s*실)|(?<![가-힣])(?:된|난|있는|걸린|것|곳|뜬)(?![가-힣])/g);
   }
 
   if (!out.topic && PATH_TOPIC.test(q)) {
