@@ -74,7 +74,10 @@ function nearest(points, key, i, gap) {
   return i;
 }
 
-export default function TrendChart({ title, points, valueKey, maxKey, threshold, unit = '%', yMax = 100, resolutionSec, hover, onHover, summary, gap = 1, loKey, hiKey }) {
+// 겹쳐 보이는 표시 — 이벤트는 위쪽 띠(발생~복구) + 발생 세로선, 구성 변경·조치 기록은 세로 점선. 색만으로 구분하지 않게 모양도 다르다.
+export const MARK_COLOR = { event: '#d92d20', muted: '#98a2b3', config: '#7a5af8', note: '#475467' };
+
+export default function TrendChart({ title, points, valueKey, maxKey, threshold, unit = '%', yMax = 100, resolutionSec, hover, onHover, summary, gap = 1, loKey, hiKey, marks = [] }) {
   const [ref, w] = useWidth();
   const n = points.length;
   const iw = Math.max(w - PAD.l - PAD.r, 10);
@@ -123,6 +126,20 @@ export default function TrendChart({ title, points, valueKey, maxKey, threshold,
                 <text x={PAD.l + 4} y={y(threshold) - 4} className="trend-ax trend-th">임계 {threshold}{unit}</text>
               </g>
             )}
+            {marks.map((m, k) => {
+              const color = m.type === 'event' ? (m.muted ? MARK_COLOR.muted : MARK_COLOR.event) : MARK_COLOR[m.type];
+              const xs = x(m.i0);
+              if (m.type === 'event') {
+                const xe = x(m.i1 === null ? n - 1 : m.i1);
+                return (
+                  <g key={`m${k}`} pointerEvents="none">
+                    <rect x={xs} y={2} width={Math.max(xe - xs, 2)} height={4} rx={2} fill={color} opacity="0.75" />
+                    {m.inRange && <line x1={xs} x2={xs} y1={PAD.t} y2={PAD.t + ih} stroke={color} opacity="0.35" />}
+                  </g>
+                );
+              }
+              return <line key={`m${k}`} x1={xs} x2={xs} y1={PAD.t} y2={PAD.t + ih} stroke={color} strokeDasharray={m.type === 'config' ? '4 3' : '1 3'} opacity="0.7" pointerEvents="none" />;
+            })}
             {line.paths.map((d, i) => <path key={i} d={d} fill="none" stroke={SERIES} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />)}
             {line.dots.map(([cx, cy], i) => <circle key={`d${i}`} cx={cx} cy={cy} r="3" fill={SERIES} />)}
             {hp && (
