@@ -9,6 +9,7 @@ import DevicePage from './views/corp/DevicePage.jsx';
 import PoliciesPage from './views/PoliciesPage.jsx';
 import AdminPage from './views/AdminPage.jsx';
 import IncidentPage from './views/corp/IncidentPage.jsx';
+import AskPage, { AskBox } from './views/AskPage.jsx';
 
 const useHash = () => {
   const read = () => window.location.hash.replace(/^#/, '') || '/';
@@ -66,6 +67,9 @@ export default function App() {
   } else if (seg[0] === 'admin' && centralAdmin) {
     section = 'admin';
     view = <AdminPage tab={seg[1] || 'users'} corps={corps} me={me} onCorpsChange={loadMe} />;
+  } else if (seg[0] === 'ask') {
+    section = 'ask';
+    view = <AskPage q={query.get('q') || ''} />;
   } else {
     view = <Home me={me} corps={corps} />;
   }
@@ -80,6 +84,7 @@ export default function App() {
         {central && menu('policies', '#/policies', '정책')}
         {centralAdmin && menu('admin', '#/admin/users', '관리')}
         <span className="grow" />
+        {section !== 'ask' && <AskBox />}
         <span className="me">
           <span>{me.username} · {label(me.globalRole)}</span>
           <a href="#/" onClick={(e) => { e.preventDefault(); logout(); }}>로그아웃</a>

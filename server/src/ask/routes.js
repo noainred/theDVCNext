@@ -1,0 +1,179 @@
+// 자연어 질문 API — POST /api/ask { q }
+// 해석(parse.js) → 사용자가 볼 수 있는 법인 안에서만 조회. 질문 문장은 저장하지 않는다.
+// 범위: 법인 조회 규칙과 같다(중앙은 전 법인, 법인 사용자는 소속 법인). 질문에 볼 수 없는 법인 코드를 넣어도
+// 해석 단계에서 알아듣지 못한 낱말로 남을 뿐 그 법인을 드러내지 않는다.
+import express from 'express';
+import { requireAuth, readableCorpIds } from '../auth/access.js';
+import { evaluateDevice, monitoringFor } from '../policy/engine.js';
+import { listPolicies, policiesForCorp } from '../policy/store.js';
+import { loadStatusMap } from '../edge/status.js';
+import { deviceHealth } from '../edge/health.js';
+import { deviceOut } from '../routes/corps.js';
+import { eventOut } from '../routes/events.js';
+import { listIncidents } from '../incident/routes.js';
+import { A, F, F_ORDER, aOut, fOut } from '../insight/routes.js';
+import { parseTagFilter, matchTags, colToTags } from '../tags.js';
+import { wrap, bad } from '../validate.js';
+import { parseQuestion, MAX_LEN } from './parse.js';
+
+const SHOW = 200;
+const HW_BAD = new Set(['warning', 'critical']);
+
+function scopeOf(db, user) {
+  const ids = readableCorpIds(user);
+  const corps = db.prepare('SELECT id, code, name FROM corporations ORDER BY code').all().filter((c) => ids === null || ids.includes(c.id));
+  const cset = new Set(corps.map((c) => c.id));
+  const dcs = db.prepare('SELECT id, code, name, corp_id AS corpId FROM datacenters ORDER BY code').all().filter((d) => cset.has(d.corpId));
+  return { corps, dcs };
+}
+
+/** 질문의 공통 필터(데이터센터·종류·이름·태그)를 장비 하나에 적용 */
+function deviceFilter(p) {
+  const tf = parseTagFilter(p.tags.join(' '));
+  const terms = tf.error ? null : tf.terms;
+  return (d) => (!p.dcIds.length || p.dcIds.includes(d.datacenterId))
+    && (!p.types.length || p.types.includes(d.type))
+    && (!p.names?.length || p.names.some((n) => d.name.toLowerCase().includes(n)))
+    && (!terms || !terms.length || matchTags(d.tags, terms));
+}
+
+function metricValue(d, m) {
+  if (m === 'temp') return d.hw?.maxTempC ?? null;
+  if (m === 'power') return d.hw?.powerWatts ?? null;
+  return d.live?.[m] ?? null;
+}
+
+function askDevices(db, p, corps, dcCode) {
+  const all = listPolicies(db);
+  const match = deviceFilter(p);
+  const t = Date.now();
+  const rows = [];
+  for (const c of corps) {
+    const policies = policiesForCorp(db, c.id, all);
+    const resolve = monitoringFor(policies);
+    const statuses = loadStatusMap(db, c.id);
+    const hw = new Map();
+    for (const h of db.prepare('SELECT device_id, health, data FROM device_hardware WHERE corp_id = ?').all(c.id)) {
+      let data = null; try { data = JSON.parse(h.data); } catch { /* 근거로 쓰지 않음 */ }
+      hw.set(h.device_id, { health: h.health, ...(data || {}) });
+    }
+    for (const row of db.prepare("SELECT * FROM devices WHERE corp_id = ? AND status != 'retired'").all(c.id)) {
+      const d = deviceOut(row);
+      if (!match(d)) continue;
+      const live = statuses.get(d.id) || null;
+      const health = deviceHealth(live, resolve(d.tags), t);
+      const x = { ...d, corpCode: c.code, datacenterCode: dcCode.get(d.datacenterId) || '', live: health.state === 'stale' ? null : live, health, hw: hw.get(d.id) || null };
+      if (p.states.length && !p.states.some((s) => (s === 'breaching' ? health.breaches.length > 0 : s === 'hardware' ? HW_BAD.has(x.hw?.health) : health.state === s))) continue;
+      // 조건 지표는 '읽은 값' 만 비교한다 — 못 읽은 값(null)·보고 끊긴 장비의 옛 값은 조건을 만족하지 않는다.
+      if (!p.conds.every((k) => { const v = metricValue(x, k.metric); return v !== null && (k.op === 'ge' ? v >= k.value : v <= k.value); })) continue;
+      if (p.topic === 'violations') {
+        x.violations = evaluateDevice(d, policies);
+        if (!x.violations.length) continue;
+      }
+      rows.push(x);
+    }
+  }
+  if (p.top) {
+    const m = p.top.metric;
+    const ranked = rows.filter((x) => metricValue(x, m) !== null).sort((a, b) => metricValue(b, m) - metricValue(a, m));
+    rows.length = 0; rows.push(...ranked.slice(0, p.top.n));
+  } else rows.sort((a, b) => a.corpCode.localeCompare(b.corpCode) || a.name.localeCompare(b.name));
+  return rows.map((x) => ({
+    id: x.id, corpId: x.corpId, corpCode: x.corpCode, datacenterCode: x.datacenterCode, name: x.name, type: x.type, tags: x.tags,
+    health: x.health.state, breaches: x.health.breaches, cpu: x.live?.cpu ?? null, memory: x.live?.memory ?? null, disk: x.live?.disk ?? null,
+    temp: x.hw?.maxTempC ?? null, power: x.hw?.powerWatts ?? null, hardwareHealth: x.hw?.health ?? null,
+    violations: x.violations?.map((v) => `[${v.policyName}] ${v.message}`) ?? undefined,
+  }));
+}
+
+function eventKinds(p) {
+  const k = new Set();
+  for (const s of p.states) {
+    if (s === 'down' || s === 'stale' || s === 'hardware') k.add(s);
+    if (s === 'breaching') for (const m of ['cpu', 'memory', 'disk']) k.add(`breach:${m}`);
+  }
+  for (const m of [...p.conds.map((c) => c.metric), ...(p.metrics || [])]) if (['cpu', 'memory', 'disk'].includes(m)) k.add(`breach:${m}`);
+  return [...k];
+}
+
+function askEvents(db, p, corpIds) {
+  const where = ['e.corp_id IN (SELECT value FROM json_each(?))'];
+  const args = [JSON.stringify(corpIds)];
+  const kinds = eventKinds(p);
+  if (kinds.length) { where.push('e.kind IN (SELECT value FROM json_each(?))'); args.push(JSON.stringify(kinds)); }
+  if (p.open) where.push('e.ended_at IS NULL');
+  if (p.since) { where.push('(e.ended_at IS NULL OR e.ended_at >= ?)'); args.push(p.since); }
+  if (p.until) { where.push('e.started_at < ?'); args.push(p.until); }
+  const rows = db.prepare(`SELECT e.*, d.name AS device_name, d.type AS device_type, d.datacenter_id AS dc_id, d.tags AS dtags, c.code AS corp_code, u.username AS acked_by_name
+    FROM events e JOIN devices d ON d.id = e.device_id JOIN corporations c ON c.id = e.corp_id LEFT JOIN users u ON u.id = e.acked_by
+    WHERE ${where.join(' AND ')} ORDER BY e.started_at DESC LIMIT 2000`).all(...args);
+  const match = deviceFilter(p);
+  return rows.filter((r) => match({ datacenterId: r.dc_id, type: r.device_type, name: r.device_name, tags: colToTags(r.dtags) })).map(eventOut);
+}
+
+function askIncidents(db, p, corpIds) {
+  const where = ['i.corp_id IN (SELECT value FROM json_each(?))'];
+  const args = [JSON.stringify(corpIds)];
+  if (p.open) where.push('i.closed_at IS NULL');
+  if (p.since) { where.push('i.last_event_at >= ?'); args.push(p.since); }
+  if (p.until) { where.push('i.opened_at < ?'); args.push(p.until); }
+  if (p.dcIds.length) { where.push('i.datacenter_id IN (SELECT value FROM json_each(?))'); args.push(JSON.stringify(p.dcIds)); }
+  return listIncidents(db, where, args, 500);
+}
+
+function askInsights(db, p, corpIds, kind) {
+  const sql = kind === 'anomalies'
+    ? `${A} WHERE a.corp_id IN (SELECT value FROM json_each(?)) ORDER BY ABS(a.score) DESC LIMIT 2000`
+    : `${F} WHERE f.corp_id IN (SELECT value FROM json_each(?)) ${F_ORDER} LIMIT 2000`;
+  const metrics = [...new Set([...p.conds.map((c) => c.metric), ...(p.metrics || []), ...(p.top?.metric ? [p.top.metric] : [])])];
+  const match = deviceFilter(p);
+  return db.prepare(sql).all(JSON.stringify(corpIds))
+    .filter((r) => (!metrics.length || metrics.includes(r.metric)) && match({ datacenterId: r.dc_id, type: r.type, name: r.name, tags: colToTags(r.dtags) }))
+    .map(kind === 'anomalies' ? aOut : fOut);
+}
+
+/** 받침 있으면 a, 없으면 b — 한글 끝 글자 기준 */
+export function josa(word, a, b) {
+  const c = String(word).charCodeAt(String(word).length - 1);
+  return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? a : b;
+}
+
+const NOUN = { devices: '장비', violations: '정책 위반 장비', events: '이벤트', incidents: '사건', anomalies: '평소와 다른 지표', forecasts: '용량 예측' };
+const UNIT = { devices: '대', violations: '대', events: '건', incidents: '건', anomalies: '건', forecasts: '건' };
+
+export function answer(db, user, q, at = Date.now()) {
+  const scope = scopeOf(db, user);
+  const p = parseQuestion(q, scope, at);
+  // 질문에 법인이 있으면 그 법인만(볼 수 있는 것 중에서), 없으면 볼 수 있는 전부
+  const dcCorp = new Map(scope.dcs.map((d) => [d.id, d.corpId]));
+  const corpIds = p.corpIds.length ? p.corpIds : p.dcIds.length ? [...new Set(p.dcIds.map((id) => dcCorp.get(id)))] : scope.corps.map((c) => c.id);
+  const corps = scope.corps.filter((c) => corpIds.includes(c.id));
+  const dcCode = new Map(scope.dcs.map((d) => [d.id, d.code]));
+  let rows;
+  if (!corps.length) rows = [];
+  else if (p.topic === 'devices' || p.topic === 'violations') rows = askDevices(db, p, corps, dcCode);
+  else if (p.topic === 'events') rows = askEvents(db, p, corpIds);
+  else if (p.topic === 'incidents') rows = askIncidents(db, p, corpIds);
+  else rows = askInsights(db, p, corpIds, p.topic);
+  const total = rows.length;
+  const noun = NOUN[p.topic];
+  const u = UNIT[p.topic];
+  const text = p.count
+    ? `조건에 맞는 ${noun}${josa(noun, '은', '는')} ${total}${u}입니다.`
+    : total ? `${noun} ${total}${u}${josa(u, '을', '를')} 찾았습니다${total > SHOW ? `(앞 ${SHOW}${u}만 표시)` : ''}.` : `조건에 맞는 ${noun}${josa(noun, '이', '가')} 없습니다.`;
+  return {
+    topic: p.topic, count: p.count, total, text, interpretation: p.interpretation, unknown: p.unknown,
+    rows: rows.slice(0, SHOW), metric: p.top?.metric || p.conds[0]?.metric || null,
+  };
+}
+
+export function askRouter(db) {
+  const r = express.Router();
+  r.post('/ask', requireAuth, wrap((req, res) => {
+    const q = req.body?.q;
+    if (typeof q !== 'string' || !q.trim()) throw bad('질문(q)을 입력하세요.');
+    if (q.length > MAX_LEN) throw bad(`질문은 ${MAX_LEN}자까지입니다.`);
+    res.json(answer(db, req.user, q));
+  }));
+  return r;
+}

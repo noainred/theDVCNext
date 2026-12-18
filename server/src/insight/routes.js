@@ -4,19 +4,19 @@ import { requireAuth, readableCorpIds } from '../auth/access.js';
 import { readCorpOr404 } from '../routes/corps.js';
 import { wrap } from '../validate.js';
 
-const aOut = (r) => ({
+export const aOut = (r) => ({
   deviceId: r.device_id, deviceName: r.name, deviceType: r.type, corpId: r.corp_id, corpCode: r.corp_code, metric: r.metric,
   value: r.value, expected: r.expected, lower: r.lower, upper: r.upper, score: r.score, direction: r.score > 0 ? 'up' : 'down', since: r.since, updatedAt: r.updated_at,
 });
-const fOut = (r) => ({
+export const fOut = (r) => ({
   deviceId: r.device_id, deviceName: r.name, deviceType: r.type, corpId: r.corp_id, corpCode: r.corp_code, metric: r.metric,
   current: r.current, slopePerDay: r.slope_per_day, r2: r.r2, days: r.days, threshold: r.threshold,
   daysToThreshold: r.days_to_threshold, daysToFull: r.days_to_full, updatedAt: r.updated_at,
 });
-const A = `SELECT a.*, d.name, d.type, c.code AS corp_code FROM device_anomalies a JOIN devices d ON d.id = a.device_id JOIN corporations c ON c.id = a.corp_id`;
-const F = `SELECT f.*, d.name, d.type, c.code AS corp_code FROM device_forecasts f JOIN devices d ON d.id = f.device_id JOIN corporations c ON c.id = f.corp_id`;
+export const A = `SELECT a.*, d.name, d.type, d.datacenter_id AS dc_id, d.tags AS dtags, c.code AS corp_code FROM device_anomalies a JOIN devices d ON d.id = a.device_id JOIN corporations c ON c.id = a.corp_id`;
+export const F = `SELECT f.*, d.name, d.type, d.datacenter_id AS dc_id, d.tags AS dtags, c.code AS corp_code FROM device_forecasts f JOIN devices d ON d.id = f.device_id JOIN corporations c ON c.id = f.corp_id`;
 // 예측은 '임계 도달까지 남은 날' 이 짧은 순(이미 넘었으면 0), 없으면 100% 도달 순.
-const F_ORDER = 'ORDER BY COALESCE(f.days_to_threshold, f.days_to_full, 1e9), f.slope_per_day DESC';
+export const F_ORDER = 'ORDER BY COALESCE(f.days_to_threshold, f.days_to_full, 1e9), f.slope_per_day DESC';
 
 export function insightsRouter(db) {
   const r = express.Router();

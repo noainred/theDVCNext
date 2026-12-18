@@ -1,0 +1,157 @@
+// 자연어 질문 해석 — 규칙 기반(LLM·외부 전송 없음). 한국어·영어 짧은 질문을 '무엇을 · 어떤 조건으로' 로 바꾼다.
+//
+//   "KR ICN1 에서 CPU 80% 넘는 ESXi 몇 대?"   → 장비 · 법인 KR · 데이터센터 ICN1 · ESXi · CPU ≥ 80 · 개수
+//   "어제 장애 이벤트"                          → 이벤트 · 장애 · 어제
+//   "디스크 가득 찰 장비"                       → 용량 예측 · 디스크
+//   "env:prod 보고 끊긴 장비"                   → 장비 · 태그 env:prod · 보고 끊김
+//
+// 알아들은 부분은 interpretation 으로, 못 알아들은 낱말은 unknown 으로 돌려준다(추측해서 넓히지 않는다).
+// 정규식은 모두 앵커·길이 제한 안에서 선형으로 돈다 — 입력은 MAX_LEN 으로 먼저 자른다.
+
+export const MAX_LEN = 300;
+const DAY = 86400000;
+const KST = 9 * 3600000;
+
+const TYPES = [
+  [/san\s*(?:스위치|switch)|(?<![a-z])san(?![a-z])/, 'san_switch', 'SAN 스위치'],
+  [/vcenter|브이센터|v센터/, 'vcenter', 'vCenter'],
+  [/esxi|호스트|(?<![a-z])hosts?(?![a-z])/, 'esxi_host', 'ESXi 호스트'],
+  [/스토리지|(?<![a-z])storage(?![a-z])/, 'storage', '스토리지'],
+  [/네트워크|스위치|라우터|(?<![a-z])(?:network|switch(?:es)?|router)(?![a-z])/, 'network', '네트워크'],
+  [/서버(?!\s*실)|(?<![a-z])servers?(?![a-z])/, 'server', '서버'],
+];
+const STATES = [
+  [/보고\s*(?:가\s*)?(?:끊[가-힣]{0,2}|없[가-힣]{0,2}|안\s*(?:들어|오)[가-힣]{0,2})|끊긴|(?<![a-z])stale(?![a-z])|연락\s*(?:끊|없)/, 'stale', '보고 끊김'],
+  [/미보고|보고된\s*적\s*없|unreported/, 'unreported', '보고 없음'],
+  [/하드웨어\s*(?:이상|경고|장애|문제)|(?<![a-z])hardware(?![a-z])|파워\s*서플라이|psu|팬\s*(?:이상|고장)/, 'hardware', '하드웨어 이상'],
+  [/장애|다운|죽은|꺼진|안\s*되는|(?<![a-z])(?:down|outage|failed)(?![a-z])/, 'down', '장애'],
+  [/임계\s*(?:치\s*)?(?:초과|넘)|(?<![a-z])breach(?:ing)?(?![a-z])/, 'breaching', '임계 초과'],
+  [/정상(?!\s*범위)|(?<![a-z])(?:up|healthy)(?![a-z])/, 'up', '정상'],
+];
+const TOPICS = [
+  [/사건|인시던트|(?<![a-z])incidents?(?![a-z])/, 'incidents', '사건'],
+  [/이상\s*(?:징후|탐지|감지)|평소(?:와|랑|보다)?\s*(?:다른|다르|달라)|비정상|(?<![a-z])anomal(?:y|ies)(?![a-z])/, 'anomalies', '평소와 다른 장비'],
+  [/가득\s*(?:찰|차는|참)|용량\s*(?:예측|부족|모자)|언제\s*(?:차|가득)|(?<![a-z])(?:forecast|capacity|full)(?![a-z])/, 'forecasts', '용량 예측'],
+  [/정책\s*위반|위반|(?<![a-z])violations?(?![a-z])/, 'violations', '정책 위반'],
+  [/이벤트|알림|경보|(?<![a-z])(?:events?|alerts?)(?![a-z])/, 'events', '이벤트'],
+];
+const METRIC_WORD = '(cpu|씨피유|메모리|memory|mem|ram|램|디스크|disk|온도|temp(?:erature)?|전력|power)';
+const METRIC_OF = (w) => (/cpu|씨피유/.test(w) ? 'cpu' : /메모리|memory|mem|ram|램/.test(w) ? 'memory' : /디스크|disk/.test(w) ? 'disk' : /온도|temp/.test(w) ? 'temp' : 'power');
+export const METRIC_LABEL = { cpu: 'CPU', memory: '메모리', disk: '디스크', temp: '온도', power: '전력' };
+const UNIT = { cpu: '%', memory: '%', disk: '%', temp: '°C', power: 'W' };
+const GE = /^(?:이상|넘[는은게어]?|초과|over|above|보다\s*(?:높|크|많))/;
+const LE = /^(?:이하|미만|아래|under|below|보다\s*(?:낮|작|적))/;
+
+// 뜻 없는 낱말(조사 떼고 비교) — 남겨도 해석에 영향이 없다.
+const STOP = new Set(('보여줘 보여 알려줘 알려 줘 주세요 좀 목록 리스트 장비 장비들 기기 있는 있나 있어 있니 있습니까 어디 어느 어떤 뭐 무엇 무슨 중 모든 전체 지금 현재 '
+  + '대 개 건 몇 찾아줘 찾아 찾기 는 은 이 가 를 을 의 에 에서 것 거 들 그리고 및 또는 했던 된 난 생긴 발생 발생한 나는 걸린 사용률 사용량 높은 높 낮은 많은 순 상태 현황 어때 어떻게 돼 되나 '
+  + 'show list me all any which what where how many is are the a an of in on for with that devices device please').split(' '));
+const PARTICLE = /(?:에서는|에서|으로|에는|이랑|하고|까지|부터|보다|은|는|이|가|을|를|의|에|도|만|와|과|로|랑)$/;
+
+function kstMidnight(t) { return Math.floor((t + KST) / DAY) * DAY - KST; }
+
+/**
+ * q → { topic, count, corpIds, dcIds, types, states, conds:[{metric,op,value}], top:{n,metric}|null, tags, since, until, open, interpretation:[], unknown:[] }
+ * ctx = { corps:[{id,code,name}], dcs:[{id,code,name,corpId}] } — 사용자가 볼 수 있는 것만 넘긴다.
+ */
+export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now()) {
+  let q = ` ${String(qRaw || '').slice(0, MAX_LEN).toLowerCase().replace(/[?？!.,，、]/g, ' ').replace(/\s+/g, ' ').trim()} `;
+  const out = { topic: null, count: false, corpIds: [], dcIds: [], types: [], states: [], conds: [], top: null, tags: [], since: null, until: null, open: false, interpretation: [], unknown: [] };
+  const say = (k, v) => out.interpretation.push({ k, v });
+  const cut = (re) => { q = q.replace(re, ' '); };
+
+  // 태그(key:value) — 먼저 떼어 내야 다른 규칙과 섞이지 않는다.
+  q = q.replace(/(?<=\s)(-?[a-z0-9][a-z0-9_.\-/]{0,40}:(?:\*|[a-z0-9_.\-/]{1,40}))(?=\s)/g, (m) => { out.tags.push(m); return ' '; });
+  if (out.tags.length) say('태그', out.tags.join(' '));
+
+  // 지표 조건: "cpu 80% 이상", "디스크 > 90", "메모리가 70 넘는", "cpu over 50"
+  const condRe = new RegExp(`${METRIC_WORD}\\s*(?:사용률|사용량|usage)?\\s*(?:[이가은는]\\s*)?(>=|<=|>|<)?\\s*(\\d{1,4}(?:\\.\\d)?)\\s*(?:%|퍼센트|도|°c|w|와트)?\\s*(보다\\s*[가-힣]{1,2}|[가-힣a-z]{0,6})`, 'g');
+  q = q.replace(condRe, (m, w, sym, num, tail) => {
+    const metric = METRIC_OF(w);
+    let op = sym === '<' || sym === '<=' ? 'le' : sym ? 'ge' : null;
+    const t = (tail || '').trim();
+    if (!op) op = LE.test(t) ? 'le' : 'ge';
+    out.conds.push({ metric, op, value: Number(num) });
+    say('조건', `${METRIC_LABEL[metric]} ${op === 'ge' ? '≥' : '≤'} ${Number(num)}${UNIT[metric]}`);
+    return GE.test(t) || LE.test(t) ? ' ' : ` ${t} `;
+  });
+
+  // 상위 N
+  const top = q.match(/(?:상위|top|가장\s*높은|제일\s*높은|높은\s*순(?:으로)?)\s*(\d{1,3})?\s*(?:개|대|건)?/);
+  if (top) {
+    out.top = { n: Math.min(Number(top[1]) || 10, 200), metric: null };
+    cut(top[0]);
+  }
+  // 남은 지표 낱말(조건 없이) — 상위 정렬 기준이나 예측·이상 지표로 쓴다.
+  const bare = [];
+  q = q.replace(new RegExp(METRIC_WORD, 'g'), (w) => { bare.push(METRIC_OF(w)); return ' '; });
+
+  if (/몇\s*(?:대|개|건|곳)|개수|갯수|숫자|how\s*many|count|총\s*몇|얼마나\s*(?:많|있)/.test(q)) { out.count = true; cut(/몇\s*(?:대|개|건|곳)|개수|갯수|숫자|how\s*many|count|총\s*몇|얼마나\s*(?:많|있)/g); }
+  if (/열린|열려|진행\s*중|미해결|해결\s*안|(?<![a-z])open(?![a-z])|아직/.test(q)) { out.open = true; say('상태', '열린 것만'); cut(/열린|열려\s*있는|열려|진행\s*중인?|미해결|해결\s*안\s*된|(?<![a-z])open(?![a-z])|아직/g); }
+
+  for (const [re, topic, label] of TOPICS) {
+    if (re.test(q)) { if (!out.topic) out.topic = topic; cut(new RegExp(re.source, 'g')); if (out.topic === topic) say('대상', label); }
+  }
+  for (const [re, st, label] of STATES) {
+    if (re.test(q)) { out.states.push(st); say('상태', label); cut(new RegExp(re.source, 'g')); }
+  }
+  for (const [re, type, label] of TYPES) {
+    if (re.test(q)) { out.types.push(type); say('종류', label); cut(new RegExp(re.source, 'g')); }
+  }
+
+  // 기간
+  let m;
+  if ((m = q.match(/(?:지난|최근|last|past)\s*(\d{1,3})\s*(분|시간|일|주|개월|달|minutes?|mins?|hours?|hrs?|days?|weeks?)/))) {
+    const n = Number(m[1]);
+    const unit = /분|min/.test(m[2]) ? 60000 : /시간|hour|hr/.test(m[2]) ? 3600000 : /주|week/.test(m[2]) ? 7 * DAY : /개월|달/.test(m[2]) ? 30 * DAY : DAY;
+    out.since = at - Math.min(n * unit, 90 * DAY);
+    say('기간', `지난 ${n}${m[2]}`); cut(m[0]);
+  } else if (/어제|yesterday/.test(q)) {
+    out.until = kstMidnight(at); out.since = out.until - DAY; say('기간', '어제'); cut(/어제|yesterday/g);
+  } else if (/오늘|today/.test(q)) {
+    out.since = kstMidnight(at); say('기간', '오늘'); cut(/오늘|today/g);
+  } else if (/이번\s*주|this\s*week|일주일/.test(q)) {
+    out.since = at - 7 * DAY; say('기간', '지난 7일'); cut(/이번\s*주|this\s*week|일주일/g);
+  }
+
+  // 법인·데이터센터 — 코드는 낱말 경계(- _ 포함)로만, 이름은 그대로 들어 있을 때
+  const bound = (code) => new RegExp(`(?<![a-z0-9_\\-])${code.toLowerCase().replace(/[^a-z0-9]/g, '')}(?![a-z0-9_\\-])`);
+  for (const d of ctx.dcs || []) {
+    const re = bound(d.code);
+    const nm = (d.name || '').toLowerCase();
+    if (re.test(q) || (nm.length >= 2 && q.includes(nm))) { out.dcIds.push(d.id); say('데이터센터', d.code); q = q.replace(re, ' '); if (nm.length >= 2) q = q.split(nm).join(' '); }
+  }
+  for (const c of ctx.corps || []) {
+    const re = bound(c.code);
+    const nm = (c.name || '').toLowerCase();
+    const short = nm.replace(/\s*법인$/, '');
+    if (re.test(q) || (nm.length >= 2 && q.includes(nm)) || (short.length >= 2 && q.includes(short))) {
+      out.corpIds.push(c.id); say('법인', c.code);
+      q = q.replace(re, ' '); for (const s of [nm, short]) if (s.length >= 2) q = q.split(s).join(' ');
+    }
+  }
+  cut(/법인|데이터\s*센터|센터|(?<![a-z])(?:corp|dc)(?![a-z])/g);
+
+  // 주제 기본값과 지표 낱말 정리
+  if (!out.topic) out.topic = 'devices';
+  if (out.top) {
+    out.top.metric = bare[0] || out.conds[0]?.metric || 'cpu';
+    say('정렬', `${METRIC_LABEL[out.top.metric]} 높은 순 ${out.top.n}개`);
+  } else if (bare.length) {
+    out.metrics = [...new Set(bare)];
+    if (out.topic === 'devices' && !out.states.length && !out.conds.length) { out.top = { n: 10, metric: bare[0] }; say('정렬', `${METRIC_LABEL[bare[0]]} 높은 순 10개`); }
+    else say('지표', out.metrics.map((x) => METRIC_LABEL[x]).join(', '));
+  }
+  if (out.count) say('답', '개수');
+
+  // 이름처럼 보이는 낱말(하이픈·숫자가 든 3자 이상) — 장비 이름 일부로 찾는다.
+  out.names = [];
+  q = q.replace(/(?<=\s)([a-z0-9][a-z0-9_.\-]{2,63})(?=\s)/g, (w) => {
+    if (/[\-_.]/.test(w) || (/\d/.test(w) && /[a-z]/.test(w))) { out.names.push(w); return ' '; }
+    return w;
+  });
+  if (out.names.length) say('이름', out.names.join(', '));
+
+  out.unknown = q.split(' ').map((w) => w.replace(PARTICLE, '')).filter((w) => w && !STOP.has(w) && !/^\d+$/.test(w) && !/^[%~·\-()]+$/.test(w));
+  return out;
+}
