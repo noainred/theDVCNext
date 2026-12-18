@@ -15,6 +15,7 @@ import { effectiveWarrantySql } from '../warranty/warranty.js';
 import { buildMixOf, buildLabel } from '../cluster/builds.js';
 import { hostSecurityOf, ntpDriftOf, securityChecks, securityCounts, SECURE_SINCE_FIELDS } from './hostSecurity.js';
 import { bootOf, bootChecks, bootCounts } from './hostBoot.js';
+import { applianceOf, applianceChecks, applianceView, applianceCondition } from '../appliance/appliance.js';
 import { colToTags } from '../tags.js';
 import { inletOf } from '../util/inlet.js';
 
@@ -77,9 +78,18 @@ export function vcenterList(db, corps, at = Date.now()) {
       WHERE v.type = 'vcenter' AND v.status != 'retired' AND v.corp_id IN (SELECT value FROM json_each(?))`).all(ids(corps));
   const tilted = new Map();
   for (const x of imbalancedClusters(db, corps.map((c) => c.id))) tilted.set(x.vcenterId, (tilted.get(x.vcenterId) || 0) + 1);
+  // 어플라이언스 색(appliance.js 판정) — 걸린 것이 없으면 ok, 못 읽었으면 null
+  const apTone = new Map();
+  for (const r of db.prepare('SELECT device_id, data FROM vcenter_appliance WHERE corp_id IN (SELECT value FROM json_each(?))').all(ids(corps))) {
+    let d = null;
+    try { d = JSON.parse(r.data); } catch { d = null; }
+    const bad = applianceCondition(d);
+    apTone.set(r.device_id, bad === null ? null : bad.some((x) => x.color === 'red') ? 'bad' : bad.length ? 'warn' : 'ok');
+  }
   const out = rows.map((v) => {
     const c = cl.get(v.id); const m = vm.get(v.id);
     return {
+      appliance: apTone.get(v.id) ?? null,
       id: v.id, name: v.name, corpId: v.corp_id, corpCode: v.corp_code, datacenterId: v.dc_id, datacenterCode: v.dc_code, state: health(v.corp_id, v.id, v.tags).state,
       clusters: c?.n || 0, hosts: c?.hosts || 0, hostsActive: c?.active || 0, clusterIssues: c?.issues || 0, clusterImbalanced: tilted.get(v.id) || 0, vms: m?.n || 0, vmsOn: m?.on_n || 0, vmListed: !!m,
     };
@@ -197,12 +207,15 @@ export function vcenterView(db, vc, at = Date.now()) {
     accessible: d.accessible, maintenance: d.maintenance, daysToFull: d.forecast?.daysToFull ?? null,
     vms: dsKnown ? dsUse.get(d.key)?.vms || 0 : null, vmsOn: dsKnown ? dsUse.get(d.key)?.vmsOn || 0 : null,
   }));
-  return { clusters: out, datastores, dsPct: DEFAULT_DATASTORE_PCT, vmSync: sync ? { reportedAt: sync.reported_at, count: sync.count } : null, checks: vcenterChecks(out, rows, sync, at, datastores), totals: { vms: rows.length, vmsOn, hosts: placed.size } };
+  // 어플라이언스 상태(엣지 0.15.0+, appliance/appliance.js) — 못 받았으면 null
+  const app = applianceOf(db, vc.id);
+  return { clusters: out, datastores, dsPct: DEFAULT_DATASTORE_PCT, vmSync: sync ? { reportedAt: sync.reported_at, count: sync.count } : null, appliance: applianceView(app, at),
+    checks: vcenterChecks(out, rows, sync, at, datastores, app), totals: { vms: rows.length, vmsOn, hosts: placed.size } };
 }
 
-/** '이 vCenter 에서 볼 것' — 나쁜 것 먼저. 판정은 클러스터·VM 모듈 결과를 그대로 모은다. */
-function vcenterChecks(clusters, rows, sync, at, datastores = []) {
-  const out = [];
+/** '이 vCenter 에서 볼 것' — 나쁜 것 먼저. 판정은 클러스터·VM·어플라이언스 모듈 결과를 그대로 모은다. */
+function vcenterChecks(clusters, rows, sync, at, datastores = [], app = null) {
+  const out = [...applianceChecks(app, at)];
   for (const c of clusters) {
     if (c.key === null) continue;
     // over·tight 는 CPU·메모리 중 나쁜 쪽으로 정해진다(clusterCapacity) — 글도 그 자원으로

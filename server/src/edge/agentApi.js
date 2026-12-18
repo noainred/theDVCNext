@@ -24,6 +24,7 @@ import { sanitizeVms, applyVms, MAX_VMS } from '../vms/vms.js';
 import { sanitizeDatastores, datastoreWriter } from '../datastore/datastores.js';
 import { sanitizeClusters, clusterWriter } from '../cluster/clusters.js';
 import { sanitizeAlarms, alarmWriter } from '../vcalarm/alarms.js';
+import { sanitizeAppliance, applianceWriter } from '../appliance/appliance.js';
 import { maintWriter } from '../hostmaint/hostmaint.js';
 
 export const MAX_REPORT_DEVICES = 20000;
@@ -151,6 +152,7 @@ export function sanitizeReport(body, knownNames, receivedAt) {
       datastores: sanitizeDatastores(d.datastores),
       clusters: sanitizeClusters(d.clusters),
       alarms: sanitizeAlarms(d.alarms, receivedAt),
+      appliance: sanitizeAppliance(d.appliance, receivedAt),
       // vCenter 유지보수 모드(ESXi 호스트) — 참/거짓만, 그 밖은 '모름'(null, 기록을 건드리지 않는다).
       vcMaintenance: typeof d.vcMaintenance === 'boolean' ? d.vcMaintenance : null,
     });
@@ -240,6 +242,7 @@ export function agentApiRouter(db) {
     const writeDatastores = datastoreWriter(db, c.id);
     const writeClusters = clusterWriter(db, c.id);
     const writeAlarms = alarmWriter(db, c.id);
+    const writeAppliance = applianceWriter(db, c.id);
     const writeMaint = maintWriter(db, c.id);
     let rolled = 0;
     // 서비스 점검 — 이 법인의 사용 중인 점검 id 만 받는다. 판정은 중앙(judge).
@@ -273,6 +276,9 @@ export function agentApiRouter(db) {
         if (s.clusters) writeClusters(id, s.clusters, rep.observedAt);
         if (s.alarms && !isVcenter.has(id)) s.alarms = null;
         if (s.alarms) writeAlarms(id, s.alarms, receivedAt);
+        // 어플라이언스 상태도 vCenter 장비 것만(이벤트 판단 전에 걸러 둔다).
+        if (s.appliance && !isVcenter.has(id)) s.appliance = null;
+        if (s.appliance) writeAppliance(id, s.appliance, rep.observedAt);
         // 유지보수 모드는 ESXi 호스트 장비 것만 — 이벤트 판단(무음) 전에 써 둔다(같은 보고의 꺼짐도 무음이 되게).
         if (isEsxi.has(id)) writeMaint(id, s.vcMaintenance, rep.observedAt);
         if (s.tls) tlsUp.run(id, c.id, s.tls.notAfter, JSON.stringify(s.tls), s.tls.checkedAt);

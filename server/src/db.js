@@ -353,6 +353,13 @@ CREATE TABLE IF NOT EXISTS vc_alarms (
   PRIMARY KEY (vcenter_id, a_key)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS idx_vc_alarms_corp ON vc_alarms(corp_id, entity_type, entity);
+-- vCenter 어플라이언스 상태(엣지 0.15.0+, REST /api/appliance) — vCenter 장비마다 마지막 보고 한 줄(appliance/appliance.js).
+CREATE TABLE IF NOT EXISTS vcenter_appliance (
+  device_id INTEGER PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+  corp_id INTEGER NOT NULL,
+  data TEXT NOT NULL,
+  observed_at INTEGER NOT NULL
+);
 -- vCenter 유지보수 모드 호스트 — 엣지가 ESXi 호스트 보고에 싣는 vcMaintenance. 참인 동안 처음 본 시각(since)을 지키고, 거짓이 오면 지운다.
 CREATE TABLE IF NOT EXISTS host_maintenance (
   device_id INTEGER PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,

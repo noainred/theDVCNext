@@ -36,7 +36,7 @@ export const LABEL = {
 };
 export const label = (k) => LABEL[k] || k;
 /** 이벤트 값의 단위 — 서버 notify.valueUnit 과 같다. */
-export const valueUnit = (kind) => (kind === 'breach:latency' ? 'ms' : kind === 'cert' || kind === 'forecast' ? '일' : kind === 'port' || kind === 'check' ? '개' : kind === 'port_errors' || kind === 'log' || kind === 'vcalarm' ? '건' : '%');
+export const valueUnit = (kind) => (kind === 'breach:latency' ? 'ms' : kind === 'cert' || kind === 'forecast' ? '일' : kind === 'port' || kind === 'check' || kind === 'appliance' ? '개' : kind === 'port_errors' || kind === 'log' || kind === 'vcalarm' ? '건' : '%');
 /** 이벤트 값 표기 — 인증서는 '남은 N일 / 경고 M일'. */
 export function eventValueText(e) {
   if (e.value == null) return e.kind === 'datastore' ? '접근 불가' : '—';

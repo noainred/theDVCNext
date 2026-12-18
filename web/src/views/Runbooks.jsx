@@ -3,7 +3,7 @@ import { get, post, patch, del, fmtTime, label } from '../api.js';
 import Table from '../components/Table.jsx';
 import { ErrorBox, Card, Field } from '../components/ui.jsx';
 
-const KINDS = [['down', '장애'], ['stale', '보고 끊김'], ['breach:cpu', 'CPU 임계 초과'], ['breach:memory', '메모리 임계 초과'], ['breach:disk', '디스크 임계 초과'], ['breach:ready', 'CPU 준비율 임계 초과'], ['breach:latency', '디스크 지연 임계 초과'], ['hardware', '하드웨어 이상'], ['cert', '인증서 만료 임박'], ['forecast', '용량 가득 참 예고'], ['port', '스위치 포트 err-disabled'], ['port_errors', '스위치 포트 오류 증가'], ['check', '서비스 점검 실패'], ['log', '심각 로그(syslog)'], ['datastore', '데이터스토어 용량'], ['cluster', '클러스터 N+1 부족'], ['vcalarm', 'vCenter 경보']];
+const KINDS = [['down', '장애'], ['stale', '보고 끊김'], ['breach:cpu', 'CPU 임계 초과'], ['breach:memory', '메모리 임계 초과'], ['breach:disk', '디스크 임계 초과'], ['breach:ready', 'CPU 준비율 임계 초과'], ['breach:latency', '디스크 지연 임계 초과'], ['hardware', '하드웨어 이상'], ['cert', '인증서 만료 임박'], ['forecast', '용량 가득 참 예고'], ['port', '스위치 포트 err-disabled'], ['port_errors', '스위치 포트 오류 증가'], ['check', '서비스 점검 실패'], ['log', '심각 로그(syslog)'], ['datastore', '데이터스토어 용량'], ['cluster', '클러스터 N+1 부족'], ['vcalarm', 'vCenter 경보'], ['appliance', 'vCenter 어플라이언스 상태']];
 const TYPES = ['vcenter', 'esxi_host', 'server', 'storage', 'network', 'san_switch', 'other'];
 const EMPTY = { kind: 'down', deviceType: '', tagFilter: '', title: '', steps: '' };
 
