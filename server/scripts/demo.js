@@ -8,7 +8,7 @@ import { openDb } from '../src/db.js';
 import { createApp } from '../src/app.js';
 import { ensureInitialAdmin } from '../src/bootstrap.js';
 import { refreshInsights } from '../src/insight/insights.js';
-import { demoDevices, demoVms, DEMO_SERVICES, vmLoad } from './demoData.js';
+import { demoDevices, demoVms, DEMO_SERVICES, vmLoad, demoConfigChanges } from './demoData.js';
 import { buildServices } from '../src/service/services.js';
 import { reasonOf } from '../src/service/history.js';
 
@@ -198,6 +198,8 @@ db.prepare("UPDATE vms SET first_seen_at = ?, power_since = NULL WHERE power = '
     ins.run(vc.corp_id, vc.id, `vm-gone-${vc.id}`, gone, 'removed', on[0].host_name, null, end - 52 * H, end - 53 * H);
   }
 }
+// 구성 변경 기록(합성) — 컴퓨팅 › 물리 서버 › 구성 변경(demoData.js demoConfigChanges)
+demoConfigChanges(db, end);
 // VM 사용률 지난 29일(합성, vm_usage_daily) — 'VM 크기 맞추기' 를 바로 볼 수 있게 하루 24개 표본(1시간마다, demoData.js vmLoad)의 최대·평균을 적는다.
 //   오늘 줄은 VM 목록을 받을 때 서버가 적는다. 마지막 vCenter 는 엣지를 0.10.0 으로 5일 전에 올린 것으로(표본 부족), 새로 보인 VM 은 기록 없음.
 {

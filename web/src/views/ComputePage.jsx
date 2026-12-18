@@ -6,6 +6,7 @@ import { ErrorBox } from '../components/ui.jsx';
 import Table from '../components/Table.jsx';
 import VmList, { TOOLS_RUN, TOOLS_VER, SOFT_FLAGS, osLifeText } from '../components/VmList.jsx';
 import VmChangesView, { ChangeList } from '../components/VmChanges.jsx';
+import InfraChanges from '../components/InfraChanges.jsx';
 import { VmUsage } from '../components/Rightsize.jsx';
 import { runway } from '../components/Clusters.jsx';
 import { DeviceMetrics } from '../components/MetricsPanel.jsx';
@@ -1391,9 +1392,9 @@ function ClusterMatrix({ corpId, col, onCol }) {
 const hostSub = (r) => <><a href={`#/compute/virtual${q({ vc: r.vcenterId })}`}>{r.vcenter}</a> › {r.cluster}{r.vmsOn ? ` · 켜진 VM ${r.vmsOn}` : ''}</>;
 const hwSub = (r) => <>{r.corpCode} › {r.datacenterCode} · {r.type === 'esxi_host' ? `ESXi${r.cluster ? ` (${r.cluster})` : ''}` : '서버'}{r.model ? ` · ${r.model}` : ''}</>;
 
-const SRV_VIEWS = [['', '서버 칸'], ['hosts', 'ESXi 점검표'], ['hw', '하드웨어 점검표']];
+const SRV_VIEWS = [['', '서버 칸'], ['hosts', 'ESXi 점검표'], ['hw', '하드웨어 점검표'], ['changes', '구성 변경']];
 function ServersTab({ corpId, filter, onFilter, view = '', col = '', onView }) {
-  const [d, err] = useLoad(view === 'hosts' || view === 'hw' ? null : `/api/compute/servers${q({ corpId })}`);
+  const [d, err] = useLoad(view === 'hosts' || view === 'hw' || view === 'changes' ? null : `/api/compute/servers${q({ corpId })}`);
   const [picked, setPicked] = useState(null);
   const [mode, setMode] = useState('tone');
   const [focus, setFocus] = useState(null); // 값 보기에서 고른 칸(구간 번호 · 'none')
@@ -1419,6 +1420,7 @@ function ServersTab({ corpId, filter, onFilter, view = '', col = '', onView }) {
       empty="볼 수 있는 물리 서버(ESXi 호스트·서버 장비)가 없습니다."
       note={(d) => `부분 칸은 Redfish(BMC) 상태, 흡기는 ASHRAE 권장 ${d.inlet.recommendedMax}°C 넘으면 주의·허용 ${d.inlet.allowedMax}°C 넘으면 문제, 보증·EOL 은 지나면 주의·${d.soonDays}일 안이면 참고. — 는 값을 받지 못한 칸(BMC 계정 없음·센서 없음·날짜 미등록)으로 정상으로 세지 않습니다.`} /></>;
   }
+  if (view === 'changes') return <>{viewSeg}<InfraChanges corpId={corpId} /></>;
   if (err) return <ErrorBox error={err} />;
   if (!d) return <div className="muted">불러오는 중…</div>;
   if (!all.length) return <div className="card muted">볼 수 있는 물리 서버(ESXi 호스트·서버 장비)가 없습니다.</div>;
