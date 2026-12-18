@@ -217,3 +217,12 @@ a.badge-link { text-decoration: none; }
 .pm-text { width: 100%; min-height: 420px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.5; box-sizing: border-box; }
 .cal-lifecycle::before { background: #b42318; }
 .warn-inline { color: #b54708; }
+
+/* 의존 트리 */
+.deptree, .deptree ul { list-style: none; margin: 0; padding: 0; }
+.deptree ul { padding-left: 18px; border-left: 1px solid #e5e7eb; margin-left: 9px; }
+.deptree li { margin: 2px 0; min-width: 0; }
+.dt-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 3px 0; min-width: 0; }
+.dt-row a { overflow-wrap: anywhere; }
+.dt-tog { width: 18px; flex: 0 0 18px; padding: 0; border: 0; background: none; cursor: pointer; color: inherit; font-size: 12px; line-height: 18px; text-align: center; }
+.linkish { border: 0; background: none; padding: 2px 0; color: #1d4ed8; cursor: pointer; font-size: 13px; }
