@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { get, fmtTime, label } from '../../api.js';
+import { get, put, post, fmtTime, label } from '../../api.js';
 import { ErrorBox, Card } from '../../components/ui.jsx';
 import { Crumbs } from '../../components/nav.jsx';
 import EventsTable from '../../components/EventsTable.jsx';
@@ -14,6 +14,15 @@ export default function IncidentPage({ corpId, incidentId }) {
   useEffect(() => { load(); }, [load]);
   if (error && !d) return <ErrorBox error={error} />;
   if (!d) return <div className="muted">불러오는 중…</div>;
+  const assign = async (v) => {
+    setError(null);
+    try { await put(`/api/corps/${corpId}/incidents/${incidentId}/assignee`, { userId: v ? Number(v) : null }); load(); } catch (e) { setError(e); }
+  };
+  const ackAll = async () => {
+    setError(null);
+    try { await post(`/api/corps/${corpId}/incidents/${incidentId}/ack`); load(); } catch (e) { setError(e); }
+  };
+  const unacked = d.events.filter((e) => e.open && !e.ackedAt).length;
   const kindsOf = (dev) => dev.kinds.map((k) => d.byKind.find((x) => x.kind === k)?.label || k).join(', ');
   return (
     <>
@@ -30,6 +39,18 @@ export default function IncidentPage({ corpId, incidentId }) {
           <p className="sub">시작 {fmtTime(d.openedAt)}{d.closedAt ? ` · 복구 ${fmtTime(d.closedAt)}` : ''} · {d.byKind.map((k) => `${k.label} ${k.count}`).join(' · ')}</p>
         </div>
         <button onClick={load}>새로고침</button>
+      </div>
+      <ErrorBox error={error} />
+      <div className="inc-bar">
+        <span><span className="muted">담당자</span> <b>{d.assignee ? d.assignee.username : '없음'}</b>{d.assignee?.at && <span className="muted small"> · {fmtTime(d.assignee.at)} 지정</span>}</span>
+        {d.canManage && (
+          <select aria-label="담당자 지정" value={d.assignee?.id ?? ''} onChange={(e) => assign(e.target.value)}>
+            <option value="">담당자 없음</option>
+            {d.assignable.map((u) => <option key={u.id} value={u.id}>{u.username}{u.displayName ? ` (${u.displayName})` : ''}</option>)}
+          </select>
+        )}
+        <span><span className="muted">미확인 열린 이벤트</span> <b className={unacked ? 'bad-text' : ''}>{unacked}건</b></span>
+        {d.canManage && unacked > 0 && <button className="primary" onClick={ackAll}>사건 전체 확인</button>}
       </div>
       <Card title="요약">
         <p style={{ margin: 0, lineHeight: 1.6 }}>{d.summary}</p>

@@ -20,6 +20,7 @@ export default function IncidentsTable({ rows, showCorp = false, limit = 0, empt
         { key: 'openedAt', title: '시작', render: (r) => <span title={fmtTime(r.openedAt)}>{ago(r.openedAt)}</span> },
         { key: 'eventCount', title: '이벤트', render: (r) => `${r.eventCount}건${r.open && r.openEvents !== r.eventCount ? ` (열림 ${r.openEvents})` : ''}` },
         { key: 'deviceCount', title: '장비', render: (r) => `${r.deviceCount}대` },
+        { key: 'assignee', title: '담당자', sort: (r) => r.assignee?.username ?? null, render: (r) => r.assignee?.username || '—' },
         {
           key: 'headline', title: '원인 후보(추정)', sort: (r) => r.headline?.title || '',
           render: (r) => (r.headline ? <>{r.headline.title} <span className={`badge ${CONF[r.headline.confidence][1]}`}>{CONF[r.headline.confidence][0]}</span></> : <span className="muted">{r.open ? '—' : '상세에서 확인'}</span>),

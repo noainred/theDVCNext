@@ -1,17 +1,20 @@
 // 사건 조회 — 범위는 이벤트와 같다(중앙은 전 법인, 법인 사용자는 소속 법인. 범위 밖 법인은 404).
+// 사건 담당자 지정·사건 단위 확인 — 그 법인 소속 관리자·운영자만(중앙 역할은 읽기만). 담당자도 그 법인의 관리자·운영자 중에서만 고른다.
 import express from 'express';
 import { requireAuth, readableCorpIds, canManageDevices } from '../auth/access.js';
 import { readCorpOr404 } from '../routes/corps.js';
 import { eventOut } from '../routes/events.js';
 import { KIND_LABEL } from '../edge/events.js';
-import { wrap, notFound } from '../validate.js';
+import { wrap, notFound, forbidden, bad, intId } from '../validate.js';
+import { audit } from '../audit.js';
+import { now, tx } from '../db.js';
 import { analyzeIncident } from './incidents.js';
 
 const limitOf = (q) => Math.min(Math.max(Number(q) || 100, 1), 500);
 
 export function listIncidents(db, where, args, limit) {
-  const rows = db.prepare(`SELECT i.*, c.code AS corp_code, d.code AS dc_code FROM incidents i JOIN corporations c ON c.id = i.corp_id
-    LEFT JOIN datacenters d ON d.id = i.datacenter_id WHERE ${where.join(' AND ') || '1'} ORDER BY (i.closed_at IS NOT NULL), i.last_event_at DESC LIMIT ?`).all(...args, limit);
+  const rows = db.prepare(`SELECT i.*, c.code AS corp_code, d.code AS dc_code, u.username AS assignee_name FROM incidents i JOIN corporations c ON c.id = i.corp_id
+    LEFT JOIN datacenters d ON d.id = i.datacenter_id LEFT JOIN users u ON u.id = i.assignee_id WHERE ${where.join(' AND ') || '1'} ORDER BY (i.closed_at IS NOT NULL), i.last_event_at DESC LIMIT ?`).all(...args, limit);
   if (!rows.length) return [];
   const ids = JSON.stringify(rows.map((r) => r.id));
   const stats = new Map(db.prepare(`SELECT incident_id, COUNT(DISTINCT device_id) AS devices, SUM(ended_at IS NULL) AS open_events, SUM(muted) AS muted
@@ -25,6 +28,7 @@ export function listIncidents(db, where, args, limit) {
       openedAt: r.opened_at, lastEventAt: r.last_event_at, closedAt: r.closed_at, open: r.closed_at === null,
       eventCount: r.event_count, deviceCount: st.devices, openEvents: st.open_events, allMuted: st.muted === r.event_count && r.event_count > 0,
       headline: head ? { title: head.title, confidence: head.confidence } : null,
+      assignee: r.assignee_id ? { id: r.assignee_id, username: r.assignee_name || '(삭제된 사용자)' } : null,
     };
   });
 }
@@ -41,6 +45,7 @@ export function incidentsRouter(db) {
       where.push(`i.corp_id IN (SELECT value FROM json_each(?))`); args.push(JSON.stringify(ids));
     }
     if (req.query.open === '1') where.push('i.closed_at IS NULL');
+    if (req.query.mine === '1') { where.push('i.assignee_id = ?'); args.push(req.user.id); }
     res.json(listIncidents(db, where, args, limitOf(req.query.limit)));
   });
 
@@ -64,7 +69,49 @@ export function incidentsRouter(db) {
       open: inc.closed_at === null, eventCount: inc.event_count, datacenter: a.datacenter, summary: a.summary, hypotheses: a.hypotheses,
       byKind: Object.entries(a.byKind).map(([k, n]) => ({ kind: k, label: KIND_LABEL[k] || k, count: n })), devices: a.devices, events: evs,
       canManage: canManageDevices(req.user, c.id),
+      assignee: inc.assignee_id ? { id: inc.assignee_id, username: db.prepare('SELECT username FROM users WHERE id = ?').get(inc.assignee_id)?.username || '(삭제된 사용자)', at: inc.assigned_at } : null,
+      assignable: canManageDevices(req.user, c.id) ? assignable(c.id) : [],
     });
+  }));
+
+  /** 담당자로 고를 수 있는 사람 — 그 법인 관리자·운영자(사용 중인 계정). */
+  const assignable = (corpId) => db.prepare(`SELECT u.id, u.username, u.display_name, m.role FROM memberships m JOIN users u ON u.id = m.user_id
+    WHERE m.corp_id = ? AND m.role IN ('corp_admin', 'corp_operator') AND u.disabled = 0 ORDER BY u.username`).all(corpId)
+    .map((u) => ({ id: u.id, username: u.username, displayName: u.display_name, role: u.role }));
+  const incOr404 = (c, raw) => {
+    const inc = db.prepare('SELECT * FROM incidents WHERE id = ? AND corp_id = ?').get(intId(raw), c.id);
+    if (!inc) throw notFound('incident');
+    return inc;
+  };
+  const mustManage = (u, c) => { if (!canManageDevices(u, c.id)) throw forbidden('법인 소속 관리자·운영자만 사건을 처리할 수 있습니다.'); };
+
+  /** 담당자 지정·해제 — body { userId: number | null } */
+  r.put('/corps/:corpId/incidents/:id(\\d+)/assignee', wrap((req, res) => {
+    const c = readCorpOr404(db, req.user, req.params.corpId);
+    const inc = incOr404(c, req.params.id);
+    mustManage(req.user, c);
+    const raw = req.body?.userId;
+    let uid = null;
+    if (raw !== null) {
+      if (typeof raw !== 'number') throw bad('userId 는 사용자 id(수) 또는 null 입니다.');
+      uid = intId(raw, 'userId');
+      if (!assignable(c.id).some((u) => u.id === uid)) throw bad('이 법인의 관리자·운영자만 담당자로 지정할 수 있습니다.');
+    }
+    db.prepare('UPDATE incidents SET assignee_id = ?, assigned_at = ? WHERE id = ?').run(uid, uid ? now() : null, inc.id);
+    const name = uid ? db.prepare('SELECT username FROM users WHERE id = ?').get(uid).username : null;
+    audit(db, req.user, 'incident.assign', { corpId: c.id, target: `사건 #${inc.id}`, detail: { assignee: name } });
+    res.json({ assignee: uid ? { id: uid, username: name } : null });
+  }));
+
+  /** 사건 단위 확인 — 사건에 묶인 열린·미확인 이벤트를 한 번에 확인한다(미확인 재알림이 멈춘다). */
+  r.post('/corps/:corpId/incidents/:id(\\d+)/ack', wrap((req, res) => {
+    const c = readCorpOr404(db, req.user, req.params.corpId);
+    const inc = incOr404(c, req.params.id);
+    mustManage(req.user, c);
+    const t = now();
+    const n = tx(db, () => db.prepare('UPDATE events SET acked_by = ?, acked_at = ? WHERE incident_id = ? AND ended_at IS NULL AND acked_at IS NULL').run(req.user.id, t, inc.id).changes);
+    if (n) audit(db, req.user, 'incident.ack', { corpId: c.id, target: `사건 #${inc.id}`, detail: { events: n } });
+    res.json({ acked: n });
   }));
 
   return r;
