@@ -894,6 +894,13 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
   네트워크 이름으로만 찾고(`listVms` `netLike`, VM 낱말 없이 '포트그룹 X' 도), '네트워크 없는 VM' 은 켜졌는데 nets 가 빈 VM(`noNet`), '네트워크 바뀐 VM' 은 변경 kind `network`.
 - 네트워크 구성 수(#171): `portgroups.js` `driftCounts`(비교한 클러스터·주의 항목이 있는 클러스터) → 컴퓨팅 요약 `netDrift`(클러스터 카드 '네트워크 구성 N'), 아침 요약 컴퓨팅 줄,
   주간 리포트 lifecycle `driftKnown`·`netDrift`·하이라이트·합계 `clustersNetDrift`.
+- VM 메모리 회수·디스크 통합·관리 연결(#173, 엣지 0.19.0 — VM 목록에 `balloonMb`·`swapMb`(켜진 VM)·`consolidate`·`conn`):
+  중앙 `vms.balloon_mb`·`swap_mb`·`consolidate`(1/0)·`conn`(모르면 null). 점검 항목(`vms.js` 판정 하나): `memReclaim` = 켜진 VM 의 벌룬 또는 호스트 스왑 > 0 MB,
+  `consolidate` = 디스크 통합 필요, `conn` = 관리 연결 orphaned·inaccessible·invalid(호스트가 끊겨 생긴 disconnected 는 호스트 상태가 보여 주므로 뺌).
+  VM 칸은 `conn` 이면 빨강. 가상화 볼 것: 호스트마다 kind `memreclaim`(주의 — VM 수·벌룬·스왑 합·많은 VM 3대, 호스트 메모리 사용 80% 아래면 '호스트 부족보다 VM 메모리 제한·남은 스왑일 수 있음',
+  `compute.js` `memReclaimOf`) · kind `vmconn`(문제, VM 목록 `?flag=conn` 으로) · VM 점검 줄에 '디스크 통합 필요'. 전체 볼 것도 같은 판정.
+  VM 화면 점검 줄(호스트 메모리 사용률로 원인 갈래)·구성 '회수 중'·'디스크 통합 필요'·'관리 연결', VM 목록 사용률 칸 '회수 N GB', 서비스 살펴볼 것(연결 이상 = 문제, 회수 = 주의).
+  스왑된 양은 압박이 끝난 뒤에도 그 페이지를 다시 쓰거나 vMotion 할 때까지 남아 '지나간 압박' 도 잡힙니다(글에 적음). 값은 VM 목록을 받을 때(최대 1시간) 것입니다. 이벤트는 만들지 않습니다.
 
 ## 서비스 (`server/src/service/`, 컴퓨팅 › 서비스 `#/compute/services`)
 

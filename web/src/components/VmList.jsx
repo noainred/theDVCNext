@@ -83,7 +83,8 @@ export default function VmList({ corpId, datacenterId, vcenterId, hostId, showCo
     {
       key: 'use', title: '사용률', sort: (v) => v.cpuPct ?? null,
       render: (v) => (v.cpuPct == null && v.memPct == null ? <span className="muted" title="켜진 VM 의 마지막 표본(엣지 0.10.0+)">—</span>
-        : <span className="small" title="마지막 표본 — CPU · 활성 메모리"><span className={v.cpuPct >= 90 ? 'warn-text-inline' : ''}>CPU {v.cpuPct ?? '—'}%</span><div className={v.memPct >= 90 ? 'warn-text-inline' : 'muted'}>메모리 {v.memPct ?? '—'}%</div></span>),
+        : <span className="small" title="마지막 표본 — CPU · 활성 메모리"><span className={v.cpuPct >= 90 ? 'warn-text-inline' : ''}>CPU {v.cpuPct ?? '—'}%</span><div className={v.memPct >= 90 ? 'warn-text-inline' : 'muted'}>메모리 {v.memPct ?? '—'}%</div>
+          {(v.balloonMb > 0 || v.swapMb > 0) && <div className="warn-text-inline" title="호스트가 회수 중인 메모리 — 벌룬 · 호스트 스왑(엣지 0.19.0+)">회수 {Math.round(((v.balloonMb || 0) + (v.swapMb || 0)) / 102.4) / 10}GB</div>}</span>),
     },
     { key: 'committedGb', title: '디스크(GB)', render: (v) => (v.committedGb === null ? <span className="muted">—</span> : v.committedGb) },
     // IP 아래 붙은 네트워크(포트그룹, 엣지 0.17.0+) — 모르면 적지 않음

@@ -37,7 +37,7 @@ import { runConnTest } from './conntest.js';
 import { ensureSyslogListener } from './syslog.js';
 import { collectSnmp } from './snmp.js';
 
-export const VERSION = '0.18.0';
+export const VERSION = '0.19.0';
 
 /** '10.0.0.1' · 'host:8443' · '[fe80::1]:443' · 'https://vc.local/ui' → { host, port } */
 export function parseAddress(addr, defaultPort = 443) {
@@ -356,11 +356,11 @@ export async function collectVcenters(config, vcFile, { concurrency = 4, deadlin
   return out;
 }
 
-// vCenter 별 마지막으로 보낸 VM 목록 — { hash, at }. 디스크 사용량(committedGb)·그 순간 사용률(cpuPct·memPct)은 해시에서 뺀다(조금씩 바뀔 때마다 다시 보내지 않게 —
+// vCenter 별 마지막으로 보낸 VM 목록 — { hash, at }. 디스크 사용량(committedGb)·그 순간 사용률(cpuPct·memPct)·메모리 회수(balloonMb·swapMb)는 해시에서 뺀다(조금씩 바뀔 때마다 다시 보내지 않게 —
 // 사용률은 1시간마다 다시 보낼 때 표본으로 실린다).
 const vmSent = new Map();
 export const _resetVmSent = () => vmSent.clear();
-export const vmHash = (list) => crypto.createHash('sha256').update(JSON.stringify(list.map(({ committedGb, cpuPct, memPct, ...rest }) => rest))).digest('hex');
+export const vmHash = (list) => crypto.createHash('sha256').update(JSON.stringify(list.map(({ committedGb, cpuPct, memPct, balloonMb, swapMb, ...rest }) => rest))).digest('hex');
 
 /** 바뀐(또는 오래된) VM 목록만 중앙에 보낸다. 실패는 다음 주기에 다시 보낸다. 반환: 보낸 vCenter 수. */
 export async function pushVms(base, token, vmSink, { refreshMs = 3600000, send = call } = {}) {

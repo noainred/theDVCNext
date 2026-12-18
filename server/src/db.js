@@ -964,6 +964,8 @@ function migrate(db) {
   if (!has('vms', 'cpu_pct')) db.exec('ALTER TABLE vms ADD COLUMN cpu_pct REAL; ALTER TABLE vms ADD COLUMN mem_pct REAL;');
   // 붙은 네트워크(포트그룹) 이름 — 엣지 0.17.0+, JSON 배열 글(null = 모름)
   if (!has('vms', 'nets')) db.exec('ALTER TABLE vms ADD COLUMN nets TEXT');
+  // 메모리 회수(벌룬·스왑 MB, 켜진 VM)·디스크 통합 필요·관리 연결 상태 — 엣지 0.19.0+(vms/vms.js 점검 항목 memReclaim·consolidate·conn)
+  if (!has('vms', 'balloon_mb')) db.exec('ALTER TABLE vms ADD COLUMN balloon_mb INTEGER; ALTER TABLE vms ADD COLUMN swap_mb INTEGER; ALTER TABLE vms ADD COLUMN consolidate INTEGER; ALTER TABLE vms ADD COLUMN conn TEXT;');
   // 서비스 알림 — off · bad(문제일 때) · warn(주의부터). alert_open_at = 알림을 연 시각(닫으면 null — 재시작해도 다시 열지 않게).
   if (!has('services', 'alert_level')) db.exec("ALTER TABLE services ADD COLUMN alert_level TEXT NOT NULL DEFAULT 'off'");
   if (!has('services', 'alert_open_at')) db.exec('ALTER TABLE services ADD COLUMN alert_open_at INTEGER');

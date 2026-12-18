@@ -294,6 +294,8 @@ export function demoVms(names, seed, at) {
         toolsVersion: i % 7 === 3 ? 'guestToolsNeedUpgrade' : 'guestToolsCurrent',
         committedGb: Math.round((40 + r * 200) * 10) / 10, status: i % 13 === 5 ? 'yellow' : 'green',
         ...(i % 6 === 1 ? { snapshots: 1 + (i % 3), oldestSnapshotAt: at - Math.round((1 + r * 20) * 86400000) } : { snapshots: 0 }),
+        // 엣지 0.19.0 모양 — 관리 연결·디스크 통합(첫 법인 첫 vCenter 의 14번째 VM 은 스냅숏을 지웠는데 통합이 남음)·메모리 회수(켜진 VM 은 0)
+        conn: 'connected', consolidate: seed === 0 && vi === 0 && i === 13, ...(off ? {} : { balloonMb: 0, swapMb: 0 }),
       });
       if (!off) Object.assign(vms[vms.length - 1], vmLoad(vms[vms.length - 1].name, at));
     }
@@ -305,7 +307,9 @@ export function demoVms(names, seed, at) {
           key: `${vc}-dev-${String(i).padStart(3, '0')}`, name: `${prefix}-dev-${String(i + 1).padStart(2, '0')}`,
           power: 'on', host: mgmt[i % mgmt.length], cpu: 8, memMb: 8192, guestOs: 'Ubuntu Linux (64-bit)', networks: ['dvpg-dev-v200'],
           ip: `10.${seed + 1}.${180 + vi}.${10 + i}`, tools: 'guestToolsRunning', toolsVersion: 'guestToolsCurrent',
-          committedGb: 60, status: 'green', snapshots: 0,
+          committedGb: 60, status: 'green', snapshots: 0, conn: 'connected', consolidate: false,
+          // 과할당 클러스터 — 몇 대는 호스트가 메모리를 회수 중(벌룬), 한 대는 호스트 스왑까지(합성)
+          balloonMb: i % 6 === 0 ? 768 + i * 32 : 0, swapMb: i === 12 ? 384 : 0,
         });
         Object.assign(vms[vms.length - 1], vmLoad(vms[vms.length - 1].name, at));
       }
@@ -318,10 +322,15 @@ export function demoVms(names, seed, at) {
           key: `${vc}-rpt-${String(i).padStart(3, '0')}`, name: `${prefix}-${svcB}-report-${String(i + 1).padStart(2, '0')}`, datastores: [`datastore-${seed}${vi}${i % 3}`],
           power: 'on', host: hot, cpu: 8, memMb: 16384, guestOs: 'Microsoft Windows Server 2022 (64-bit)', networks: ['dvpg-app-v120'],
           ip: `10.${seed + 1}.${190 + vi}.${10 + i}`, tools: 'guestToolsRunning', toolsVersion: 'guestToolsCurrent',
-          committedGb: 120, status: 'green', snapshots: 0,
+          committedGb: 120, status: 'green', snapshots: 0, conn: 'connected', consolidate: false, balloonMb: 0, swapMb: 0,
         });
         Object.assign(vms[vms.length - 1], vmLoad(vms[vms.length - 1].name, at));
       }
+    }
+    // 셋째 법인 둘째 vCenter — 데이터스토어를 잃어 '접근 불가' 로 남은 옛 VM 하나(관리 연결 이상 데모, 합성)
+    if (seed === 2 && vi === 1 && hosts.length) {
+      vms.push({ key: `${vc}-lost-000`, name: `${prefix}-ops-old-01`, power: 'off', host: hosts[2 % hosts.length], cpu: 2, memMb: 4096, guestOs: null, networks: [],
+        ip: null, tools: null, toolsVersion: null, committedGb: null, status: 'gray', snapshots: 0, conn: 'inaccessible' });
     }
     out[vc] = vms;
   }
