@@ -89,3 +89,18 @@ test('기준선 관리는 중앙 관리자만, 법인 준수 현황은 조회 �
   assert.equal((await t.call(s.tok.admin, 'DELETE', `/api/baselines/${id}`)).status, 200);
   assert.equal((await t.call(s.tok.admin, 'DELETE', `/api/baselines/${id}`)).status, 404);
 });
+
+test('질문 칸 — 버전 기준 미달', async () => {
+  const b = await t.call(s.tok.admin, 'POST', '/api/baselines', { name: 'ESXi 빌드 기준', field: 'esxiBuild', minimum: '24022510', deviceType: 'esxi_host' });
+  assert.equal(b.status, 201);
+  const kr = (await t.call(s.tok.krview, 'POST', '/api/ask', { q: '버전 기준 미달 ESXi' })).body;
+  assert.equal(kr.topic, 'baselines');
+  assert.deepEqual(kr.unknown, []); // '미달' 까지 주제로 알아듣는다
+  assert.deepEqual(kr.rows.map((r) => [r.corpCode, r.deviceName, r.value]), [['KR', 'kr-esx-1', '22380479']]); // 법인 사용자는 자기 법인만
+  const all = (await t.call(s.tok.cview, 'POST', '/api/ask', { q: '패치 안 된 장비 몇 대' })).body;
+  assert.equal(all.topic, 'baselines');
+  assert.equal(all.total, 2);
+  assert.match(all.text, /버전 기준 미달은 2건입니다/);
+  const tagged = (await t.call(s.tok.cview, 'POST', '/api/ask', { q: '구버전 env:prod' })).body;
+  assert.deepEqual(tagged.rows.map((r) => r.deviceName), ['kr-esx-1']);
+});

@@ -102,13 +102,29 @@ function input(body, cur) {
 }
 
 /** 법인 장비(퇴역 제외) + 구성 — 구성이 없는 장비도 넣는다(값 없음으로 센다). */
-function corpRows(db, corpId) {
-  return db.prepare(`SELECT d.id, d.name, d.type, d.tags, g.data FROM devices d LEFT JOIN device_config g ON g.device_id = d.id
+export function corpRows(db, corpId) {
+  return db.prepare(`SELECT d.id, d.name, d.type, d.tags, d.datacenter_id, g.data FROM devices d LEFT JOIN device_config g ON g.device_id = d.id
     WHERE d.corp_id = ? AND d.status != 'retired'`).all(corpId).map((x) => {
     let data = {};
     try { data = x.data ? JSON.parse(x.data) : {}; } catch { data = {}; }
-    return { deviceId: x.id, name: x.name, type: x.type, tags: colToTags(x.tags), data };
+    return { deviceId: x.id, name: x.name, type: x.type, datacenterId: x.datacenter_id, tags: colToTags(x.tags), data };
   });
+}
+
+/** 질문 칸용 — 볼 수 있는 법인들의 기준 미달 장비(한 장비가 여러 기준에 미달이면 줄마다). */
+export function belowRows(db, corps, match = () => true) {
+  const bs = db.prepare('SELECT * FROM version_baselines WHERE enabled = 1 ORDER BY name').all().map(out).map(forEval);
+  if (!bs.length) return [];
+  const rows = [];
+  for (const c of corps) {
+    const devs = corpRows(db, c.id).filter(match);
+    for (const b of bs) {
+      for (const x of evaluateBaseline(b, devs, 5000).below) {
+        rows.push({ corpId: c.id, corpCode: c.code, deviceId: x.deviceId, deviceName: x.name, value: x.value, baselineId: b.id, baselineName: b.name, fieldLabel: b.fieldLabel, minimum: b.minimum });
+      }
+    }
+  }
+  return rows;
 }
 
 export function baselinesRouter(db) {
