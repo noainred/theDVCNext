@@ -826,6 +826,10 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
   NTP 서버 '없음' 은 PTP 로 맞추는 호스트면 오탐일 수 있어 문구에 적습니다. 클러스터 안 NTP 서버 설정이 갈리면(다수와 다른 호스트) 참고.
   볼 것은 클러스터마다 종류별 한 줄(kind `secure`, 한 대면 host·deviceId → 물리 서버 화면). 응답: 호스트 `sec`({ issues, lockdown, ntpServers }), 클러스터 `ntpDrift`,
   물리 서버 한 대 `host.security`({ values, issues }). 화면: 클러스터 칩 '보안 구성 N대'·'NTP 설정 N가지', 호스트 칸 배지(첫 항목 + 나머지 수), 물리 서버 '구성·보안·수명' 줄.
+- 아침 요약·컴퓨팅 요약의 보안 구성·하드웨어 환경(#158): `hostSecurity.js` `securityCounts` — 호스트마다 같은 판정으로 주의 호스트 수(컴퓨팅 요약 `secureWarn`, 컴퓨팅 화면 ESXi 호스트 카드 '보안 구성 N',
+  아침 요약 컴퓨팅 줄). 주간 리포트의 하드웨어·환경 계산은 `compute/hwFacts.js` `hardwareFacts` 로 옮겨 아침 요약과 같이 씁니다 — 아침 요약 새 줄
+  '하드웨어·환경(지난 24시간)': 흡기 32°C(ASHRAE A1 허용 상한) 넘은 데이터센터 수와 최고값 · BMC 위험 기록 서버 수 · 교체 기한(보증·EOL 중 이른 날) 지난 서버 · 30일 안 교체 기한.
+  서버가 없는 법인만 대상이면 줄을 넣지 않습니다. 장비 이름은 넣지 않습니다(수만).
 
 ## 서비스 (`server/src/service/`, 컴퓨팅 › 서비스 `#/compute/services`)
 

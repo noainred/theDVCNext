@@ -13,7 +13,7 @@ import { monitoringFor } from '../policy/engine.js';
 import { policiesForCorp, listPolicies } from '../policy/store.js';
 import { effectiveWarrantySql } from '../warranty/warranty.js';
 import { buildMixOf, buildLabel } from '../cluster/builds.js';
-import { hostSecurityOf, ntpDriftOf, securityChecks, SECURE_SINCE_FIELDS } from './hostSecurity.js';
+import { hostSecurityOf, ntpDriftOf, securityChecks, securityCounts, SECURE_SINCE_FIELDS } from './hostSecurity.js';
 import { colToTags } from '../tags.js';
 import { inletOf } from '../util/inlet.js';
 
@@ -360,7 +360,7 @@ export function logs7dOf(logs, at) {
 
 /** 머리 요약 — 탭 수와 숫자 칸. */
 export function computeSummary(db, corps, at = Date.now()) {
-  if (!corps.length) return { vcenters: 0, clusters: 0, clusterIssues: 0, clusterImbalanced: 0, hosts: 0, maintHosts: 0, vms: 0, vmsOn: 0, servers: 0, esxi: 0, hwIssues: 0, services: 0 };
+  if (!corps.length) return { vcenters: 0, clusters: 0, clusterIssues: 0, clusterImbalanced: 0, hosts: 0, maintHosts: 0, vms: 0, vmsOn: 0, servers: 0, esxi: 0, hwIssues: 0, services: 0, secureWarn: 0 };
   const q = (sql) => db.prepare(sql).get(ids(corps));
   const dev = q(`SELECT SUM(type = 'vcenter') AS vc, SUM(type = 'esxi_host') AS esxi, SUM(type IN ('esxi_host', 'server')) AS servers FROM devices
     WHERE status != 'retired' AND corp_id IN (SELECT value FROM json_each(?))`);
@@ -376,5 +376,7 @@ export function computeSummary(db, corps, at = Date.now()) {
   return {
     vcenters: dev.vc || 0, clusters: cl.n || 0, clusterIssues: cl.issues || 0, clusterImbalanced: imbalancedClusters(db, corps.map((c) => c.id)).length, hosts: cl.hosts || 0, maintHosts: maint,
     vms: vm.n || 0, vmsOn: vm.on_n || 0, servers: dev.servers || 0, esxi: dev.esxi || 0, hwIssues: hw.n || 0, services: svc.n || 0,
+    // ESXi 보안 구성 주의 호스트(SSH·Shell 오래 켜짐·NTP) — hostSecurity.js 판정 그대로
+    secureWarn: securityCounts(db, corps.map((c) => c.id), at).warn,
   };
 }

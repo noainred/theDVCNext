@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { startServer, seed } from './_helpers.js';
 import { parseHostConfig, hostConfigInventory } from '../../edge/vcenter.js';
 import { sanitizeInventory } from '../src/inventory/inventory.js';
-import { hostSecurityOf, ntpDriftOf, securityChecks } from '../src/compute/hostSecurity.js';
+import { hostSecurityOf, ntpDriftOf, securityChecks, securityCounts } from '../src/compute/hostSecurity.js';
 
 const HOUR = 3600000;
 const svc = (key, running, policy) => `<HostService><key>${key}</key><label>${key}</label><required>false</required><uninstallable>false</uninstallable>`
@@ -98,6 +98,7 @@ test('가상화 화면·물리 서버 — 보안 구성 칸·볼 것, SSH 를 �
     const sec = v.checks.filter((k) => k.kind === 'secure');
     assert.deepEqual(sec.map((k) => [k.level, k.host ?? null, k.deviceId ?? null]), [['warn', 'esx-b', ids['esx-b']], ['info', null, null]]);
     assert.ok((await t.call(tok.krview, 'GET', '/api/compute/checks')).body.items.some((k) => k.kind === 'secure' && k.host === 'esx-b'));
+    assert.equal((await t.call(tok.krview, 'GET', '/api/compute/summary')).body.secureWarn, 1); // 컴퓨팅 요약·아침 요약 수
     // 물리 서버 한 대 — 값과 볼 것
     const d = (await t.call(tok.krview, 'GET', `/api/compute/servers/${ids['esx-b']}`)).body;
     assert.equal(d.host.security.values.sshRunning, '켜짐');
@@ -108,6 +109,8 @@ test('가상화 화면·물리 서버 — 보안 구성 칸·볼 것, SSH 를 �
     c = v.clusters.find((x) => x.name === 'prod');
     assert.deepEqual(c.hosts.map((h) => h.sec.issues.map((i) => `${i.key}:${i.level}`)), [['ssh:info'], [], []]);
     assert.ok(!(await t.call(tok.krview, 'GET', '/api/compute/checks')).body.items.some((k) => k.kind === 'secure' && k.level === 'warn'));
+    assert.deepEqual(securityCounts(t.db, [kr.id]), { known: 3, warn: 0, info: 1, byKey: { ssh: 1, shell: 0, ntp: 0, ntpd: 0 } });
+    assert.equal((await t.call(tok.krview, 'GET', '/api/compute/summary')).body.secureWarn, 0);
     const ch = t.db.prepare("SELECT device_id, old_value, new_value FROM config_changes WHERE field = 'sshRunning' ORDER BY device_id").all();
     assert.deepEqual(ch.map((r) => [r.device_id, r.old_value, r.new_value]), [[ids['esx-a'], '꺼짐', '켜짐'], [ids['esx-b'], '켜짐', '꺼짐']]);
     // 옛 엣지(보안 구성 없음) 보고는 값을 지우지 않는다

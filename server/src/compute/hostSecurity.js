@@ -84,3 +84,31 @@ export function securityChecks(cluster, hosts, drift = null) {
   }
   return out;
 }
+
+/**
+ * 법인들의 ESXi 호스트 보안 구성 수(아침 요약·컴퓨팅 요약) — 호스트마다 hostSecurityOf 그대로.
+ * → { known(구성을 읽은 호스트), warn(주의 항목이 있는 호스트), info(참고만 있는 호스트), byKey:{ ssh, shell, ntp, ntpd }(그 항목이 걸린 호스트) }
+ */
+export function securityCounts(db, corpIds, at = Date.now()) {
+  const out = { known: 0, warn: 0, info: 0, byKey: { ssh: 0, shell: 0, ntp: 0, ntpd: 0 } };
+  if (!corpIds.length) return out;
+  const ids = JSON.stringify(corpIds);
+  const changed = new Map();
+  for (const r of db.prepare('SELECT device_id, field, MAX(ts) AS ts FROM config_changes WHERE corp_id IN (SELECT value FROM json_each(?)) AND field IN (SELECT value FROM json_each(?)) GROUP BY device_id, field')
+    .all(ids, JSON.stringify(SECURE_SINCE_FIELDS))) {
+    if (!changed.has(r.device_id)) changed.set(r.device_id, {});
+    changed.get(r.device_id)[r.field] = r.ts;
+  }
+  for (const r of db.prepare(`SELECT c.device_id, c.data FROM device_config c JOIN devices d ON d.id = c.device_id
+    WHERE d.type = 'esxi_host' AND d.status != 'retired' AND d.corp_id IN (SELECT value FROM json_each(?))`).all(ids)) {
+    let cfg = null;
+    try { cfg = JSON.parse(r.data); } catch { cfg = null; }
+    const s = hostSecurityOf(cfg, changed.get(r.device_id) || {}, at);
+    if (!s.known) continue;
+    out.known += 1;
+    if (s.issues.some((i) => i.level === 'warn')) out.warn += 1;
+    else if (s.issues.length) out.info += 1;
+    for (const k of new Set(s.issues.map((i) => i.key))) out.byKey[k] += 1;
+  }
+  return out;
+}
