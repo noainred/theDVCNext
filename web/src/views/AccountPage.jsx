@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { get, post, label } from '../api.js';
 import { ErrorBox, Card, Field } from '../components/ui.jsx';
+import MySessions from '../components/Sessions.jsx';
 import QrCode from '../components/QrCode.jsx';
 import { Crumbs } from '../components/nav.jsx';
 
@@ -97,6 +98,7 @@ export default function AccountPage({ me, onLoggedOut, onChanged = () => {} }) {
         <p className="muted small">바꾸면 모든 세션이 끊기고 다시 로그인합니다.</p>
         <div className="actions"><button className="primary" onClick={changePw} disabled={!pw.currentPassword || !pw.newPassword}>변경</button></div>
       </Card>
+      {!me.otpEnrollmentRequired && <MySessions onLoggedOut={onLoggedOut} />}
     </>
   );
 }

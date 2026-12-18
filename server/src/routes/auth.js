@@ -62,7 +62,7 @@ export function authRouter(db, { secureCookie = false, secretKey } = {}) {
       }
     }
     fails.delete(key);
-    const token = createSession(db, u.id);
+    const token = createSession(db, u.id, { ip: req.ip || req.socket?.remoteAddress || '', ua: req.headers['user-agent'] || '' });
     audit(db, { id: u.id, username: u.username }, 'auth.login', u.totp_enabled ? { detail: { otp: true } } : undefined);
     res.setHeader('Set-Cookie', cookie(token, SESSION_TTL_MS));
     res.json({ ok: true, token });

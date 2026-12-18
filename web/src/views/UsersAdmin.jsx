@@ -53,6 +53,8 @@ export default function UsersAdmin({ corps, me }) {
   const toggle = (u) => run(() => patch(`/api/users/${u.id}`, { disabled: !u.disabled }), u.disabled ? '활성화했습니다.' : '비활성화했습니다(세션 종료).');
   const resetOtp = (u) => window.confirm(`${u.username} 의 OTP 를 초기화할까요? 기존 로그인 세션도 끊기고, 다음 로그인은 비밀번호만으로 됩니다.`)
     && run(() => post(`/api/users/${u.id}/otp/reset`), 'OTP 를 초기화했습니다(세션 종료).');
+  const kick = (u) => window.confirm(`${u.username} 의 로그인 세션을 모두 끊을까요? 비밀번호는 그대로이고 다시 로그인하면 됩니다.`)
+    && run(() => post(`/api/users/${u.id}/sessions/revoke`), '로그인 세션을 끊었습니다.');
   const remove = (u) => window.confirm(`${u.username} 을(를) 삭제할까요?`) && run(() => del(`/api/users/${u.id}`), '삭제했습니다.');
 
   return (
@@ -111,6 +113,7 @@ export default function UsersAdmin({ corps, me }) {
                 <div className="actions">
                   <button onClick={() => setEdit({ ...u, password: '' })}>수정</button>
                   {u.otpEnabled && <button onClick={() => resetOtp(u)}>OTP 초기화</button>}
+                  {u.id !== me.id && !u.disabled && <button onClick={() => kick(u)}>로그인 끊기</button>}
                   {u.id !== me.id && <button onClick={() => toggle(u)}>{u.disabled ? '활성화' : '비활성화'}</button>}
                   {u.id !== me.id && <button className="danger" onClick={() => remove(u)}>삭제</button>}
                 </div>

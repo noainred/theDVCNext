@@ -6,6 +6,7 @@ import path from 'node:path';
 import { sessionMiddleware } from './auth/session.js';
 import { authRouter } from './routes/auth.js';
 import { usersRouter } from './routes/users.js';
+import { sessionsRouter } from './auth/sessionsRoutes.js';
 import { corpsRouter } from './routes/corps.js';
 import { policiesRouter } from './routes/policies.js';
 import { overviewRouter } from './routes/overview.js';
@@ -90,6 +91,7 @@ export function createApp(db, { webDist = null, secureCookie = false, secretKey 
   });
 
   app.get('/api/health', (_req, res) => res.json({ ok: true }));
+  app.use('/api', sessionsRouter(db));
   app.use('/api/auth', authRouter(db, { secureCookie, secretKey: key }));
   app.use('/api/users', usersRouter(db));
   app.use('/api/agent/v1', agentApiRouter(db));
