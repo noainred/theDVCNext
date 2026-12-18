@@ -122,6 +122,14 @@ test('API — 소속 · 역할 쏠림 · 저장소 · 미지정 묶음 · 직접
     assert.deepEqual(svc.hosts.map((h) => [h.name, h.count, h.on, h.cluster, h.cpu, h.concentrated]), [['esx-a', 3, 3, 'prod', 30, ['erp-web']], ['esx-b', 2, 1, 'prod', 20, []]]);
     assert.deepEqual(svc.datastores.map((x) => [x.name, x.usedPct, x.count, x.tone]), [['vsan-01', 92, 2, 'warn'], ['nfs-01', 40, 1, 'ok']]);
     assert.equal(svc.dsKnown, true);
+    // 계층 칸(#182) — 호스트 정상 2대 · 배치 쏠림(erp-web) · 데이터스토어 주의 1/2 · 물리 서버 하드웨어 경고 · 태그 없는 층은 null
+    const L = svc.layers;
+    assert.equal(L.vm.n, 5);
+    assert.deepEqual([L.host.tone, L.host.text], ['ok', '2대']);
+    assert.deepEqual([L.place.tone, L.place.text, L.place.names], ['bad', '쏠림 1', ['erp-web']]);
+    assert.deepEqual([L.ds.tone, L.ds.text, L.ds.names], ['warn', '주의 1 / 2', ['vsan-01']]);
+    assert.deepEqual([L.server.tone, L.server.text, L.server.names], ['warn', '주의 1 / 1', ['erp-db-p1']]);
+    assert.deepEqual([L.storage, L.network, L.other, L.deps], [null, null, null, null]);
     assert.equal(svc.roles.find((r) => r.kind === 'device').devices[0].id, dbDev);
 
     // 가상화 화면 'VM 색: 서비스' — VM 칸마다 서비스 id, 이 vCenter 의 서비스 목록(id 순·대수)
@@ -229,6 +237,11 @@ test('의존 관계 — 고르기 검사(같은 법인·자기·고리) · 상�
     assert.match(by.WEB.topInsight.text, /^상위 서비스 ERP\(SHOP 를 거쳐\) 문제/);
     assert.deepEqual(by.SHOP.dependsOn.map((x) => [x.name, x.status]), [['ERP', 'bad']]);
     assert.deepEqual(by.SHOP.usedBy.map((x) => x.name), ['WEB']);
+    // 계층 칸 '상위 서비스'(#182) — 상위가 문제면 주의, 자기 판정이 정상인 중간(SHOP)은 원인으로 세지 않음, 상위 없으면 null
+    assert.deepEqual([by.SHOP.layers.deps.tone, by.SHOP.layers.deps.text, by.SHOP.layers.deps.names], ['warn', '상위 문제 1', ['ERP']]);
+    assert.deepEqual([by.WEB.layers.deps.tone, by.WEB.layers.deps.names], ['warn', ['ERP']]);
+    assert.equal(by.ERP.layers.deps, null);
+    assert.deepEqual([by.ERP.layers.server.tone, by.ERP.layers.server.text], ['bad', '문제 1 / 1']);
     // 상세(한 서비스만)도 같은 판정
     const d = (await t.call(tok.krview, 'GET', `/api/services/${web}`)).body.service;
     assert.equal(d.status, 'warn');
@@ -247,6 +260,16 @@ test('의존 관계 — 고르기 검사(같은 법인·자기·고리) · 상�
     assert.ok(list.every((x) => x.dependsOn.length === 0 && x.usedBy.length === 0));
     assert.equal(t.db.prepare('SELECT COUNT(*) AS n FROM service_deps').get().n, 0);
   } finally { await t.close(); }
+});
+
+test('layerOf — 가장 나쁜 색, 문제·주의 수 / 전체, 이름은 나쁜 것 먼저 5개, 빈 층 null, 모두 꺼짐은 off', async () => {
+  const { layerOf } = await import('../src/service/services.js');
+  assert.equal(layerOf([]), null);
+  assert.deepEqual(layerOf([{ name: 'a', tone: 'ok' }, { name: 'b', tone: 'off' }]), { tone: 'ok', n: 2, bad: 0, warn: 0, text: '2대', names: [] });
+  assert.deepEqual(layerOf([{ name: 'a', tone: 'off' }], '곳').tone, 'off');
+  const x = layerOf([{ name: 'w', tone: 'warn' }, { name: 'b', tone: 'bad' }, ...Array.from({ length: 6 }, (_, i) => ({ name: `z${i}`, tone: 'warn' }))]);
+  assert.deepEqual([x.tone, x.text, x.names], ['bad', '문제 1 · 주의 7 / 8', ['b', 'w', 'z0', 'z1', 'z2']]);
+  assert.equal(layerOf([{ name: 'q', tone: 'weird' }]).tone, 'off');
 });
 
 test('usageNow — 켜진 VM 마지막 표본을 vCPU·설정 메모리로 가중, 못 읽은 값은 분자·분모에서 뺌', () => {

@@ -4,6 +4,7 @@ import { ErrorBox, Field } from '../components/ui.jsx';
 import { n0, pctText, useLoad, q, STATE_LABEL } from './computeShared.js';
 import { SloBadge, Budget, pctText as sloPct, burnText } from './SloPage.jsx';
 import TrendChart from '../components/TrendChart.jsx';
+import Table from '../components/Table.jsx';
 import { niceMax } from '../components/MultiChart.jsx';
 import { ChangeList, KIND_LABEL } from '../components/VmChanges.jsx';
 import { RightsizeTable, usagePoints } from '../components/Rightsize.jsx';
@@ -104,6 +105,34 @@ function ServiceCard({ s, showCorp, onOpen }) {
   );
 }
 
+// 계층 보기(#182) — 서비스 한 줄 × 계층 칸. 어느 서비스의 어느 층(VM·호스트·저장소·물리 장비·상위 서비스)이 나쁜지 한눈에. 칸 판정은 서버 services.js layerOf.
+const LAYERS = [['vm', 'VM', '구성원 VM — 경보 빨강·관리 연결 이상 = 문제, 노랑·점검 항목 = 주의, 꺼짐 회색'], ['host', '호스트', 'VM 이 놓인 ESXi 호스트 — 장애·하드웨어 위험 = 문제, 보고 끊김·하드웨어 경고·유지보수 = 주의'],
+  ['place', '배치', '같은 역할 켜진 VM 이 한 호스트에 몰림(쏠림) = 문제'], ['ds', '데이터스토어', 'VM 이 쓰는 데이터스토어 — 접근 불가 = 문제, 85% 이상 = 주의'],
+  ['server', '물리 서버', '태그 service:키 로 묶인 서버·ESXi'], ['storage', '스토리지', '태그로 묶인 스토리지·SAN 스위치'], ['network', '네트워크', '태그로 묶인 네트워크 장비'],
+  ['other', '기타 장비', '태그로 묶인 그 밖의 장비'], ['deps', '상위 서비스', '이 서비스가 쓰는 서비스 — 상위가 문제면 주의, 주의면 참고']];
+function LayerCell({ c, what }) {
+  if (!c) return <span className="muted small">—</span>;
+  return <span className={`hx-cell t-${c.tone}`} title={c.names?.length ? `${what}: ${c.names.join(', ')}${c.bad + c.warn > c.names.length ? ' 외' : ''}` : what}>{c.text}</span>;
+}
+function ServiceLayers({ services, showCorp, onOpen }) {
+  const cols = LAYERS.filter(([k]) => services.some((x) => x.layers?.[k]));
+  const rank = { bad: 0, warn: 1, info: 2, ok: 3, off: 4 };
+  return (
+    <div className="card">
+      <Table rows={services} rowKey={(x) => x.id} columns={[
+        { key: 'name', title: '서비스', sort: (x) => x.name, render: (x) => (
+          <div className="hx-host"><button type="button" className="link-btn" onClick={() => onOpen(x.id)}><b>{x.name}</b></button>
+            <div className="muted small" title={x.topInsight?.text || ''}>{showCorp ? `${x.corpCode} · ` : ''}{x.tierText}{x.insightCount > 0 ? ` · 살펴볼 것 ${x.insightCount}` : ''}</div>
+            <div className="hx-sum">{cols.filter(([k]) => x.layers?.[k] && (x.layers[k].tone === 'bad' || x.layers[k].tone === 'warn')).map(([k, l, what]) => <LayerCell key={k} c={{ ...x.layers[k], text: x.layers[k].text.startsWith(l.split(' ')[0]) ? x.layers[k].text : `${l} ${x.layers[k].text}` }} what={what} />)}</div></div>
+        ) },
+        { key: 'status', title: '상태', sort: (x) => rank[x.status], render: (x) => <span className={`hx-cell t-${x.status}`}>{STATUS_LABEL[x.status]}</span> },
+        ...cols.map(([k, l, what]) => ({ key: k, title: <span title={what}>{l}</span>, sort: (x) => (x.layers?.[k] ? rank[x.layers[k].tone] : null), render: (x) => <LayerCell c={x.layers?.[k]} what={what} /> })),
+      ]} />
+      <p className="muted small" style={{ margin: '6px 0 0' }}>칸 = 그 층 구성원의 가장 나쁜 색(문제·주의 수 / 전체). — 는 그 층 구성원이 없거나(태그 없음) 값을 받지 못한 것입니다. 머리글에 마우스를 올리면 판정 기준, 칸에 올리면 걸린 이름.</p>
+    </div>
+  );
+}
+
 function ServiceGrid({ corpId, onOpen }) {
   const [d, err] = useLoad(`/api/services${q({ corpId })}`);
   const [draft, setDraft] = useState(null);
@@ -116,16 +145,16 @@ function ServiceGrid({ corpId, onOpen }) {
   return (
     <>
       {draft && <ServiceForm initial={draft} writable={writable} onCancel={() => setDraft(null)} onSaved={(id) => onOpen(id, true)} />}
-      <div className="cmp-split">
+      <div className={view === 'layers' && d.services.length ? 'svc-wide' : 'cmp-split'}>
         <section className="cmp-main">
           <div className="svc-bar">
             <h3>서비스 <span className="muted small">{n0(d.totals.services)}개{d.totals.bad > 0 && ` · 문제 ${d.totals.bad}`}{d.totals.warn > 0 && ` · 주의 ${d.totals.warn}`} — 문제 먼저</span></h3>
-            <span className="svc-legend small muted"><i className="m-vm t-ok" aria-hidden="true" /> VM <i className="m-dev t-ok" aria-hidden="true" /> 물리 장비</span>
+            {view === 'cards' && <span className="svc-legend small muted"><i className="m-vm t-ok" aria-hidden="true" /> VM <i className="m-dev t-ok" aria-hidden="true" /> 물리 장비</span>}
             <span className="grow" />
-            {d.services.length > 0 && <span className="seg" role="group" aria-label="보기"><button type="button" className={view === 'cards' ? 'on' : ''} onClick={() => setView('cards')}>카드</button><button type="button" className={view === 'map' ? 'on' : ''} onClick={() => setView('map')}>의존 지도</button></span>}
+            {d.services.length > 0 && <span className="seg" role="group" aria-label="보기">{[['cards', '카드'], ['layers', '계층'], ['map', '의존 지도']].map(([k, l]) => <button key={k} type="button" className={view === k ? 'on' : ''} aria-pressed={view === k} onClick={() => setView(k)}>{l}</button>)}</span>}
             {writable.length > 0 && !draft && <button type="button" className="primary" onClick={() => setDraft({ corpId: writable.find((c) => String(c.id) === corpId)?.id ?? writable[0].id })}>서비스 만들기</button>}
           </div>
-          {d.services.length && view === 'map' ? <ServiceMap services={d.services} showCorp={!corpId} onOpen={onOpen} /> : d.services.length ? (
+          {d.services.length && view === 'map' ? <ServiceMap services={d.services} showCorp={!corpId} onOpen={onOpen} /> : d.services.length && view === 'layers' ? <ServiceLayers services={d.services} showCorp={!corpId} onOpen={onOpen} /> : d.services.length ? (
             <div className="svc-grid">{d.services.map((s) => <ServiceCard key={s.id} s={s} showCorp={!corpId} onOpen={onOpen} />)}</div>
           ) : (
             <div className="card muted">
