@@ -135,19 +135,52 @@ export function sensorChecks(cluster, hosts) {
   return out;
 }
 
-/** 요약 수 — 받은 지 60분 안인 ESXi 호스트(퇴역 제외) 중 센서 위험(bad)·경고(warn) 호스트 수. */
-export function sensorCounts(db, corpIds, at = Date.now()) {
-  if (!corpIds.length) return { known: 0, bad: 0, warn: 0 };
-  let known = 0; let bad = 0; let warn = 0;
-  for (const r of db.prepare(`SELECT h.data, h.observed_at FROM host_sensors h JOIN devices d ON d.id = h.device_id
-    WHERE d.type = 'esxi_host' AND d.status != 'retired' AND d.corp_id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(corpIds))) {
+/** 법인들의 ESXi 호스트(퇴역 제외)마다 판정 — 받은 것만. [{ row: { device_id, name, corp_id, datacenter_id, dc_code }, s }] */
+function judgeSensors(db, corpIds, at, datacenterIds = []) {
+  if (!corpIds.length) return [];
+  const out = [];
+  for (const r of db.prepare(`SELECT h.device_id, h.data, h.observed_at, d.name, d.corp_id, d.datacenter_id, dc.code AS dc_code FROM host_sensors h JOIN devices d ON d.id = h.device_id
+    JOIN datacenters dc ON dc.id = d.datacenter_id WHERE d.type = 'esxi_host' AND d.status != 'retired' AND d.corp_id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(corpIds))) {
+    if (datacenterIds.length && !datacenterIds.includes(r.datacenter_id)) continue;
     let data = null;
     try { data = JSON.parse(r.data); } catch { data = null; }
     if (!validData(data)) continue;
-    const s = sensorOf({ data, observedAt: r.observed_at }, at);
-    if (s.stale) continue;
-    known += 1;
-    if (s.tone === 'bad') bad += 1; else if (s.tone === 'warn') warn += 1;
+    out.push({ row: r, s: sensorOf({ data, observedAt: r.observed_at }, at) });
   }
-  return { known, bad, warn };
+  return out;
+}
+
+/** 센서 종류 → 같은 뜻의 하드웨어 상태 요소(메모리·CPU·저장 장치) */
+const TYPE_PART = { memory: 'memory', processor: 'cpu', storage: 'storage' };
+
+/**
+ * 센서가 노랑·빨강인 ESXi 호스트 목록(질문 '센서 경고 호스트'·'팬 센서 위험'). 위험 먼저, 이름 순.
+ * level: 'red'(위험만)·'yellow'(경고만)·null(둘 다) · type: SENSOR_TYPES 키(그 종류 센서·요소가 걸린 호스트만, 항목도 그 종류만)
+ * → { rows:[{ corpId, deviceId, name, dc, tone, red, yellow, items:[{ state, kind, name, value }] }], total, known(받은 지 60분 안인 호스트) }
+ */
+export function sensorList(db, corpIds, { level = null, type = null, datacenterIds = [], names = [], limit = 200 } = {}, at = Date.now()) {
+  const all = judgeSensors(db, corpIds, at, datacenterIds);
+  const lows = names.map((x) => x.toLowerCase());
+  const rows = [];
+  for (const { row, s } of all) {
+    if (s.stale || !s.issues.length) continue;
+    const items = [
+      ...s.problems.filter((x) => !type || x.type === type).map((x) => ({ state: x.state, kind: SENSOR_TYPES[x.type] || '기타', name: x.name, value: readingText(x) })),
+      ...s.parts.filter((x) => !type || TYPE_PART[type] === x.part).map((x) => ({ state: x.state, kind: PART_KO[x.part], name: x.name, value: null })),
+    ].filter((x) => !level || x.state === level);
+    const red = s.issues.find((i) => i.level === 'bad')?.count ?? 0;
+    const yellow = s.issues.find((i) => i.level === 'warn')?.count ?? 0;
+    // 종류를 고르면 그 종류 줄이 있어야 하고, 수준만 고르면 그 수준 수로 본다(엣지가 줄을 상한까지만 보내 수만 있는 경우도 넣는다)
+    if (type ? !items.length : level === 'red' ? !red : level === 'yellow' ? !yellow : false) continue;
+    if (lows.length && !lows.some((x) => row.name.toLowerCase().includes(x))) continue;
+    rows.push({ corpId: row.corp_id, deviceId: row.device_id, name: row.name, dc: row.dc_code, tone: items.some((x) => x.state === 'red') || (!items.length && red) ? 'bad' : 'warn', red, yellow, items: items.slice(0, 6) });
+  }
+  rows.sort((a, b) => (RANK[b.tone] || 0) - (RANK[a.tone] || 0) || a.name.localeCompare(b.name));
+  return { rows: rows.slice(0, limit), total: rows.length, known: all.filter((x) => !x.s.stale).length };
+}
+
+/** 요약 수 — 받은 지 60분 안인 ESXi 호스트(퇴역 제외) 중 센서 위험(bad)·경고(warn) 호스트 수. */
+export function sensorCounts(db, corpIds, at = Date.now()) {
+  const all = judgeSensors(db, corpIds, at).filter((x) => !x.s.stale);
+  return { known: all.length, bad: all.filter((x) => x.s.tone === 'bad').length, warn: all.filter((x) => x.s.tone === 'warn').length };
 }
