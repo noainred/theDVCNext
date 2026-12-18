@@ -866,6 +866,9 @@ function migrate(db) {
   // 서비스 SLO — 가용성 목표(%, null = 없음)·기간(7·14·30일). 계산은 상태 기록(service_status_seg)으로 조회 때 한다.
   if (!has('services', 'slo_target')) db.exec('ALTER TABLE services ADD COLUMN slo_target REAL');
   if (!has('services', 'slo_days')) db.exec('ALTER TABLE services ADD COLUMN slo_days INTEGER NOT NULL DEFAULT 30');
+  // 서비스 SLO 마지막 판정(알림용 — 바뀔 때만 적음, 목표를 바꾸면 비움)
+  if (!has('services', 'slo_status')) db.exec('ALTER TABLE services ADD COLUMN slo_status TEXT');
+  if (!has('services', 'slo_since')) db.exec('ALTER TABLE services ADD COLUMN slo_since INTEGER');
   if (!has('events', 'muted')) db.exec('ALTER TABLE events ADD COLUMN muted INTEGER NOT NULL DEFAULT 0');
   if (!has('events', 'incident_id')) db.exec('ALTER TABLE events ADD COLUMN incident_id INTEGER');
   if (!has('events', 'flapping')) db.exec('ALTER TABLE events ADD COLUMN flapping INTEGER NOT NULL DEFAULT 0');

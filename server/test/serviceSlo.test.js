@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, seed } from './_helpers.js';
-import { serviceSlos } from '../src/service/slo.js';
+import { serviceSlos, refreshServiceSloStates } from '../src/service/slo.js';
 
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
@@ -113,5 +113,45 @@ test('서비스 SLO API — 입력 검증 · 목록 · SLO 목록 · 범위', as
     const au = t.db.prepare("SELECT detail FROM audit_log WHERE action = 'service.update' ORDER BY id DESC LIMIT 1").get();
     assert.match(au.detail, /"sloTarget":null/);
     assert.ok(us); // 다른 법인은 위에서 404 로 확인
+  } finally { await t.close(); }
+});
+
+test('서비스 SLO 알림 — 바뀔 때만 · 나빠짐 open/회복 close · 목표 바꾸면 처음부터 · 링크는 서비스', async () => {
+  const t = await startServer(); const s = await seed(t);
+  try {
+    const { kr, tok } = s;
+    await t.call(tok.admin, 'PUT', '/api/settings/portal', { baseUrl: 'https://dvc.example.test' });
+    await t.call(tok.admin, 'POST', '/api/notify/channels', { name: 'slo', format: 'generic', url: 'http://127.0.0.1:9/x', kinds: ['slo'] });
+    const id = (await t.call(tok.krop, 'POST', '/api/services', { corpId: kr.id, name: 'ERP', vmPatterns: ['erp-*'], sloTarget: 99, sloDays: 7 })).body.id;
+    const outbox = () => t.db.prepare('SELECT phase, payload FROM notify_outbox WHERE event_id IS NULL ORDER BY id').all().map((r) => ({ phase: r.phase, ...JSON.parse(r.payload) }));
+    const now = Date.now();
+    assert.deepEqual(refreshServiceSloStates(t.db, now), { evaluated: 1, notified: 0 }); // 기록 없음 = 자료 없음
+    assert.equal(t.db.prepare('SELECT slo_status FROM services WHERE id = ?').get(id).slo_status, 'no_data');
+    const ins = t.db.prepare('INSERT INTO service_status_seg (service_id, corp_id, status, start_at, end_at, reason) VALUES (?, ?, ?, ?, ?, NULL)');
+    ins.run(id, kr.id, 'ok', now - 2 * DAY, now - 3 * HOUR);
+    ins.run(id, kr.id, 'bad', now - 3 * HOUR, now); // 3시간 문제 / 48시간 → 93.75%
+    assert.equal(refreshServiceSloStates(t.db, now).notified, 1);
+    let o = outbox();
+    assert.equal(o.length, 1); assert.equal(o[0].phase, 'slo_open');
+    assert.match(o[0].text, /^\[SLO 목표 미달\] KR 서비스 ERP — 가용성 93\.75% \(목표 99% \/ 7일\)/);
+    assert.equal(o[0].slo.serviceId, id); assert.equal(o[0].slo.id, null);
+    assert.equal(o[0].link, `https://dvc.example.test/#/compute/services?svc=${id}`);
+    assert.equal(refreshServiceSloStates(t.db, now).notified, 0); // 그대로면 다시 안 보냄
+
+    // 8일 뒤 — 기간(7일) 안이 모두 정상이면 회복 알림
+    ins.run(id, kr.id, 'ok', now, now + 8 * DAY);
+    assert.equal(refreshServiceSloStates(t.db, now + 8 * DAY).notified, 1);
+    o = outbox();
+    assert.equal(o[1].phase, 'slo_close'); assert.match(o[1].text, /^\[SLO 회복\] KR 서비스 ERP/);
+
+    // 목표를 바꾸면 상태를 비우고 다음 판정을 처음으로 — 정상이면 조용히
+    assert.equal((await t.call(tok.krop, 'PATCH', `/api/services/${id}`, { sloTarget: 90 })).status, 200);
+    assert.equal(t.db.prepare('SELECT slo_status FROM services WHERE id = ?').get(id).slo_status, null);
+    assert.equal(refreshServiceSloStates(t.db, now + 8 * DAY).notified, 0);
+    assert.equal(t.db.prepare('SELECT slo_status FROM services WHERE id = ?').get(id).slo_status, 'ok');
+    // 목표 없앰 → 대상에서 빠짐(회복 알림 없음)
+    assert.equal((await t.call(tok.krop, 'PATCH', `/api/services/${id}`, { sloTarget: null })).status, 200);
+    assert.deepEqual(refreshServiceSloStates(t.db, now + 8 * DAY), { evaluated: 0, notified: 0 });
+    assert.equal(outbox().length, 2);
   } finally { await t.close(); }
 });

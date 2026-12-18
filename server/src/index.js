@@ -18,6 +18,7 @@ import { pruneDowntimes } from './monitor/downtime.js';
 import { refreshInsights } from './insight/insights.js';
 import { pruneConfigChanges } from './inventory/inventory.js';
 import { refreshSloStates } from './slo/slo.js';
+import { refreshServiceSloStates } from './service/slo.js';
 import { refreshGroupMonitors } from './groupmon/groupMonitors.js';
 import { refreshViolationAlerts } from './policy/violationAlerts.js';
 import { runWarrantyLookups } from './warranty/warranty.js';
@@ -52,7 +53,10 @@ setInterval(() => {
     // 인사이트(이상 탐지·용량 예측) 10분마다 — 법인 사이에서 이벤트 루프에 양보한다.
     if (tick % 10 === 9) refreshInsights(db).catch((e) => console.error('[insight] 계산 실패:', e.message));
     // SLO 상태 5분마다 — 나빠지거나 회복하면 알림 채널(종류 'slo')로 보낸다.
-    if (tick % 5 === 4) { try { refreshSloStates(db); } catch (e) { console.error('[slo] 계산 실패:', e.message); } }
+    if (tick % 5 === 4) {
+      try { refreshSloStates(db); } catch (e) { console.error('[slo] 계산 실패:', e.message); }
+      try { refreshServiceSloStates(db); } catch (e) { console.error('[서비스 slo] 계산 실패:', e.message); }
+    }
     // 묶음 감시 — 매분 부르지만 끝난 5분 칸이 바뀐 감시만 실제로 판정한다.
     try { refreshGroupMonitors(db); } catch (e) { console.error('[groupmon] 판정 실패:', e.message); }
     // 서비스 상태 기록 5분마다 — 화면과 같은 판정으로 문제·주의·정상 구간을 남긴다(법인 사이 양보).
