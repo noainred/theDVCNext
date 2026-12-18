@@ -118,7 +118,7 @@ export function Devices({ corp, fixedDc = null, initialHealth = '', initialTags 
             <input placeholder="이름·주소·시리얼" value={filter.q} onChange={(e) => setFilter({ ...filter, q: e.target.value })} />
             <TagFilter corpId={corp.id} value={filter.tags} onChange={(v) => setFilter((f) => ({ ...f, tags: v }))} />
             <a className="btn" href={`${base}/devices/export.csv`} download>CSV 내보내기</a>
-            {corp.canManageDevices && <button onClick={() => setImporting(true)}>CSV 가져오기</button>}
+            {corp.canManageDevices && <button onClick={() => setImporting(true)}>CSV · Excel 가져오기</button>}
             {corp.canManageDevices && <button className="primary" onClick={() => setForm({ ...EMPTY_DEV, datacenterId: fixedDc || dcs[0]?.id || '' })}>장비 등록</button>}
           </>
         )}
