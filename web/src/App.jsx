@@ -8,6 +8,7 @@ import DatacenterPage from './views/corp/DatacenterPage.jsx';
 import DevicePage from './views/corp/DevicePage.jsx';
 import PoliciesPage from './views/PoliciesPage.jsx';
 import AdminPage from './views/AdminPage.jsx';
+import EdgesPage from './views/EdgesPage.jsx';
 import IncidentPage from './views/corp/IncidentPage.jsx';
 import EventGuide from './views/corp/EventGuide.jsx';
 import ReportPage from './views/ReportPage.jsx';
@@ -93,6 +94,9 @@ export default function App() {
   } else if (seg[0] === 'slos') {
     section = 'home';
     view = seg[1] ? <SloDetail key={full} id={Number(seg[1])} corpId={query.get('corpId') || ''} /> : <SloPage me={me} />;
+  } else if (seg[0] === 'edges') {
+    section = 'home';
+    view = <EdgesPage />;
   } else if (seg[0] === 'account') {
     section = 'account';
     view = <AccountPage me={me} onLoggedOut={() => setMe(null)} />;

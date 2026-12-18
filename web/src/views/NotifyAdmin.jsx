@@ -3,7 +3,7 @@ import { get, post, put, patch, del, fmtTime } from '../api.js';
 import Table from '../components/Table.jsx';
 import { ErrorBox, Card, Field } from '../components/ui.jsx';
 
-const KINDS = [['down', '장애'], ['stale', '보고 끊김'], ['breach:cpu', 'CPU 임계'], ['breach:memory', '메모리 임계'], ['breach:disk', '디스크 임계'], ['breach:ready', 'CPU 준비율 임계'], ['breach:latency', '디스크 지연 임계'], ['hardware', '하드웨어 이상'], ['cert', '인증서 만료 임박'], ['port', '포트 err-disabled'], ['port_errors', '포트 오류 증가'], ['check', '서비스 점검 실패'], ['slo', 'SLO 상태'], ['policy', '정책 위반(법인별 요약)']];
+const KINDS = [['down', '장애'], ['stale', '보고 끊김'], ['breach:cpu', 'CPU 임계'], ['breach:memory', '메모리 임계'], ['breach:disk', '디스크 임계'], ['breach:ready', 'CPU 준비율 임계'], ['breach:latency', '디스크 지연 임계'], ['hardware', '하드웨어 이상'], ['cert', '인증서 만료 임박'], ['port', '포트 err-disabled'], ['port_errors', '포트 오류 증가'], ['check', '서비스 점검 실패'], ['slo', 'SLO 상태'], ['policy', '정책 위반(법인별 요약)'], ['agent', '엣지 끊김·복구']];
 const FORMATS = [['generic', '일반 JSON'], ['slack', 'Slack'], ['teams', 'Teams']];
 const EMPTY = { name: '', format: 'slack', url: '', targetAll: true, targetCorpIds: [], kinds: [], onOpen: true, onClose: true, groupIncidents: true, ratePerMin: 20, escalateMin: 0, tagFilter: '', enabled: true };
 const toggleIn = (list, v) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);

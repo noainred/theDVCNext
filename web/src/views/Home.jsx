@@ -44,7 +44,7 @@ export default function Home({ me }) {
         <Stat label="보고 끊김" value={t.stale} tone={t.stale ? 'warn' : ''} />
         <Stat label="임계치 초과" value={t.breaching} tone={t.breaching ? 'warn' : ''} />
         <Stat label="정책 위반 장비" value={t.violatingDevices} tone={t.violatingDevices ? 'warn' : ''} />
-        <Stat label="엣지 온라인" value={`${t.agentsOnline}/${t.agents}`} tone={t.agentsOnline < t.agents ? 'warn' : ''} />
+        <a className="stat-link" href="#/edges" title="엣지 현황"><Stat label="엣지 온라인 ›" value={`${t.agentsOnline}/${t.agents}`} tone={t.agentsOnline < t.agents ? 'warn' : ''} /></a>
       </div>
       {central && <NotifyWarning />}
       {incidents.length > 0 && (

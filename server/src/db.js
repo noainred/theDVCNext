@@ -542,6 +542,8 @@ function migrate(db) {
   if (!has('incidents', 'assignee_id')) db.exec('ALTER TABLE incidents ADD COLUMN assignee_id INTEGER; ALTER TABLE incidents ADD COLUMN assigned_at INTEGER;');
   if (!has('notify_channels', 'tag_filter')) db.exec("ALTER TABLE notify_channels ADD COLUMN tag_filter TEXT NOT NULL DEFAULT ''");
   if (!has('notify_channels', 'escalate_min')) db.exec('ALTER TABLE notify_channels ADD COLUMN escalate_min INTEGER NOT NULL DEFAULT 0');
+  // 엣지 끊김 알림을 보냈는가(1) — 다시 연결되면 복구 알림 후 0.
+  if (!has('edge_agents', 'offline_notified')) db.exec('ALTER TABLE edge_agents ADD COLUMN offline_notified INTEGER NOT NULL DEFAULT 0');
   if (!has('notify_channels', 'rate_per_min')) db.exec('ALTER TABLE notify_channels ADD COLUMN rate_per_min INTEGER NOT NULL DEFAULT 20');
 }
 

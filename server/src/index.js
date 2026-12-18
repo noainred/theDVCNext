@@ -20,6 +20,7 @@ import { refreshSloStates } from './slo/slo.js';
 import { refreshViolationAlerts } from './policy/violationAlerts.js';
 import { runWarrantyLookups } from './warranty/warranty.js';
 import { backupIfDue } from './backup/backup.js';
+import { refreshAgentAlerts } from './edge/fleet.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dbFile = process.env.DB_FILE || path.resolve(here, '../data/dvc.db');
@@ -38,6 +39,8 @@ let tick = 0;
 setInterval(() => {
   try {
     sweepStale(db);
+    // 엣지 끊김·복구 알림(접속한 적 있는 엣지만).
+    try { refreshAgentAlerts(db); } catch (e) { console.error('[edge] 끊김 알림 실패:', e.message); }
     // 미확인 재알림 — 채널별 escalate_min 이 지나도록 확인되지 않은 열린 이벤트.
     try { escalateUnacked(db); } catch (e) { console.error('[notify] 미확인 재알림 실패:', e.message); }
     // 인사이트(이상 탐지·용량 예측) 10분마다 — 법인 사이에서 이벤트 루프에 양보한다.

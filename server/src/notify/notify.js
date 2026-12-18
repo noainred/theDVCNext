@@ -31,7 +31,7 @@ export function sealLegacyUrls(db) {
 }
 
 export const FORMATS = Object.freeze(['generic', 'slack', 'teams']);
-export const EVENT_KINDS = Object.freeze(['down', 'stale', 'breach:cpu', 'breach:memory', 'breach:disk', 'breach:ready', 'breach:latency', 'hardware', 'cert', 'port', 'port_errors', 'check', 'slo', 'policy']);
+export const EVENT_KINDS = Object.freeze(['down', 'stale', 'breach:cpu', 'breach:memory', 'breach:disk', 'breach:ready', 'breach:latency', 'hardware', 'cert', 'port', 'port_errors', 'check', 'slo', 'policy', 'agent']);
 const BACKOFF_MIN = [1, 5, 15, 60];
 export const MAX_ATTEMPTS = 5;
 export const SEND_TIMEOUT_MS = 10000;
@@ -123,6 +123,23 @@ export function enqueuePolicy(db, corpId, phase, v, at = Date.now()) {
   const ins = db.prepare('INSERT INTO notify_outbox (channel_id, event_id, phase, payload, next_at, created_at) VALUES (?, NULL, ?, ?, ?, ?)');
   let n = 0;
   for (const c of matchingChannels(db, corpId, 'policy', phase)) { ins.run(c.id, phase, JSON.stringify(buildPolicyPayload(c.format, phase, v)), at, at); n += 1; }
+  return n;
+}
+
+/** 엣지 연결 알림 본문 — open: 끊김 · close: 다시 연결. */
+export function buildAgentPayload(format, phase, a) {
+  const head = phase === 'open'
+    ? `[엣지 끊김] ${a.corpCode} ${a.name} — 마지막 접속 ${new Date(a.lastSeenAt).toISOString().replace('T', ' ').slice(0, 16)} UTC. 이 엣지가 수집하는 장비는 곧 '보고 끊김' 이 됩니다.`
+    : `[엣지 연결 복구] ${a.corpCode} ${a.name}${a.version ? ` (버전 ${a.version})` : ''}`;
+  if (format === 'slack' || format === 'teams') return { text: head };
+  return { text: head, phase: phase === 'open' ? 'agent_open' : 'agent_close', agent: { id: a.id, name: a.name, corp: a.corpCode, lastSeenAt: a.lastSeenAt, version: a.version || null } };
+}
+
+/** 엣지 연결 변화를 대기열에 넣는다(event_id 없음). */
+export function enqueueAgent(db, corpId, phase, a, at = Date.now()) {
+  const ins = db.prepare('INSERT INTO notify_outbox (channel_id, event_id, phase, payload, next_at, created_at) VALUES (?, NULL, ?, ?, ?, ?)');
+  let n = 0;
+  for (const c of matchingChannels(db, corpId, 'agent', phase)) { ins.run(c.id, phase, JSON.stringify(buildAgentPayload(c.format, phase, a)), at, at); n += 1; }
   return n;
 }
 
