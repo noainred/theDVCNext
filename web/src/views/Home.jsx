@@ -4,6 +4,7 @@ import Table from '../components/Table.jsx';
 import { ErrorBox, Card, Stat } from '../components/ui.jsx';
 import { HealthBar, ago } from '../components/health.jsx';
 import EventsTable from '../components/EventsTable.jsx';
+import IncidentsTable from '../components/IncidentsTable.jsx';
 
 const n = (v, tone) => (v ? <span className={`badge ${tone}`}>{v}</span> : <span className="muted">0</span>);
 
@@ -11,9 +12,10 @@ const n = (v, tone) => (v ? <span className={`badge ${tone}`}>{v}</span> : <span
 export default function Home({ me }) {
   const [data, setData] = useState(null);
   const [events, setEvents] = useState([]);
+  const [incidents, setIncidents] = useState([]);
   const [error, setError] = useState(null);
-  const load = () => Promise.all([get('/api/overview'), get('/api/events?open=1&limit=200')])
-    .then(([d, ev]) => { setData(d); setEvents(ev); setError(null); }, setError);
+  const load = () => Promise.all([get('/api/overview'), get('/api/events?open=1&limit=200'), get('/api/incidents?open=1&limit=100')])
+    .then(([d, ev, inc]) => { setData(d); setEvents(ev); setIncidents(inc); setError(null); }, setError);
   useEffect(() => { load(); }, []);
   const central = me.globalRole !== 'none';
   if (error) return <ErrorBox error={error} />;
@@ -40,6 +42,11 @@ export default function Home({ me }) {
         <Stat label="정책 위반 장비" value={t.violatingDevices} tone={t.violatingDevices ? 'warn' : ''} />
         <Stat label="엣지 온라인" value={`${t.agentsOnline}/${t.agents}`} tone={t.agentsOnline < t.agents ? 'warn' : ''} />
       </div>
+      {incidents.length > 0 && (
+        <Card title={`진행 중인 사건 ${incidents.length}건`}>
+          <IncidentsTable rows={incidents} showCorp limit={20} />
+        </Card>
+      )}
       {events.length > 0 && (
         <Card title={`열린 이벤트 ${events.length}건`}>
           <EventsTable rows={events} showCorp limit={20} canAck={(e) => me.memberships.some((m) => m.corpId === e.corpId && m.role !== 'corp_viewer')} onChange={load} />

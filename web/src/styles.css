@@ -128,3 +128,9 @@ input.tagfilter { min-width: 220px; }
 @media (max-width: 760px) { input.tagfilter { min-width: 0; width: 100%; } }
 td .chips { flex-wrap: nowrap; }
 .subform { border: 1px dashed #c4ccd6; border-radius: 8px; padding: 12px; margin-bottom: 12px; }
+/* ── 사건 ─────────────────────────────────────────────── */
+.hyps { display: grid; gap: 10px; }
+.hyp { border: 1px solid #e3e8ef; border-left: 3px solid #257de0; border-radius: 8px; padding: 10px 12px; }
+.hyp-t { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.hyp ul { margin: 6px 0 0; padding-left: 18px; color: #374151; }
+.hyp li { margin: 2px 0; }

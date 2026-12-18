@@ -4,6 +4,7 @@
 //   — 엣지 보고 처리가 외부 웹훅 응답을 기다리지 않게. 발송은 건당 10초 시한, 실패하면 1·5·15·60분 뒤 다시(최대 5회).
 //   웹훅 URL 은 비밀(토큰 포함)로 보고 API 응답에서는 가린다. 리다이렉트는 따라가지 않는다.
 import { KIND_LABEL } from '../edge/events.js';
+import { GROWTH_MILESTONES } from '../incident/incidents.js';
 
 export const FORMATS = Object.freeze(['generic', 'slack', 'teams']);
 export const EVENT_KINDS = Object.freeze(['down', 'stale', 'breach:cpu', 'breach:memory', 'breach:disk', 'hardware']);
@@ -32,7 +33,7 @@ export function channelOut(row, targets) {
   try { kinds = JSON.parse(row.kinds); } catch { kinds = []; }
   return {
     id: row.id, name: row.name, format: row.format, url: maskUrl(row.url), targetAll: !!row.target_all, targetCorpIds: targets,
-    kinds, onOpen: !!row.on_open, onClose: !!row.on_close, enabled: !!row.enabled, createdAt: row.created_at, updatedAt: row.updated_at,
+    kinds, onOpen: !!row.on_open, onClose: !!row.on_close, groupIncidents: row.group_incidents !== 0, enabled: !!row.enabled, createdAt: row.created_at, updatedAt: row.updated_at,
   };
 }
 
@@ -52,6 +53,16 @@ export function buildPayload(format, phase, ev) {
   };
 }
 
+/** 사건 알림 본문 — 확대(grow)·전부 복구(close). */
+export function buildIncidentPayload(format, phase, inc) {
+  const kinds = Object.entries(inc.byKind).map(([k, n]) => `${KIND_LABEL[k] || k} ${n}`).join(', ');
+  const head = phase === 'grow'
+    ? `[사건 확대] ${inc.corpCode}${inc.dcCode ? ` ${inc.dcCode}` : ''} 사건 #${inc.id} — 이벤트 ${inc.eventCount}건 · 장비 ${inc.deviceCount}대 (${kinds})`
+    : `[사건 복구] ${inc.corpCode}${inc.dcCode ? ` ${inc.dcCode}` : ''} 사건 #${inc.id} — 이벤트 ${inc.eventCount}건 · 장비 ${inc.deviceCount}대 모두 복구`;
+  if (format === 'slack' || format === 'teams') return { text: head };
+  return { text: head, phase: phase === 'grow' ? 'incident_grow' : 'incident_close', incident: { id: inc.id, corp: inc.corpCode, datacenter: inc.dcCode, eventCount: inc.eventCount, deviceCount: inc.deviceCount, byKind: inc.byKind } };
+}
+
 function matchingChannels(db, corpId, kind, phase) {
   const rows = db.prepare('SELECT * FROM notify_channels WHERE enabled = 1').all();
   return rows.filter((c) => {
@@ -59,12 +70,18 @@ function matchingChannels(db, corpId, kind, phase) {
     if (phase === 'close' && !c.on_close) return false;
     let kinds = [];
     try { kinds = JSON.parse(c.kinds); } catch { kinds = []; }
-    if (kinds.length && !kinds.includes(kind)) return false;
+    const want = Array.isArray(kind) ? kind : [kind];
+    if (kinds.length && !want.some((k) => kinds.includes(k))) return false;
     return c.target_all || !!db.prepare('SELECT 1 FROM notify_targets WHERE channel_id = ? AND corp_id = ?').get(c.id, corpId);
   });
 }
 
-/** 이벤트 발생·복구를 대기열에 넣는다 — 이벤트를 쓴 트랜잭션 안에서 부른다. changes: [{ eventId, phase }] */
+/**
+ * 이벤트 발생·복구를 대기열에 넣는다 — 이벤트를 쓴 트랜잭션 안에서 부른다.
+ * changes: [{ eventId, phase, incident?: { incidentId, count }, incidentClosed? }]
+ * 사건 묶기 채널(group_incidents): 사건의 첫 알림만 이벤트로 보내고, 그 뒤는 이벤트 수가 GROWTH_MILESTONES 에 닿을 때 '사건 확대',
+ *   사건이 모두 복구되면 한 번 '사건 복구'(이벤트 1건짜리 사건이면 예전 복구 문구 그대로). 알린 적 없는 사건(모두 무음)은 복구도 알리지 않는다.
+ */
 export function enqueueEvents(db, changes, at = Date.now()) {
   if (!changes.length) return 0;
   const get = db.prepare(
@@ -72,16 +89,44 @@ export function enqueueEvents(db, changes, at = Date.now()) {
        JOIN devices d ON d.id = e.device_id JOIN corporations c ON c.id = e.corp_id WHERE e.id = ?`,
   );
   const ins = db.prepare("INSERT INTO notify_outbox (channel_id, event_id, phase, payload, next_at, created_at) VALUES (?, ?, ?, ?, ?, ?)");
+  const incRow = db.prepare('SELECT * FROM incidents WHERE id = ?');
   let n = 0;
-  for (const { eventId, phase } of changes) {
-    const e = get.get(eventId);
+  for (const ch of changes) {
+    const e = get.get(ch.eventId);
     if (!e) continue;
     const ev = {
       id: e.id, kind: e.kind, corpCode: e.corp_code, deviceName: e.device_name, deviceType: e.device_type,
       startedAt: e.started_at, endedAt: e.ended_at, value: e.value, threshold: e.threshold, detail: e.detail,
     };
-    for (const ch of matchingChannels(db, e.corp_id, e.kind, phase)) {
-      ins.run(ch.id, e.id, phase, JSON.stringify(buildPayload(ch.format, phase, ev)), at, at);
+    const inc = e.incident_id ? incRow.get(e.incident_id) : null;
+    let incFirst = false;
+    if (inc && ch.phase === 'open') {
+      incFirst = inc.notified_count === 0;
+      db.prepare('UPDATE incidents SET notified_count = notified_count + 1 WHERE id = ?').run(inc.id);
+    }
+    const grow = inc && ch.phase === 'open' && !incFirst && GROWTH_MILESTONES.includes(ch.incident?.count); // 붙을 때의 순번(같은 보고 안 여러 건이 모두 확대로 세지 않게)
+    const incClose = inc && ch.phase === 'close' && ch.incidentClosed && (inc.notified_count > 0);
+    let incInfo = null;
+    const incidentInfo = () => {
+      if (incInfo) return incInfo;
+      const rows = db.prepare('SELECT kind, device_id FROM events WHERE incident_id = ?').all(inc.id);
+      const byKind = {};
+      for (const r of rows) byKind[r.kind] = (byKind[r.kind] || 0) + 1;
+      const dc = inc.datacenter_id ? db.prepare('SELECT code FROM datacenters WHERE id = ?').get(inc.datacenter_id)?.code : null;
+      incInfo = { id: inc.id, corpCode: e.corp_code, dcCode: dc, eventCount: rows.length, deviceCount: new Set(rows.map((r) => r.device_id)).size, byKind };
+      return incInfo;
+    };
+    for (const c of matchingChannels(db, e.corp_id, inc && (grow || incClose) ? Object.keys(incidentInfo().byKind) : e.kind, ch.phase)) {
+      let payload = null;
+      if (!c.group_incidents || !inc) payload = buildPayload(c.format, ch.phase, ev);
+      else if (ch.phase === 'open') {
+        if (incFirst) payload = buildPayload(c.format, 'open', ev);
+        else if (grow) payload = buildIncidentPayload(c.format, 'grow', incidentInfo());
+      } else if (incClose) {
+        payload = incidentInfo().eventCount === 1 ? buildPayload(c.format, 'close', ev) : buildIncidentPayload(c.format, 'close', incidentInfo());
+      }
+      if (!payload) continue;
+      ins.run(c.id, e.id, ch.phase, JSON.stringify(payload), at, at);
       n += 1;
     }
   }

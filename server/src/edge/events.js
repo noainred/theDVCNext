@@ -14,6 +14,7 @@ import { policiesForCorp, listPolicies } from '../policy/store.js';
 import { effectiveMonitoring } from '../policy/engine.js';
 import { enqueueEvents } from '../notify/notify.js';
 import { mutedMap } from '../monitor/downtime.js';
+import { assignIncident, closeIncidentIfDone } from '../incident/incidents.js';
 
 export const EVENT_RETENTION_MS = 90 * 24 * 3600 * 1000;
 
@@ -68,7 +69,7 @@ export function falseKinds(report, thresholds) {
  * items: Map(name → 정제된 보고) · devices: Map(name → { id, tags[], status }) · resolve: (tags) → 감시 설정
  */
 export function applyEvents(db, corpId, items, devices, resolve, at) {
-  const openRows = db.prepare('SELECT id, device_id, kind, muted FROM events WHERE corp_id = ? AND ended_at IS NULL').all(corpId);
+  const openRows = db.prepare('SELECT id, device_id, kind, muted, incident_id FROM events WHERE corp_id = ? AND ended_at IS NULL').all(corpId);
   const byDevice = new Map();
   for (const r of openRows) {
     if (!byDevice.has(r.device_id)) byDevice.set(r.device_id, new Map());
@@ -111,13 +112,14 @@ export function applyEvents(db, corpId, items, devices, resolve, at) {
         value = v;
       }
       const info = ins.run(corpId, deviceId, o.kind, startedAt, value, o.threshold, String(o.detail).slice(0, 200), isMuted ? 1 : 0);
-      changes.push({ eventId: Number(info.lastInsertRowid), phase: 'open', muted: isMuted });
+      const eventId = Number(info.lastInsertRowid);
+      changes.push({ eventId, phase: 'open', muted: isMuted, incident: assignIncident(db, eventId, corpId, deviceId, at) });
       opened += 1;
     }
     for (const k of d.close) {
       const e = cur.get(k);
       end.run(at, e.id);
-      changes.push({ eventId: e.id, phase: 'close', muted: isMuted || !!e.muted });
+      changes.push({ eventId: e.id, phase: 'close', muted: isMuted || !!e.muted, incidentClosed: closeIncidentIfDone(db, e.incident_id, at) });
       closed += 1;
     }
     for (const u of d.update) upd.run(u.value, u.value, cur.get(u.kind).id);
@@ -146,7 +148,8 @@ export function sweepStale(db, at = Date.now()) {
       const changes = [];
       for (const r of rows) {
         const m = muted.has(r.device_id);
-        changes.push({ eventId: Number(ins.run(corpId, r.device_id, r.observed_at, '엣지 보고가 끊김', m ? 1 : 0).lastInsertRowid), phase: 'open', muted: m });
+        const eventId = Number(ins.run(corpId, r.device_id, r.observed_at, '엣지 보고가 끊김', m ? 1 : 0).lastInsertRowid);
+        changes.push({ eventId, phase: 'open', muted: m, incident: assignIncident(db, eventId, corpId, r.device_id, at) });
         opened += 1;
       }
       enqueueEvents(db, changes.filter((c) => !c.muted), at);

@@ -33,6 +33,7 @@ export default function EventsTable({ rows, showCorp = false, showDevice = true,
         { key: 'dur', title: '지속', sort: (e) => (e.endedAt || Date.now()) - e.startedAt, render: (e) => (e.open ? <b>{dur(e.startedAt)}{dur(e.startedAt) === '1분 미만' ? '' : '째'}</b> : `${dur(e.startedAt, e.endedAt)} (복구 ${fmtTime(e.endedAt)})`) },
         { key: 'value', title: '값', sort: (e) => e.value, render: (e) => (e.value == null ? '—' : `${Math.round(e.value * 10) / 10}%${e.threshold != null ? ` / ${e.threshold}%` : ''}`) },
         { key: 'detail', title: '내용' },
+        { key: 'incidentId', title: '사건', render: (e) => (e.incidentId ? <a href={`#/corps/${e.corpId}/incidents/${e.incidentId}`}>#{e.incidentId}</a> : '—') },
         {
           key: 'ack', title: '확인', sort: (e) => (e.ackedAt ? 1 : 0),
           render: (e) => (e.ackedAt ? <span className="muted" title={fmtTime(e.ackedAt)}>{e.ackedBy}</span>

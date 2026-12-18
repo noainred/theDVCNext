@@ -9,6 +9,7 @@ import Agents from './Agents.jsx';
 import Downtimes from './Downtimes.jsx';
 import EventsTable from '../../components/EventsTable.jsx';
 import { CorpMetrics } from '../../components/MetricsPanel.jsx';
+import IncidentsTable from '../../components/IncidentsTable.jsx';
 
 /** 법인 화면 — 탭 넷: 개요 · 장비 · 정책 · 운영(구성원·엣지·기록). */
 export default function CorpPage({ corpId, tab, me, tags = '' }) {
@@ -67,10 +68,11 @@ function CorpOverview({ corp }) {
   const [dcs, setDcs] = useState(null);
   const [devices, setDevices] = useState([]);
   const [events, setEvents] = useState([]);
+  const [incidents, setIncidents] = useState([]);
   const [manage, setManage] = useState(false);
   const [error, setError] = useState(null);
-  const load = () => Promise.all([get(`/api/corps/${corp.id}/datacenters`), get(`/api/corps/${corp.id}/devices`), get(`/api/corps/${corp.id}/events?limit=100`)])
-    .then(([d, v, ev]) => { setDcs(d); setDevices(v); setEvents(ev); }, setError);
+  const load = () => Promise.all([get(`/api/corps/${corp.id}/datacenters`), get(`/api/corps/${corp.id}/devices`), get(`/api/corps/${corp.id}/events?limit=100`), get(`/api/corps/${corp.id}/incidents?limit=50`)])
+    .then(([d, v, ev, inc]) => { setDcs(d); setDevices(v); setEvents(ev); setIncidents(inc); }, setError);
   useEffect(() => { load(); }, [corp.id]); // eslint-disable-line react-hooks/exhaustive-deps
   if (error) return <ErrorBox error={error} />;
   if (!dcs) return <div className="muted">불러오는 중…</div>;
@@ -124,6 +126,9 @@ function CorpOverview({ corp }) {
       </Card>
       <Card title="추이 — 법인 전체">
         <CorpMetrics corpId={corp.id} />
+      </Card>
+      <Card title={`사건 — 진행 중 ${incidents.filter((i) => i.open).length}건`}>
+        <IncidentsTable rows={incidents} limit={10} empty="기록된 사건이 없습니다." />
       </Card>
       <Card title={`이벤트 — 열림 ${events.filter((e) => e.open).length}건`}>
         <EventsTable

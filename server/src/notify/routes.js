@@ -20,6 +20,7 @@ function input(db, b, cur) {
     format: b.format === undefined && cur ? cur.format : oneOf(b.format, FORMATS, 'format', 'generic'),
     onOpen: b.onOpen === undefined ? (cur ? cur.onOpen : true) : b.onOpen === true,
     onClose: b.onClose === undefined ? (cur ? cur.onClose : true) : b.onClose === true,
+    groupIncidents: b.groupIncidents === undefined ? (cur ? cur.groupIncidents : true) : b.groupIncidents === true,
     enabled: b.enabled === undefined ? (cur ? cur.enabled : true) : b.enabled === true,
     kinds: cur ? cur.kinds : [],
     targetAll: cur ? cur.targetAll : true,
@@ -59,9 +60,9 @@ export function notifyRouter(db) {
     try {
       id = tx(db, () => {
         const info = db.prepare(
-          `INSERT INTO notify_channels (name, format, url, target_all, kinds, on_open, on_close, enabled, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).run(v.name, v.format, v.url, v.targetAll ? 1 : 0, JSON.stringify(v.kinds), v.onOpen ? 1 : 0, v.onClose ? 1 : 0, v.enabled ? 1 : 0, t, t);
+          `INSERT INTO notify_channels (name, format, url, target_all, kinds, on_open, on_close, group_incidents, enabled, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(v.name, v.format, v.url, v.targetAll ? 1 : 0, JSON.stringify(v.kinds), v.onOpen ? 1 : 0, v.onClose ? 1 : 0, v.groupIncidents ? 1 : 0, v.enabled ? 1 : 0, t, t);
         const cid = Number(info.lastInsertRowid);
         for (const c of v.corpIds) db.prepare('INSERT INTO notify_targets (channel_id, corp_id) VALUES (?, ?)').run(cid, c);
         return cid;
@@ -78,9 +79,9 @@ export function notifyRouter(db) {
     try {
       tx(db, () => {
         db.prepare(
-          `UPDATE notify_channels SET name = ?, format = ?, url = COALESCE(?, url), target_all = ?, kinds = ?, on_open = ?, on_close = ?, enabled = ?, updated_at = ?
+          `UPDATE notify_channels SET name = ?, format = ?, url = COALESCE(?, url), target_all = ?, kinds = ?, on_open = ?, on_close = ?, group_incidents = ?, enabled = ?, updated_at = ?
             WHERE id = ?`,
-        ).run(v.name, v.format, v.url, v.targetAll ? 1 : 0, JSON.stringify(v.kinds), v.onOpen ? 1 : 0, v.onClose ? 1 : 0, v.enabled ? 1 : 0, now(), cur.id);
+        ).run(v.name, v.format, v.url, v.targetAll ? 1 : 0, JSON.stringify(v.kinds), v.onOpen ? 1 : 0, v.onClose ? 1 : 0, v.groupIncidents ? 1 : 0, v.enabled ? 1 : 0, now(), cur.id);
         db.prepare('DELETE FROM notify_targets WHERE channel_id = ?').run(cur.id);
         for (const c of v.corpIds) db.prepare('INSERT INTO notify_targets (channel_id, corp_id) VALUES (?, ?)').run(cur.id, c);
       });
