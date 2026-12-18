@@ -4,7 +4,7 @@ import { TONE_LABEL, STATE_LABEL, n0, pctText, gb, useLoad, q, useReveal } from 
 import ServicesTab from './ServicesTab.jsx';
 import { ErrorBox } from '../components/ui.jsx';
 import Table from '../components/Table.jsx';
-import VmList, { TOOLS_RUN, TOOLS_VER } from '../components/VmList.jsx';
+import VmList, { TOOLS_RUN, TOOLS_VER, SOFT_FLAGS, osLifeText } from '../components/VmList.jsx';
 import VmChangesView, { ChangeList } from '../components/VmChanges.jsx';
 import { VmUsage } from '../components/Rightsize.jsx';
 import { runway } from '../components/Clusters.jsx';
@@ -17,7 +17,7 @@ import RefreshPlan from '../components/RefreshPlan.jsx';
 // 가상화는 vCenter 를 고르면 클러스터 → 호스트 → VM 칸(한 칸 = VM 한 대)이 펼쳐진다. 물리 서버는 데이터센터별 칸에 하드웨어 다섯 부분.
 // 판정은 서버(compute.js)가 각 모듈 결과로 낸 것을 그대로 보인다.
 
-const FLAG_LABEL = { snapshot: '오래된 스냅숏', tools: 'Tools 꺼짐·없음', toolsOld: 'Tools 업그레이드 필요', offLong: '오래 꺼짐', alarm: 'vCenter 경보' };
+const FLAG_LABEL = { snapshot: '오래된 스냅숏', tools: 'Tools 꺼짐·없음', toolsOld: 'Tools 업그레이드 필요', offLong: '오래 꺼짐', alarm: 'vCenter 경보', osEol: '지원 끝난 OS', osEolSoon: 'OS 지원 곧 끝남' };
 const PART_LABEL = [['psu', '전원'], ['temp', '온도'], ['fan', '팬'], ['disk', '디스크'], ['memory', 'DIMM']];
 const DAY = 86400000;
 // 'VM 색: 서비스' — 칸은 어느 색끼리도 이웃하므로(모든 쌍 비교) 색맹 구분이 보장되는 앞 세 자리만 쓴다(데이터 시각화 기준 팔레트 1~3).
@@ -470,7 +470,7 @@ function VmDetail({ vm, host, cluster, services, vcId }) {
         <dt>게스트 OS</dt><dd>{vm.guestOs || '—'}</dd>
         <dt>IP</dt><dd>{vm.ip || '—'}</dd>
         <dt>스냅숏</dt><dd>{vm.snapshots ? `${vm.snapshots}개${snapDays !== null ? ` · 가장 오래된 것 ${snapDays}일` : ''}` : '없음'}</dd>
-        <dt>점검</dt><dd>{vm.flags.length ? <span className="chips">{vm.flags.map((f) => <span key={f} className="badge warn">{FLAG_LABEL[f] || f}</span>)}</span> : <span className="good-text">이상 없음</span>}</dd>
+        <dt>점검</dt><dd>{vm.flags.length ? <span className="chips">{vm.flags.map((f) => <span key={f} className={`badge ${SOFT_FLAGS.has(f) ? '' : 'warn'}`}>{FLAG_LABEL[f] || f}</span>)}</span> : <span className="good-text">이상 없음</span>}</dd>
       </dl>
       <div className="actions" style={{ marginTop: 10 }}><a className="btn primary" href={`#/compute/vm${q({ vc: vcId, key: vm.key })}`}>자세히</a><a className="btn" href={`#/compute/vms${q({ q: vm.name })}`}>VM 목록에서 보기</a></div>
     </>
@@ -720,7 +720,7 @@ function VmPage({ vcId, vmKey }) {
           <h3 style={{ marginTop: 0 }}>구성</h3>
           <dl className="cmp-dl">
             <dt>vCPU·메모리</dt><dd>{vm.cpu ?? '—'} vCPU · {gb(vm.memMb)}</dd>
-            <dt>게스트 OS</dt><dd>{vm.guestOs || '—'}</dd>
+            <dt>게스트 OS</dt><dd>{vm.guestOs || '—'}{vm.guestOs && <div className={`small ${vm.osLife?.state === 'ended' ? 'warn-text-inline' : 'muted'}`}>{osLifeText(vm.osLife) || '판을 적지 않은 이름 — 지원 종료일을 판정하지 않음'}</div>}</dd>
             <dt>IP</dt><dd>{vm.ip || '—'}</dd>
             <dt>VMware Tools</dt><dd>{TOOLS_RUN[vm.tools] || vm.tools || '—'}{vm.toolsVersion ? ` · ${TOOLS_VER[vm.toolsVersion] || vm.toolsVersion}` : ''}</dd>
             <dt>디스크 할당</dt><dd>{vm.committedGb === null || vm.committedGb === undefined ? '—' : `${n0(Math.round(vm.committedGb))}GB`}</dd>
@@ -904,7 +904,7 @@ function ServerPage({ id }) {
               { key: 'size', title: 'vCPU · 메모리', sort: (v) => v.cpu, render: (v) => `${v.cpu ?? '—'} · ${gb(v.memMb)}` },
               { key: 'cpuPct', title: 'CPU', render: (v) => pctText(v.cpuPct) },
               { key: 'memPct', title: '활성 메모리', render: (v) => pctText(v.memPct) },
-              { key: 'flags', title: '점검', sort: (v) => v.flags.length, render: (v) => (v.flags.length ? <span className="chips">{v.flags.map((f) => <span key={f} className="badge warn">{FLAG_LABEL[f] || f}</span>)}</span> : <span className="muted">—</span>) },
+              { key: 'flags', title: '점검', sort: (v) => v.flags.length, render: (v) => (v.flags.length ? <span className="chips">{v.flags.map((f) => <span key={f} className={`badge ${SOFT_FLAGS.has(f) ? '' : 'warn'}`}>{FLAG_LABEL[f] || f}</span>)}</span> : <span className="muted">—</span>) },
             ]} />
           ) : <p className="muted small" style={{ margin: 0 }}>이 호스트에 놓인 VM 이 없습니다{host.vcenterId ? '' : '(VM 목록이 이 장비와 맞지 않았거나 아직 오지 않음)'}.</p>}
         </section>

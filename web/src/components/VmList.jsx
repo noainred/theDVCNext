@@ -14,6 +14,20 @@ export const TOOLS_VER = {
 };
 const DAY = 86400000;
 const days = (ms) => Math.floor(ms / DAY);
+// 점검 항목 중 주황 배지가 아닌 것(정보성) — 나머지는 warn
+export const SOFT_FLAGS = new Set(['toolsOld', 'offLong', 'osEolSoon']);
+
+/** 게스트 OS 수명(서버 vms/guestOs.js 판정) → 한 줄. 판정하지 않은 이름(null)은 null. */
+export function osLifeText(l) {
+  if (!l) return null;
+  if (l.state === 'ended') {
+    if (l.older) return `지원 종료(${l.endDate} 이전)`;
+    const ago = -l.days;
+    return `지원 종료 ${l.endDate} · ${ago >= 365 ? `${Math.floor(ago / 365)}년` : `${ago}일`} 지남`;
+  }
+  if (l.state === 'soon') return `지원 종료 ${l.endDate} · ${l.days}일 남음`;
+  return `지원 ${l.endDate}까지`;
+}
 
 export default function VmList({ corpId, datacenterId, vcenterId, hostId, showCorp = false, title = '가상 머신', initialFlag = '', initialQ = '', hideEmpty = false }) {
   const [q, setQ] = useState(initialQ);
@@ -56,7 +70,7 @@ export default function VmList({ corpId, datacenterId, vcenterId, hostId, showCo
   }
   const stale = d.sync.filter((x) => x.stale);
   const columns = [
-    { key: 'name', title: '이름', render: (v) => <><a href={`#/compute/vm?vc=${v.vcenterId}&key=${encodeURIComponent(v.key)}`}><b>{v.name}</b></a>{v.guestOs && <div className="muted small">{v.guestOs}</div>}</> },
+    { key: 'name', title: '이름', render: (v) => <><a href={`#/compute/vm?vc=${v.vcenterId}&key=${encodeURIComponent(v.key)}`}><b>{v.name}</b></a>{v.guestOs && <div className="muted small">{v.guestOs}{v.osLife && v.osLife.state !== 'ok' && <span className={v.osLife.state === 'ended' ? 'warn-text-inline' : ''}> · {osLifeText(v.osLife)}</span>}</div>}</> },
     ...(showCorp ? [{ key: 'corpCode', title: '법인', render: (v) => <a href={`#/corps/${v.corpId}/vms`}>{v.corpCode}</a> }] : []),
     { key: 'service', title: '서비스', sort: (v) => v.service?.name ?? null, render: (v) => (v.service ? <a href={`#/compute/services?svc=${v.service.id}`}>{v.service.name}</a> : <span className="muted">—</span>) },
     { key: 'power', title: '전원', render: (v) => (v.power ? <span className={`badge ${POWER_BADGE[v.power][1]}`}>{POWER_BADGE[v.power][0]}</span> : <span className="muted">—</span>) },
@@ -78,7 +92,7 @@ export default function VmList({ corpId, datacenterId, vcenterId, hostId, showCo
     },
     {
       key: 'flags', title: '점검', sort: (v) => v.flags.length || null,
-      render: (v) => (v.flags.length ? <span className="chips" style={{ flexWrap: 'wrap', maxWidth: 220 }}>{v.flags.map((f) => <span key={f} className={`badge ${f === 'toolsOld' || f === 'offLong' ? '' : 'warn'}`}>{d.flags[f]}</span>)}</span> : <span className="muted">—</span>),
+      render: (v) => (v.flags.length ? <span className="chips" style={{ flexWrap: 'wrap', maxWidth: 220 }}>{v.flags.map((f) => <span key={f} className={`badge ${SOFT_FLAGS.has(f) ? '' : 'warn'}`}>{d.flags[f]}</span>)}</span> : <span className="muted">—</span>),
     },
   ];
   return (
@@ -109,6 +123,7 @@ export default function VmList({ corpId, datacenterId, vcenterId, hostId, showCo
       )}
       <p className="muted small" style={{ marginBottom: 0 }}>
         점검 기준: 스냅숏은 {d.snapshotDays}일 넘게 남아 있으면(VMware 권장 72시간) · 오래 꺼짐은 꺼진 것을 본 때(처음 본 VM 은 처음 본 때)부터 {d.offDays}일 · Tools 와 경보 상태는 vCenter 판정.
+        OS 지원 종료는 VM 설정의 게스트 OS 이름과 벤더 무상 보안 업데이트 종료일({d.osLifeAsOf} 확인, 유상 연장 지원 제외)로 봅니다 — 판을 적지 않은 이름('Windows Server 2016 or later'·'Ubuntu Linux')은 판정하지 않습니다.
         목록은 엣지가 바뀌었을 때·1시간마다 보냅니다(마지막 {d.sync.length ? fmtTime(Math.max(...d.sync.map((x) => x.reportedAt))) : '—'}).
       </p>
     </Card>

@@ -8,6 +8,7 @@ import { vmCell, healthOf } from './compute.js';
 import { vmChanges } from '../vms/changes.js';
 import { vmUsageDays } from '../vms/usage.js';
 import { sizeVerdict, RS_DAYS, THRESHOLDS } from '../capacity/rightsize.js';
+import { guestOsLife } from '../vms/guestOs.js';
 
 const DAY = 86400000;
 const r1 = (v) => Math.round(v * 10) / 10;
@@ -19,7 +20,8 @@ const MAX_SIBLINGS = 50;
 export function vmDetail(db, vc, key, at = Date.now()) {
   const r = db.prepare('SELECT * FROM vms WHERE vcenter_id = ? AND vm_key = ?').get(vc.id, key);
   if (!r) return null;
-  const vm = { ...vmCell(r, at), toolsVersion: r.tools_version, committedGb: r.committed_gb, firstSeenAt: r.first_seen_at, updatedAt: r.updated_at };
+  const osLife = guestOsLife(r.guest_os, at);
+  const vm = { ...vmCell(r, at), toolsVersion: r.tools_version, committedGb: r.committed_gb, firstSeenAt: r.first_seen_at, updatedAt: r.updated_at, osLife };
   const checks = [];
   const add = (level, text) => checks.push({ level, text });
 
@@ -76,6 +78,9 @@ export function vmDetail(db, vc, key, at = Date.now()) {
   if (r.status === 'red') add('bad', 'vCenter 경보 빨강.');
   else if (r.status === 'yellow') add('warn', 'vCenter 경보 노랑.');
   for (const f of vm.flags) if (FLAG_TEXT[f]) add(f === 'offLong' ? 'info' : 'warn', `${FLAG_TEXT[f]}${f === 'snapshot' && vm.oldestSnapshotAt ? ` — 가장 오래된 것 ${Math.floor((at - vm.oldestSnapshotAt) / DAY)}일` : ''}.`);
+  // 게스트 OS 수명(guestOs.js — 판을 적은 이름만). 유상 연장 지원은 포탈이 알 수 없어 문구로 남긴다.
+  if (osLife?.state === 'ended') add('warn', `게스트 OS ${osLife.product} 의 벤더 지원이 ${osLife.endDate}${osLife.older ? ' 이전에' : '에'} 끝났습니다 — 무상 보안 업데이트가 나오지 않습니다(유상 연장 지원 계약이 있으면 무시하세요).`);
+  else if (osLife?.state === 'soon') add('info', `게스트 OS ${osLife.product} 의 벤더 지원이 ${osLife.endDate}에 끝납니다(${osLife.days}일 남음) — 옮길 계획을 세우세요.`);
   const rank = { bad: 0, warn: 1, info: 2 };
   checks.sort((a, b) => rank[a.level] - rank[b.level]);
 

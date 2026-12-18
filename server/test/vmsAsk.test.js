@@ -15,6 +15,15 @@ test('VM 질문 해석', () => {
   assert.equal(p.vmFlag, 'toolsOld');
   p = parseQuestion('오래 꺼진 VM');
   assert.deepEqual([p.vmFlag, p.vmPower], ['offLong', null]);
+  // 게스트 OS 지원 종료 — VM 낱말 없이 'OS' + 지원 종료 낱말이면 VM 주제, 임박이 먼저
+  p = parseQuestion('지원 끝난 게스트 OS');
+  assert.deepEqual([p.topic, p.vmFlag], ['vms', 'osEol']); assert.deepEqual(p.unknown, []);
+  p = parseQuestion('지원 종료된 OS VM 몇 대?');
+  assert.deepEqual([p.topic, p.vmFlag, p.count], ['vms', 'osEol', true]); assert.deepEqual(p.unknown, []);
+  p = parseQuestion('OS 지원 곧 끝나는 VM');
+  assert.deepEqual([p.topic, p.vmFlag], ['vms', 'osEolSoon']); assert.deepEqual(p.unknown, []);
+  p = parseQuestion('지원 종료 예정 운영체제 꺼진 VM');
+  assert.deepEqual([p.vmFlag, p.vmPower], ['osEolSoon', 'off']);
   p = parseQuestion('경보 있는 vm');
   assert.equal(p.vmFlag, 'alarm');
   p = parseQuestion('kr-esx-01 호스트의 VM');

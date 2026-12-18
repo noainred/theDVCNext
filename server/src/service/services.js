@@ -353,7 +353,7 @@ function expand(s, vmRows, devRows, ctx) {
     else if (d.usedPct !== null && d.usedPct >= DS_WARN) add('warn', `데이터스토어 ${d.name} ${d.usedPct}% 사용 — 이 서비스 VM ${d.count}대가 씁니다.`);
   }
   const flagCount = (f) => vms.filter((v) => v.flags.includes(f)).length;
-  const flagParts = [['snapshot', '오래된 스냅숏'], ['tools', 'Tools 꺼짐·없음'], ['toolsOld', 'Tools 업그레이드'], ['offLong', '오래 꺼짐']].map(([f, l]) => [l, flagCount(f)]).filter(([, n]) => n);
+  const flagParts = [['snapshot', '오래된 스냅숏'], ['tools', 'Tools 꺼짐·없음'], ['toolsOld', 'Tools 업그레이드'], ['offLong', '오래 꺼짐'], ['osEol', '지원 끝난 OS']].map(([f, l]) => [l, flagCount(f)]).filter(([, n]) => n);
   if (flagParts.length) add('info', `VM 점검: ${flagParts.map(([l, n]) => `${l} ${n}대`).join(' · ')}.`);
   if (!vms.length && !devices.length) add('info', `구성원이 없습니다 — VM 이름 패턴이나 장비 태그 service:${s.key} 를 확인하세요.`);
   insights.sort((a, b) => LEVEL_RANK[a.level] - LEVEL_RANK[b.level]);
