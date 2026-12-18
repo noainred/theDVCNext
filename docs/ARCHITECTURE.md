@@ -833,6 +833,10 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
 - 질문 주제 `hostsec`(#159, `ask/parse.js` SEC_TOPIC — 'SSH'·'ESXi Shell'·'셸'·'NTP'·'시간 동기'·'보안 구성'·'잠금 모드'): '켜진' 을 VM 전원으로, '꺼진' 을 장애로, '호스트' 를 장비 종류로
   읽지 않게 다른 주제보다 먼저 뗍니다. 항목 낱말로 ssh·shell·ntp(서버 없음·서비스 멈춤 둘 다)를 좁히고, 하이픈·숫자가 든 낱말은 호스트 이름 조각.
   답은 `hostSecurity.js` `hostSecurityList`(가상화 화면과 같은 판정, 주의 먼저) — 웹 표 호스트·항목·위치, 구성을 읽은 호스트 수(`secKnown`)를 함께 보입니다.
+- ESXi 재부팅(#160, 엣지 0.14.0 · `compute/hostBoot.js` — 판정 하나): 호스트 `summary.rebootRequired`·`runtime.bootTime`(연결된 호스트만, 매 수집)을 `inventory` 로 받아
+  구성에 '필요/없음'·분 단위 UTC 부팅 시각으로 저장합니다(받은 시각보다 5분 넘게 미래거나 2000년 전이면 모름). 부팅 시각이 바뀌면 구성 변경 기록 '부팅 시각' = 재부팅 기록
+  (추이 표시·사건 직전 변경·타임라인). 재부팅 필요 = 주의(kind `reboot`, 전체 볼 것에도), 24시간 안 재부팅 = 참고(계획한 것인지 확인). 응답: 호스트 `boot`({ rebootRequired, bootAt, uptimeDays, recent }),
+  물리 서버 `host.boot`. 화면: 호스트 칸 '재부팅 필요'·'최근 재부팅', 물리 서버 '부팅 … · 가동 N일'.
 
 ## 서비스 (`server/src/service/`, 컴퓨팅 › 서비스 `#/compute/services`)
 

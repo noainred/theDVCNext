@@ -219,7 +219,7 @@ export class VcClient {
 }
 
 const HOST_PATHS = ['name', 'parent', 'runtime.connectionState', 'runtime.inMaintenanceMode', 'summary.hardware.cpuMhz', 'summary.hardware.numCpuCores', 'summary.hardware.memorySize', 'summary.quickStats.overallCpuUsage', 'summary.quickStats.overallMemoryUsage',
-  'summary.config.product.version', 'summary.config.product.build', 'summary.hardware.vendor', 'summary.hardware.model'];
+  'summary.config.product.version', 'summary.config.product.build', 'summary.hardware.vendor', 'summary.hardware.model', 'summary.rebootRequired', 'runtime.bootTime'];
 // ESXi 보안 구성(0.13.0, conf.hostConfig !== false) — vSphere 보안 구성 가이드에서 API 로 읽을 수 있는 것만:
 //   서비스(SSH = TSM-SSH · ESXi Shell = TSM · ntpd)의 실행 여부와 시작 정책, NTP 서버 목록, 잠금 모드.
 //   매 수집마다 읽지 않고 30분에 한 번(호스트가 바뀌면 바로) 읽는다 — 서비스 목록은 호스트마다 수 KB 다.
@@ -452,6 +452,9 @@ export function summarize(objects) {
         inventory: {
           esxiVersion: p['summary.config.product.version'] || null, esxiBuild: p['summary.config.product.build'] || null,
           hwVendor: p['summary.hardware.vendor'] || null, hwModel: p['summary.hardware.model'] || null,
+          // 0.14.0 — 재부팅 필요(패치·구성이 재부팅 뒤 적용) · 부팅 시각(바뀌면 재부팅). 끊긴 호스트 값은 믿지 않는다.
+          rebootRequired: connected && p['summary.rebootRequired'] === 'true' ? true : connected && p['summary.rebootRequired'] === 'false' ? false : null,
+          bootTime: connected && p['runtime.bootTime'] ? p['runtime.bootTime'] : null,
         },
       });
     } else if (o.type === 'VirtualMachine') {

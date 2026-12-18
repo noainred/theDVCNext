@@ -144,7 +144,7 @@ export function sanitizeReport(body, knownNames, receivedAt) {
       hardware: sanitizeHardware(d.hardware, receivedAt),
       perf: sanitizePerf(d.perf),
       tls: sanitizeTls(d.tls, receivedAt),
-      inventory: sanitizeInventory(d.inventory),
+      inventory: sanitizeInventory(d.inventory, receivedAt),
       storage: sanitizeStorage(d.storage),
       network: sanitizeNetwork(d.network),
       logs: sanitizeLogs(d.logs),

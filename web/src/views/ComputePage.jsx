@@ -178,6 +178,9 @@ function HostCard({ h, focus, dsFocus, picked, onPick, mode, services, isOut, on
   // ESXi 보안 구성(SSH·Shell·NTP) — 첫 항목 이름 + 나머지 수, 참고(방금 켬)는 옅게
   const secI = h.sec?.issues || [];
   const sec = secI.length ? <a className={`badge ${secI.some((i) => i.level === 'warn') ? 'warn' : ''}`} href={`#/compute/server${q({ id: h.deviceId })}`} title={secI.map((i) => i.text).join('\n')}>{secI[0].label}{secI.length > 1 && ` +${secI.length - 1}`}</a> : null;
+  // 재부팅 필요(주의) · 24시간 안 재부팅(참고) — hostBoot.js
+  const reboot = h.boot?.rebootRequired ? <span className="badge warn" title="설치한 패치·구성이 재부팅 뒤에 적용됩니다">재부팅 필요</span>
+    : h.boot?.recent ? <span className="badge" title={`부팅 ${fmtTime(h.boot.bootAt)}`}>최근 재부팅</span> : null;
   // 장비 상태(보고 끊김·장애)·Redfish 하드웨어 — 물리 서버 화면과 같은 판정. 누르면 그 서버 화면으로.
   const down = h.state === 'down' || h.state === 'stale';
   const hwBad = h.hw && h.hw.tone !== 'ok';
@@ -187,9 +190,10 @@ function HostCard({ h, focus, dsFocus, picked, onPick, mode, services, isOut, on
         {h.deviceId ? <a href={`#/compute/server${q({ id: h.deviceId })}`} title="물리 서버 화면(하드웨어·이벤트·VM)"><b>{h.name}</b></a> : <b>{h.name}</b>}
         {tag}
       </div>
-      {(down || hwBad || behind || sec) && (
+      {(down || hwBad || behind || sec || reboot) && (
         <div className="chips cmp-host-hw">
           {down && <span className="badge bad">{STATE_LABEL[h.state]}</span>}
+          {reboot}
           {behind}
           {sec}
           {hwBad && <a className={`badge ${h.hw.tone}`} href={`#/compute/server${q({ id: h.deviceId })}`} title="Redfish 하드웨어 — 누르면 구성 요소">하드웨어 {h.hw.tone === 'bad' ? '위험' : '경고'}{h.hw.issues.length > 0 && ` · ${h.hw.issues.map((x) => x.label).join('·')}`}</a>}
@@ -474,8 +478,8 @@ function VmDetail({ vm, host, cluster, services, vcId }) {
 }
 
 const FLEET_SHOW = 4;
-const SERVER_KINDS = new Set(['hw', 'host', 'secure']); // 한 서버로 데려가는 볼 것
-const FLEET_ACT = { balance: '이동안', runway: '추이', n1: '추이', ds: '데이터스토어', hw: '물리 서버', host: '물리 서버', secure: '물리 서버' };
+const SERVER_KINDS = new Set(['hw', 'host', 'secure', 'reboot']); // 한 서버로 데려가는 볼 것
+const FLEET_ACT = { balance: '이동안', runway: '추이', n1: '추이', ds: '데이터스토어', hw: '물리 서버', host: '물리 서버', secure: '물리 서버', reboot: '물리 서버' };
 /** vCenter 전체에서 볼 것 — 문제·주의만(서버 compute.js fleetChecks, '이 vCenter 에서 볼 것' 과 같은 판정). 줄을 누르면 그 vCenter 의 그 자리(패널)로. */
 function FleetChecks({ corpId, cur, vcCount, onOpen }) {
   const [d, err] = useLoad(`/api/compute/checks${q({ corpId })}`);
@@ -857,9 +861,12 @@ function ServerPage({ id }) {
           ) : <p className="muted small" style={{ margin: 0 }}>하드웨어(Redfish) 보고가 없습니다 — 엣지 REDFISH 설정에 BMC 를 넣으면 채워집니다.</p>}
         </section>
         <section className="card">
-          <h3 style={{ marginTop: 0 }}>{host?.security ? '구성·보안·수명' : '구성·수명'}</h3>
+          <h3 style={{ marginTop: 0 }}>{host?.security || host?.boot ? '구성·보안·수명' : '구성·수명'}</h3>
           <dl className="cmp-dl">
             <dt>BIOS·BMC</dt><dd>{[hw?.bios, hw?.bmcFirmware].filter(Boolean).join(' · ') || '—'}</dd>
+            {host?.boot && (
+              <><dt>부팅</dt><dd className={host.boot.rebootRequired ? 'warn-text-inline' : ''}>{host.boot.bootAt !== null ? `${fmtTime(host.boot.bootAt)} · 가동 ${host.boot.uptimeDays}일` : '—'}{host.boot.rebootRequired ? ' · 재부팅 필요' : ''}</dd></>
+            )}
             {host?.security && <SecRows sec={host.security} />}
             <dt>보증</dt><dd className={s.warrantyDays !== null && s.warrantyDays <= d.soonDays ? 'warn-text-inline' : ''}>{daysText(s.warrantyDays, s.warrantyUntil)}</dd>
             <dt>EOL</dt><dd className={s.eolDays !== null && s.eolDays <= d.soonDays ? 'warn-text-inline' : ''}>{daysText(s.eolDays, s.eolDate)}</dd>

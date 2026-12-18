@@ -8,6 +8,7 @@ import { servicesForDevices } from '../service/impact.js';
 import { vmServiceMatcher } from '../service/services.js';
 import { KIND_LABEL } from '../edge/events.js';
 import { hostSecurityOf, SECURE_SINCE_FIELDS } from './hostSecurity.js';
+import { bootOf, REBOOT_RECENT_HOURS } from './hostBoot.js';
 
 const DAY = 86400000;
 const EVENT_DAYS = 14;
@@ -81,6 +82,7 @@ export function serverDetail(db, dev, at = Date.now()) {
     const sec = hostSecurityOf(cfg, changed, at);
     host = {
       cluster: s.role.cluster, vcenterId: s.role.vcenterId, vcenter: s.role.vcenter, security: sec.known ? { values: sec.values, issues: sec.issues } : null,
+      boot: (() => { const b = bootOf(cfg, at); return b.known ? { rebootRequired: b.rebootRequired, bootAt: b.bootAt, uptimeDays: b.uptimeDays, recent: b.recent } : null; })(),
       cores: hj?.cores ?? null, memTotalMb: hj?.memTotalMb ?? null, connection: hj?.connection ?? null,
       vms, vmsOn: on.length, vcpuOn, memGbOn: Math.round(memMbOn / 1024),
       // 이 호스트만의 vCPU:코어 · 메모리 할당(켜진 VM 설정 합 ÷ 물리) — 클러스터 과할당과 같은 식, 못 읽으면 null
@@ -109,6 +111,8 @@ export function serverDetail(db, dev, at = Date.now()) {
   const open = events.filter((e) => !e.endedAt);
   if (open.length) add(open.some((e) => e.kind === 'down' || e.kind === 'hardware') ? 'bad' : 'warn', `열린 이벤트 ${open.length}건: ${[...new Set(open.map((e) => e.kindLabel))].join(', ')}.`);
   if (host && host.vmsOn && services.length) add('info', `이 호스트가 멈추면 영향받는 서비스: ${services.map((x) => x.name).join(', ')} (켜진 VM ${host.vmsOn}대).`);
+  if (host?.boot?.rebootRequired) add('warn', '재부팅이 필요합니다 — 설치한 패치·구성이 재부팅 뒤에 적용됩니다(유지보수 모드로 VM 을 옮긴 뒤).');
+  if (host?.boot?.recent) add('info', `${REBOOT_RECENT_HOURS}시간 안에 재부팅했습니다 — 계획한 재부팅인지 확인하세요.`);
   for (const i of host?.security?.issues || []) {
     const tail = i.key === 'ssh' || i.key === 'shell' ? (i.level === 'warn' ? '. 작업이 끝났으면 끄세요' : '. 작업 중으로 보입니다') : '';
     add(i.level, `ESXi 보안 구성: ${i.text}${tail}.`);
