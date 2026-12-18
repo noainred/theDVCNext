@@ -25,6 +25,13 @@ test('vCenter 게스트 OS 이름 → 제품·종료일', () => {
     ['SUSE Linux Enterprise 12 (64-bit)', 'SLES 12', '2024-10-31'],
     ['Debian GNU/Linux 11 (64-bit)', 'Debian 11', '2026-08-31'],
     ['Ubuntu 20.04.6 LTS', 'Ubuntu 20.04 LTS', '2025-05-31'], // Tools 가 알려 준 모양
+    ['Microsoft Windows Server 2025 (64-bit)', 'Windows Server 2025', '2034-11-14'],
+    ['Red Hat Enterprise Linux 10 (64-bit)', 'RHEL 10', '2035-05-31'],
+    ['Oracle Linux 7 (64-bit)', 'Oracle Linux 7', '2024-12-31'],
+    ['Oracle Linux 8 (64-bit)', 'Oracle Linux 8', '2029-07-31'],
+    ['Oracle Linux 9 (64-bit)', 'Oracle Linux 9', '2032-06-30'],
+    ['Oracle Linux 10 (64-bit)', 'Oracle Linux 10', '2035-06-30'],
+    ['Ubuntu 26.04.1 LTS', 'Ubuntu 26.04 LTS', '2031-05-31'],
   ];
   for (const [name, product, endDate] of cases) {
     const r = guestOsRelease(name);
@@ -35,8 +42,8 @@ test('vCenter 게스트 OS 이름 → 제품·종료일', () => {
 
 test('판을 적지 않은 이름·여러 판·표에 없는 새 판은 판정하지 않는다(null)', () => {
   for (const name of ['Microsoft Windows Server 2016 or later (64-bit)', 'Ubuntu Linux (64-bit)', 'Rocky Linux (64-bit)', 'Other 3.x or later Linux (64-bit)',
-    'CentOS 4/5 or later (64-bit)', 'CentOS 4/5/6 (64-bit)', 'CentOS Stream 9 (64-bit)', 'Microsoft Windows 10 (64-bit)', 'Microsoft Windows Server 2025 (64-bit)',
-    'Red Hat Enterprise Linux 10 (64-bit)', 'Ubuntu 23.10', '', null, undefined, 42]) {
+    'CentOS 4/5 or later (64-bit)', 'CentOS 4/5/6 (64-bit)', 'CentOS Stream 9 (64-bit)', 'Microsoft Windows 10 (64-bit)', 'Microsoft Windows Server 2028 (64-bit)',
+    'Red Hat Enterprise Linux 11 (64-bit)', 'Oracle Linux 4/5 (64-bit)', 'Oracle Linux 11 (64-bit)', 'Ubuntu 23.10', '', null, undefined, 42]) {
     assert.equal(guestOsRelease(name), null, String(name));
     assert.equal(guestOsLife(name, at), null, String(name));
   }
@@ -47,6 +54,8 @@ test('표의 가장 오래된 판보다 오래된 판 — 그 날짜 이전에 �
   assert.deepEqual([l.product, l.endDate, l.older, l.state, l.days], ['RHEL 4', '2017-03-31', true, 'ended', null]);
   assert.equal(guestOsLife('Microsoft Windows 2000 Server', at).state, 'ended');
   assert.equal(guestOsLife('Debian GNU/Linux 7 (64-bit)', at).endDate, '2020-06-30');
+  assert.deepEqual([guestOsLife('Oracle Linux 5 (64-bit)', at).endDate, guestOsLife('Oracle Linux 5 (64-bit)', at).older], ['2021-03-31', true]);
+  assert.equal(guestOsLife('Oracle Linux 7 (64-bit)', at).state, 'ended');
 });
 
 test('상태 — 지남·180일 안·그 밖, 종료일 하루 끝까지는 지원', () => {
