@@ -41,6 +41,7 @@ test('채널 설정 → 정한 시각에 하루 한 번 · 대상 법인만 · �
     assert.match(p.text, /열린 이벤트 1건\(미확인 1\) — 장애 1/);
     assert.match(p.text, /지난 24시간: 발생 1 · 복구 0/);
     assert.ok(!p.text.includes('kr-srv-01')); // 장비 이름은 넣지 않는다
+    assert.match(p.text, /- 컴퓨팅: (?:하드웨어|살펴볼)/); // 실제 자료로 만든 요약에도 컴퓨팅 줄
     // 다음 날 정한 시각에서 3시간 넘게 지났으면 그날은 건너뛴다
     assert.equal(sendDailyBriefings(t.db, at + 86400000 + 3 * 3600000), 0);
     assert.equal(sendDailyBriefings(t.db, at + 2 * 86400000), 1);
@@ -68,6 +69,12 @@ test('본문 — Slack 은 text 만, generic 은 daily 자료도', () => {
   assert.match(sl.text, /용량: N\+1 부족 1 · 30일 안 가득 참 2/);
   assert.match(sl.text, /앞으로 24시간: 점검 1/);
   assert.match(sl.text, /지금 당번: KR kim/);
+  assert.ok(!/컴퓨팅:/.test(sl.text)); // compute 자료가 없으면(이전 형식) 줄 없음
+  const withCmp = buildDailyPayload('slack', { ...b, capacity: { ...b.capacity, clusterImbalanced: 1, clusterOvercommit: 2 },
+    compute: { hwIssues: 3, rightsizeOver: 12, reclaimVcpu: 40, reclaimMemGb: 96, rightsizeUnder: 2, servicesBad: 1, servicesWarn: 0 } }, '2026-12-19');
+  assert.match(withCmp.text, /용량: N\+1 부족 1 · 30일 안 가득 참 2 · 과할당 클러스터 2 · 쏠린 클러스터 1/);
+  assert.match(withCmp.text, /- 컴퓨팅: 문제 서비스 1 · 하드웨어 경고 서버 3 · 늘릴 VM 2 · 줄일 VM 12\(vCPU 40·메모리 96GB 되찾음, 추정\)/);
+  assert.match(buildDailyPayload('slack', { ...b, compute: { hwIssues: 0, rightsizeOver: 0, rightsizeUnder: 0, servicesBad: 0, servicesWarn: 0 } }, '2026-12-19').text, /- 컴퓨팅: 살펴볼 것 없음/);
   const g = buildDailyPayload('generic', b, '2026-12-19');
   assert.deepEqual([g.phase, g.daily.date, g.daily.incidents.open], ['daily', '2026-12-19', 2]);
   assert.equal(typeof dailyBriefing, 'function');
