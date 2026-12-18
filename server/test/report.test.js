@@ -61,3 +61,24 @@ test('API — 범위와 주 검증', async () => {
   assert.equal(r.body.week.startDate, last);
   assert.equal(r.body.nextWeek, true);
 });
+
+test('대응 지표 — 확인까지·복구까지 중앙값, 확인 안 됨·열림·무음·인증서는 표본 밖, 전체는 표본 합', () => {
+  const start = weekStart(Date.now()) - 21 * 86400000; // 3주 전(앞 테스트의 이벤트와 겹치지 않게)
+  const ins = t.db.prepare('INSERT INTO events (corp_id, device_id, kind, started_at, ended_at, acked_at, muted, detail) VALUES (?, ?, ?, ?, ?, ?, ?, \'\')');
+  const m = 60000;
+  const e = (corp, dev, kind, at, { ack = null, end = null, muted = 0 } = {}) => ins.run(corp, dev, kind, start + at, end === null ? null : start + end, ack === null ? null : start + ack, muted);
+  e(s.kr.id, devId, 'down', 0, { ack: 2 * m, end: 20 * m });
+  e(s.kr.id, devId, 'check', 100 * m, { ack: 104 * m, end: 140 * m });
+  e(s.kr.id, devId, 'stale', 200 * m, { ack: 230 * m, end: 260 * m });
+  e(s.kr.id, devId, 'down', 300 * m, { end: 310 * m }); // 확인 없이 닫힘 → 복구 표본만
+  e(s.kr.id, devId, 'down', 400 * m); // 열린 채 미확인
+  e(s.kr.id, devId, 'down', 500 * m, { ack: 501 * m, end: 900 * m, muted: 1 }); // 무음 — 제외
+  e(s.kr.id, devId, 'cert', 600 * m, { ack: 601 * m }); // 인증서 — 제외
+  e(s.us.id, dev2, 'down', 0, { ack: 10 * m, end: 50 * m });
+  const r = buildWeekly(t.db, [{ id: s.kr.id, code: 'KR', name: '한국' }, { id: s.us.id, code: 'US', name: '미국' }], start, Date.now());
+  const kr = r.corporations[0].response;
+  assert.deepEqual(kr, { events: 5, acked: 3, ackRate: 60, openUnacked: 1, mttaMedianMin: 4, mttaAvgMin: 12, resolved: 4, mttrMedianMin: 30, mttrAvgMin: 32.5 });
+  assert.equal(r.totals.response.events, 6);
+  assert.equal(r.totals.response.mttaMedianMin, 7); // [2, 4, 30, 10] → 중앙값 (4 + 10) / 2
+  assert.equal(r.totals.response.mttrMedianMin, 40); // [10, 20, 40, 50, 60]
+});

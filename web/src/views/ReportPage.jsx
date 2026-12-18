@@ -11,6 +11,7 @@ const KST = 9 * 3600000;
 const dateOf = (t) => new Date(t + KST).toISOString().slice(0, 10);
 const pctOr = (v, d = 2) => (v === null || v === undefined ? '—' : `${v.toFixed(d)}%`);
 const mins = (m) => (m < 60 ? `${m}분` : `${Math.round(m / 6) / 10}시간`);
+const dur = (m) => (m === null || m === undefined ? '—' : m < 60 ? `${m}분` : `${Math.round(m / 6) / 10}시간`);
 const CHANGE = { 'device.create': '장비 등록', 'device.delete': '장비 삭제', 'device.update': '장비 수정', 'device.import': 'CSV 가져오기', 'device.fix_applied': '수정 제안 적용', 'downtime.create': '점검 시간', 'event.note': '조치 기록' };
 
 /** 차이 표시 — 좋아진 쪽을 good 으로. lowerIsBetter 면 줄어든 것이 좋음 */
@@ -37,6 +38,11 @@ function CorpSection({ c }) {
         <div><span className="muted">장애 시간</span> <b>{mins(c.events.downMinutes)}</b><Delta cur={c.events.downMinutes} prev={c.prev.downMinutes} unit="분" lowerIsBetter /></div>
         <div><span className="muted">새 이벤트</span> <b>{c.events.opened}건</b><Delta cur={c.events.opened} prev={c.prev.opened} unit="건" lowerIsBetter /></div>
         <div><span className="muted">사건</span> <b>{c.incidents.count}건</b></div>
+      </div>
+      <div className="kv-row" title="그 주에 열린 이벤트(무음·인증서 제외) 기준. 확인되지 않았거나 아직 열린 이벤트는 시간 계산에 넣지 않습니다.">
+        <div><span className="muted">확인까지(중앙값)</span> <b>{dur(c.response.mttaMedianMin)}</b><Delta cur={c.response.mttaMedianMin} prev={c.prev.mttaMedianMin} unit="분" digits={1} lowerIsBetter /></div>
+        <div><span className="muted">복구까지(중앙값)</span> <b>{dur(c.response.mttrMedianMin)}</b><Delta cur={c.response.mttrMedianMin} prev={c.prev.mttrMedianMin} unit="분" digits={1} lowerIsBetter /></div>
+        <div><span className="muted">확인율</span> <b>{pctOr(c.response.ackRate, 1)}</b> <span className="muted small">({c.response.acked}/{c.response.events}건 · 무음·인증서 제외{c.response.openUnacked ? ` · 열린 채 미확인 ${c.response.openUnacked}` : ''})</span></div>
       </div>
       {!quiet && <div className="grid2 report-grid">
         {c.events.topDown.length > 0 && <div>
@@ -124,6 +130,8 @@ export default function ReportPage({ week = '', corpId = '' }) {
         <Stat label="장애 시간" value={mins(tt.downMinutes)} tone={tt.downMinutes ? 'bad' : ''} />
         <Stat label="새 이벤트" value={tt.eventsOpened} />
         <Stat label="사건" value={tt.incidents} />
+        <Stat label="확인까지(중앙값)" value={dur(tt.response.mttaMedianMin)} />
+        <Stat label="복구까지(중앙값)" value={dur(tt.response.mttrMedianMin)} />
         <Stat label="임계 임박(30일)" value={tt.riskForecasts} tone={tt.riskForecasts ? 'warn' : ''} />
         <Stat label="하드웨어 경고" value={tt.hardware} tone={tt.hardware ? 'warn' : ''} />
         <Stat label="정책 위반 장비" value={tt.violatingDevices} tone={tt.violatingDevices ? 'warn' : ''} />
