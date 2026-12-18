@@ -57,7 +57,7 @@ export function mutedMap(db, corpId, at) {
 }
 
 /** 법인 장비 행 → (id) → 상위 id 목록(메모리에서, 최대 MAX_DEPTH 단계). */
-function ancestorFn(rows) {
+export function ancestorFn(rows) {
   const up = new Map(rows.map((r) => [r.id, r.upstream_id]));
   return (id) => {
     const out = []; const seen = new Set([id]); let cur = up.get(id);

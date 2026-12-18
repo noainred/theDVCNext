@@ -40,7 +40,8 @@ export function SloResults({ rows, showSlo = false, showCorp = true }) {
         { key: 'budgetRemaining', title: '오류 예산', render: (r) => <Budget b={r.budgetRemaining} /> },
         { key: 'burn1h', title: '소진 1h', render: (r) => burnText(r.burn1h) },
         { key: 'burn6h', title: '소진 6h', render: (r) => burnText(r.burn6h) },
-        { key: 'devices', title: '대상', sort: (r) => (r.kind === 'service' ? -1 : r.devices), render: (r) => (r.kind === 'service' ? <span className="muted">서비스 · 기록 {Math.round(r.coverage * 100)}%</span> : `장비 ${r.devices}대`) },
+        { key: 'devices', title: '대상', sort: (r) => (r.kind === 'service' ? -1 : r.devices), render: (r) => (r.kind === 'service' ? <span className="muted">서비스 · 기록 {Math.round(r.coverage * 100)}%</span>
+          : <>장비 {r.devices}대{r.maintSamples > 0 && <span className="muted small" title="점검 시간에 걸친 표본은 가용성·오류 예산에서 뺍니다"> · 점검 뺌 {r.maintSamples}</span>}</>) },
       ]}
     />
   );
@@ -177,7 +178,7 @@ export function SloDetail({ id, corpId }) {
       <div className="head">
         <div>
           <h2><SloBadge s={r.status} /> {d.name} — <a href={`#/corps/${r.corpId}`}>{r.corpCode}</a></h2>
-          <p className="sub">목표 {d.target}% / 최근 {d.windowDays}일 · {scopeText(d)} · 대상 장비 {r.devices}대 · 표본 {r.samples.toLocaleString()}건</p>
+          <p className="sub">목표 {d.target}% / 최근 {d.windowDays}일 · {scopeText(d)} · 대상 장비 {r.devices}대 · 표본 {r.samples.toLocaleString()}건{r.maintSamples > 0 ? ` · 점검 시간 표본 ${r.maintSamples.toLocaleString()}건 뺌(${r.maintDevices}대)` : ''}</p>
         </div>
       </div>
       <div className="stats">
@@ -209,7 +210,7 @@ export function SloDetail({ id, corpId }) {
           ]}
         />
       </Card>
-      <p className="muted small">계산 시각 {fmtTime(Date.now())}. 점검 시간(무음) 중 장애 보고도 포함됩니다.</p>
+      <p className="muted small">계산 시각 {fmtTime(Date.now())}. 점검 시간(1회성·반복 일정)에 걸친 시간 칸(1시간, 소진 속도는 5분)은 그 장비의 표본에서 통째로 뺍니다 — 운영 상태 '점검'·vCenter 유지보수 모드는 지난 기록이 없어 빼지 못하니 계획된 작업은 점검 시간으로 등록하세요.</p>
     </>
   );
 }

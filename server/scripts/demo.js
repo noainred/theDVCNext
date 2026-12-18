@@ -222,6 +222,15 @@ db.prepare("UPDATE vms SET first_seen_at = ?, power_since = NULL WHERE power = '
     }
   }
 }
+// 장비 SLO(합성 설정) — 전사 ESXi · US SHOP 장비. US 의 합성 장애 호스트(마지막 40분)는 끝난 뒤 '계획 작업' 점검 시간으로 사후 등록한 것으로 둔다
+//   → 그 칸이 SLO 표본에서 빠져 US 만 목표를 지킨다(Datadog status correction 처럼 사후 정정. 이벤트·사건은 그대로 남는다).
+{
+  const us = db.prepare("SELECT id FROM corporations WHERE code = 'US'").get().id;
+  const host = db.prepare("SELECT d.id FROM devices d WHERE d.corp_id = ? AND d.type = 'esxi_host' AND EXISTS (SELECT 1 FROM metrics_rollup m WHERE m.device_id = d.id AND m.res = 300 AND m.down_n > 0) ORDER BY d.name LIMIT 1").get(us);
+  if (host) db.prepare("INSERT INTO downtimes (corp_id, device_id, starts_at, ends_at, reason, created_by_name, created_at) VALUES (?, ?, ?, ?, ?, 'us.admin', ?)").run(us, host.id, end - 45 * 60000, end, '펌웨어 업데이트(계획 작업, 사후 등록)', end);
+  await call(admin, 'POST', '/api/slos', { name: '전사 ESXi 가용성', target: 99.9, windowDays: 7, deviceTypes: ['esxi_host'] });
+  await call(await login('us.admin', USER_PW), 'POST', '/api/slos', { name: 'SHOP 장비', corpId: us, target: 99.5, windowDays: 7, tagFilter: 'service:shop' });
+}
 // 실시간 보고(npm run demo:live)가 쓸 엣지 토큰 — DB 옆, 소유자만 읽기
 fs.writeFileSync(`${dbFile}.demo-agents.json`, JSON.stringify(agents), { mode: 0o600 });
 await refreshInsights(db);
