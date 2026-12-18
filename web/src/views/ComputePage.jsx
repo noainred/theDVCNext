@@ -6,6 +6,7 @@ import { ErrorBox } from '../components/ui.jsx';
 import Table from '../components/Table.jsx';
 import VmList, { TOOLS_RUN, TOOLS_VER } from '../components/VmList.jsx';
 import VmChangesView, { ChangeList } from '../components/VmChanges.jsx';
+import { VmUsage } from '../components/Rightsize.jsx';
 
 // 컴퓨팅 — 서비스 · vCenter · 클러스터 · 호스트 · VM 과 물리 서버를 한 메뉴에서. 탭: 서비스 · 가상화 · 물리 서버 · VM.
 // 가상화는 vCenter 를 고르면 클러스터 → 호스트 → VM 칸(한 칸 = VM 한 대)이 펼쳐진다. 물리 서버는 데이터센터별 칸에 하드웨어 다섯 부분.
@@ -412,6 +413,12 @@ function VmPage({ vcId, vmKey }) {
               ))}
         </section>
       </div>
+      {d.usage && (
+        <section className="card">
+          <h3 style={{ marginTop: 0 }}>사용률 <span className="muted small">— 최근 {d.usage.thresholds.days}일 · 하루 평균과 최대</span></h3>
+          <VmUsage usage={d.usage} cpu={vm.cpu} memMb={vm.memMb} power={vm.power} />
+        </section>
+      )}
       <section className="card">
         <h3 style={{ marginTop: 0 }}>변경 기록 <span className="muted small">— VM 목록을 받을 때마다 앞 목록과 비교(90일)</span></h3>
         {d.changes.rows.length ? <ChangeList rows={d.changes.rows} showVm={false} /> : <p className="muted small" style={{ margin: 0 }}>남은 변경이 없습니다 — 전원·호스트·vCPU·메모리·데이터스토어·이름이 바뀌면 여기에 쌓입니다.</p>}

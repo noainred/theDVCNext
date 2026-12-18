@@ -86,6 +86,10 @@ CENTRAL_URL=https://dvc.example.com AGENT_TOKEN=dvce_xxx node edge/agent.js
 - **VM 데이터스토어**(엣지 0.9.0): VM 목록에 VM 이 쓰는 데이터스토어 참조(`datastore` — `datastore-NN`, VM 당 16개까지)를 `datastores` 로 싣습니다.
   중앙은 데이터스토어 보고의 key 와 맞춰 컴퓨팅 › 서비스 상세의 '저장소' 열과 '가득 찬 데이터스토어에 있는 VM' 경고를 만듭니다(0.8.0 이하 엣지는 그 열이 비어 보임).
 
+- **VM 사용률 표본**(엣지 0.10.0): VM 목록에 켜진 VM 의 그 순간 CPU·메모리 사용률을 `cpuPct`·`memPct` 로 싣습니다 — CPU 는 `summary.quickStats.overallCpuUsage`(MHz) ÷ (vCPU × 호스트 코어 MHz),
+  메모리는 `summary.quickStats.guestMemoryUsage`(vCenter 가 추정한 활성 메모리) ÷ 설정 메모리. 사용률만 바뀐 것은 목록을 다시 보낼 이유로 치지 않으므로 1시간마다 한 표본입니다.
+  중앙은 하루 최대·평균으로 모아 용량 화면 'VM 크기 맞추기' 를 만듭니다(0.9.0 이하 엣지는 표본이 없어 그 VM 은 판단하지 않음).
+
 vCenter 에 없는 장비는 관리 주소 TCP 도달 여부로 판단합니다. 그 밖의 지표는 `METRICS_FILE` 로 넘길 수 있습니다.
 
 ## 서버 하드웨어 수집(Redfish)

@@ -373,6 +373,18 @@ CREATE TABLE IF NOT EXISTS vm_changes (
 CREATE INDEX IF NOT EXISTS idx_vm_changes_vm ON vm_changes(vcenter_id, vm_key, at);
 CREATE INDEX IF NOT EXISTS idx_vm_changes_corp ON vm_changes(corp_id, at);
 CREATE INDEX IF NOT EXISTS idx_vm_changes_at ON vm_changes(at);
+-- VM 사용률 일별(KST 날짜) — 엣지 0.10.0 이 VM 목록에 싣는 그 순간 사용률 표본(켜진 VM, 보통 1시간에 하나)을 하루 최대·합으로 모은다. 40일 보관.
+CREATE TABLE IF NOT EXISTS vm_usage_daily (
+  vcenter_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  vm_key TEXT NOT NULL,
+  day TEXT NOT NULL,
+  corp_id INTEGER NOT NULL,
+  cpu_n INTEGER NOT NULL DEFAULT 0, cpu_max REAL, cpu_sum REAL NOT NULL DEFAULT 0,
+  mem_n INTEGER NOT NULL DEFAULT 0, mem_max REAL, mem_sum REAL NOT NULL DEFAULT 0,
+  PRIMARY KEY (vcenter_id, vm_key, day)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_vm_usage_corp ON vm_usage_daily(corp_id, day);
+CREATE INDEX IF NOT EXISTS idx_vm_usage_day ON vm_usage_daily(day);
 CREATE TABLE IF NOT EXISTS vm_sync (
   vcenter_id INTEGER PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
   corp_id INTEGER NOT NULL,
@@ -887,6 +899,8 @@ function migrate(db) {
       ALTER TABLE metrics_rollup ADD COLUMN power_n INTEGER NOT NULL DEFAULT 0; ALTER TABLE metrics_rollup ADD COLUMN power_max REAL;`);
   }
   if (!has('vms', 'ds_keys')) db.exec('ALTER TABLE vms ADD COLUMN ds_keys TEXT'); // VM 이 쓰는 데이터스토어 참조(공백 구분, null = 모름)
+  // 마지막 목록의 그 순간 사용률(엣지 0.10.0+, 켜진 VM 만, null = 모름)
+  if (!has('vms', 'cpu_pct')) db.exec('ALTER TABLE vms ADD COLUMN cpu_pct REAL; ALTER TABLE vms ADD COLUMN mem_pct REAL;');
   // 서비스 알림 — off · bad(문제일 때) · warn(주의부터). alert_open_at = 알림을 연 시각(닫으면 null — 재시작해도 다시 열지 않게).
   if (!has('services', 'alert_level')) db.exec("ALTER TABLE services ADD COLUMN alert_level TEXT NOT NULL DEFAULT 'off'");
   if (!has('services', 'alert_open_at')) db.exec('ALTER TABLE services ADD COLUMN alert_open_at INTEGER');

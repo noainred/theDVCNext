@@ -10,6 +10,7 @@
 import { numOrNull } from '../numOrNull.js';
 import { tx } from '../db.js';
 import { diffVms, recordVmChanges } from './changes.js';
+import { recordVmUsage } from './usage.js';
 
 const DAY = 86400000;
 export const MAX_VMS = 20000;
@@ -54,6 +55,8 @@ export function sanitizeVms(list, receivedAt) {
       snapshots: snaps, oldestSnapshotAt: snaps > 0 ? oldest : null,
       // 쓰는 데이터스토어 참조 — 엣지 0.9.0+. 보내지 않았으면 null(모름), 빈 배열이면 '없음'. 참조 형식만·중복 제거·16개까지.
       dsKeys: Array.isArray(v.datastores) ? [...new Set(v.datastores.filter((k) => typeof k === 'string' && KEY_RE.test(k)))].slice(0, MAX_VM_DATASTORES).join(' ') : null,
+      // 그 순간 사용률 — 엣지 0.10.0+, 켜진 VM 만 의미가 있다(꺼진 VM 의 값은 버린다). 터보로 100 을 넘을 수 있어 상한은 넉넉히.
+      cpuPct: v.power === 'on' ? real(v.cpuPct, 0, 1000) : null, memPct: v.power === 'on' ? real(v.memPct, 0, 1000) : null,
     });
     if (items.length >= MAX_VMS) break;
   }
@@ -69,11 +72,11 @@ export function applyVms(db, corpId, vcenterId, items, at, { truncated = items.l
     const changes = diffVms(prev, items, { first: !sync, truncated });
     const hosts = new Map(db.prepare("SELECT id, name FROM devices WHERE corp_id = ? AND type = 'esxi_host'").all(corpId).map((d) => [d.name, d.id]));
     const up = db.prepare(`INSERT INTO vms (vcenter_id, vm_key, corp_id, name, power, power_since, host_name, host_id, cpu, mem_mb, guest_os, ip, tools, tools_version,
-        committed_gb, status, snapshots, oldest_snapshot_at, ds_keys, first_seen_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        committed_gb, status, snapshots, oldest_snapshot_at, ds_keys, first_seen_at, updated_at, cpu_pct, mem_pct) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (vcenter_id, vm_key) DO UPDATE SET name = excluded.name, power = excluded.power, power_since = excluded.power_since, host_name = excluded.host_name,
         host_id = excluded.host_id, cpu = excluded.cpu, mem_mb = excluded.mem_mb, guest_os = excluded.guest_os, ip = excluded.ip, tools = excluded.tools,
         tools_version = excluded.tools_version, committed_gb = excluded.committed_gb, status = excluded.status, snapshots = excluded.snapshots,
-        oldest_snapshot_at = excluded.oldest_snapshot_at, ds_keys = excluded.ds_keys, updated_at = excluded.updated_at`);
+        oldest_snapshot_at = excluded.oldest_snapshot_at, ds_keys = excluded.ds_keys, updated_at = excluded.updated_at, cpu_pct = excluded.cpu_pct, mem_pct = excluded.mem_pct`);
     let added = 0;
     for (const v of items) {
       const p = prev.get(v.key);
@@ -81,8 +84,9 @@ export function applyVms(db, corpId, vcenterId, items, at, { truncated = items.l
       // 모르는 전원(null)은 바뀐 것으로 보지 않는다.
       const since = !p ? null : v.power !== null && p.power !== null && v.power !== p.power ? at : p.power_since;
       up.run(vcenterId, v.key, corpId, v.name, v.power, since, v.host, v.host ? hosts.get(v.host) ?? null : null, v.cpu, v.memMb, v.guestOs, v.ip, v.tools, v.toolsVersion,
-        v.committedGb, v.status, v.snapshots, v.oldestSnapshotAt, v.dsKeys, at, at);
+        v.committedGb, v.status, v.snapshots, v.oldestSnapshotAt, v.dsKeys, at, at, v.cpuPct ?? null, v.memPct ?? null);
     }
+    recordVmUsage(db, corpId, vcenterId, items, at);
     const removed = db.prepare('DELETE FROM vms WHERE vcenter_id = ? AND updated_at < ?').run(vcenterId, at).changes;
     db.prepare(`INSERT INTO vm_sync (vcenter_id, corp_id, reported_at, count) VALUES (?, ?, ?, ?)
       ON CONFLICT (vcenter_id) DO UPDATE SET corp_id = excluded.corp_id, reported_at = excluded.reported_at, count = excluded.count`).run(vcenterId, corpId, at, items.length);

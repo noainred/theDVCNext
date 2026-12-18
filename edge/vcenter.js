@@ -231,10 +231,12 @@ export class VcClient {
 
 const HOST_PATHS = ['name', 'parent', 'runtime.connectionState', 'runtime.inMaintenanceMode', 'summary.hardware.cpuMhz', 'summary.hardware.numCpuCores', 'summary.hardware.memorySize', 'summary.quickStats.overallCpuUsage', 'summary.quickStats.overallMemoryUsage',
   'summary.config.product.version', 'summary.config.product.build', 'summary.hardware.vendor', 'summary.hardware.model'];
-// VM 목록(conf.vms !== false) — 이름·전원·호스트·크기·게스트·Tools·디스크·경보 상태·스냅숏(만든 시각). 수치 사용률(quickStats)은 싣지 않는다.
+// VM 목록(conf.vms !== false) — 이름·전원·호스트·크기·게스트·Tools·디스크·경보 상태·스냅숏(만든 시각) ·
+// 그 순간 사용률(0.10.0+, 켜진 VM 만): CPU = quickStats.overallCpuUsage(MHz) ÷ (vCPU × 호스트 코어 MHz), 메모리 = quickStats.guestMemoryUsage(활성 메모리 MB) ÷ 설정 메모리.
+// 활성 메모리는 vCenter 가 표본으로 추정한 값이라 게스트 OS 가 실제로 쓰는 양보다 낮게 나올 수 있다(중앙 화면에 그렇게 적는다).
 const VM_PATHS = ['name', 'runtime.powerState', 'runtime.host', 'summary.config.template', 'summary.config.numCpu', 'summary.config.memorySizeMB',
   'summary.config.guestFullName', 'summary.config.instanceUuid', 'summary.guest.ipAddress', 'summary.guest.toolsRunningStatus', 'summary.guest.toolsVersionStatus2',
-  'summary.storage.committed', 'summary.overallStatus', 'snapshot', 'datastore'];
+  'summary.storage.committed', 'summary.overallStatus', 'snapshot', 'datastore', 'summary.quickStats.overallCpuUsage', 'summary.quickStats.guestMemoryUsage'];
 const specsFor = ({ vms = true } = {}) => [
   { type: 'HostSystem', paths: HOST_PATHS },
   { type: 'VirtualMachine', paths: vms ? VM_PATHS : ['runtime.powerState', 'summary.config.template'] },
@@ -328,9 +330,16 @@ export function alarmsOf(states, alarmNames, refNames) {
   })).sort((a, b) => (a.status === b.status ? String(a.time).localeCompare(String(b.time)) : a.status === 'red' ? -1 : 1));
 }
 
-/** VM 개체 → 보고용 한 줄(순수 함수). hostName 은 runtime.host 를 호스트 이름으로 바꾼 값. */
-export function vmOf(o, hostName) {
+/** VM 개체 → 보고용 한 줄(순수 함수). hostName 은 runtime.host 를 호스트 이름으로 바꾼 값, coreMhz 는 그 호스트의 코어 하나 MHz(모르면 null). */
+export function vmOf(o, hostName, coreMhz = null) {
   const p = o.props;
+  const on = p['runtime.powerState'] === 'poweredOn';
+  const nCpu = num(p['summary.config.numCpu']);
+  const memMb = num(p['summary.config.memorySizeMB']);
+  const cpuMhz = on ? num(p['summary.quickStats.overallCpuUsage']) : null;
+  const memAct = on ? num(p['summary.quickStats.guestMemoryUsage']) : null;
+  const cpuPct = cpuMhz !== null && nCpu > 0 && coreMhz > 0 ? Math.round((cpuMhz / (nCpu * coreMhz)) * 1000) / 10 : null;
+  const memPct = memAct !== null && memMb > 0 ? Math.round((memAct / memMb) * 1000) / 10 : null;
   const times = (p['snapshot.createTimes'] || []).map((x) => Date.parse(x)).filter(Number.isFinite);
   const committed = num(p['summary.storage.committed']);
   return {
@@ -343,6 +352,7 @@ export function vmOf(o, hostName) {
     status: s128(p['summary.overallStatus']),
     snapshots: times.length, oldestSnapshotAt: times.length ? Math.min(...times) : null,
     ...(Array.isArray(p['datastore.refs']) ? { datastores: p['datastore.refs'] } : {}),
+    ...(cpuPct !== null ? { cpuPct } : {}), ...(memPct !== null ? { memPct } : {}),
   };
 }
 
@@ -402,8 +412,9 @@ export function summarize(objects) {
   const disconnected = hosts.filter((h) => h.connection !== 'connected').length;
   // VM 목록은 VM 속성을 읽었을 때만(이름이 있는 VM). 호스트 참조는 이름으로 바꾸고, 키 순으로 정렬해 엣지가 바뀜을 해시로 가린다.
   const hostName = new Map(hosts.map((h) => [h.ref, h.name]));
+  const coreMhz = new Map(objects.filter((o) => o.type === 'HostSystem').map((o) => [o.ref, num(o.props['summary.hardware.cpuMhz'])]));
   const vmNames = new Map(vmObjs.map((o) => [o.ref, s128(o.props.name) || o.ref]));
-  const vmList = vmObjs.length ? vmObjs.map((o) => vmOf(o, hostName.get(o.props['runtime.host']))).sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)).slice(0, MAX_VMS) : null;
+  const vmList = vmObjs.length ? vmObjs.map((o) => vmOf(o, hostName.get(o.props['runtime.host']), coreMhz.get(o.props['runtime.host']) ?? null)).sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)).slice(0, MAX_VMS) : null;
   return {
     hosts, vmList, vmNames, datastoreList: dsObjs.length ? dsObjs.map(datastoreOf) : null,
     hostCount: hosts.length, disconnected, vms, vmsOn, datastores: dsCount,
