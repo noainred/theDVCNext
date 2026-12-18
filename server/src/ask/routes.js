@@ -21,9 +21,9 @@ import { CONFIG_FIELDS } from '../inventory/inventory.js';
 import { evaluateSlo } from '../slo/slo.js';
 import { corpStorage } from '../storage/storage.js';
 import { corpNetwork } from '../network/network.js';
-import { parseQuestion, MAX_LEN } from './parse.js';
+import { parseQuestion, MAX_LEN, RUNWAY_ASK_DAYS } from './parse.js';
 import { findDatastores } from '../datastore/datastores.js';
-import { listClusters } from '../cluster/clusters.js';
+import { listClusters, soonClusters } from '../cluster/clusters.js';
 import { effectiveWarrantySql } from '../warranty/warranty.js';
 import { belowRows } from '../baseline/baselines.js';
 import { listVms, FLAGS as VM_FLAGS } from '../vms/vms.js';
@@ -336,6 +336,9 @@ export function answer(db, user, q, at = Date.now()) {
   } else if (p.topic === 'reclaim') {
     const all = reclaimView(db, corps, at).clusters;
     rows = all.slice(0, SHOW); total = all.length;
+  } else if (p.topic === 'clusters' && p.infraMode === 'runway') {
+    const r = soonClusters(db, corps.map((c) => c.id), RUNWAY_ASK_DAYS, SHOW, { datacenterIds: p.dcIds, name: p.names?.[0] });
+    rows = r; total = r.total;
   } else if (p.topic === 'clusters') {
     const status = p.infraMode === 'all' || p.infraMode === 'overcommit' || p.infraMode === 'imbalance' || p.haOff ? null : ['over', 'tight', 'single'];
     const r = listClusters(db, corps.map((c) => c.id), { status, haOff: p.haOff, overcommit: p.infraMode === 'overcommit', imbalance: p.infraMode === 'imbalance', datacenterIds: p.dcIds, name: p.names?.[0], limit: SHOW });
