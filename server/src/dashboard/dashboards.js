@@ -1,9 +1,12 @@
-// 사용자 정의 대시보드 — 여러 장비의 같은 지표를 한 그래프에 겹쳐 보거나, 법인(태그로 좁힌) 평균을 나란히 둔다.
+// 사용자 정의 대시보드 — 여러 장비의 같은 지표를 한 그래프에 겹쳐 보거나, 법인(태그로 좁힌) 평균을 나란히 두거나,
+// 지표 탐색과 같은 '묶어 보기'(법인·데이터센터·종류·태그 값·장비별 위 8개)를 둔다.
 //   소유: 사용자 개인(사람 계정만). 저장할 때 장비·법인이 지금 보이는지 확인하고, 볼 때 다시 판정한다 —
 //   소속이 바뀌어 못 보게 된 장비는 이름 없이 '볼 수 없는 장비 n대' 로만 센다(이름·값이 새지 않게).
 //   GET/POST /api/dashboards · GET/PUT/DELETE /api/dashboards/:id · GET /api/dashboards/:id/data?range=
 import express from 'express';
-import { requireAuth, canReadCorp } from '../auth/access.js';
+import { requireAuth, canReadCorp, readableCorpIds } from '../auth/access.js';
+import { explore, parseBy, ROW_BUDGET } from '../metrics/explore.js';
+import { DEVICE_TYPES } from '../policy/engine.js';
 import { now } from '../db.js';
 import { wrap, bad, notFound, conflict, reqStr, optStr, oneOf, intId } from '../validate.js';
 import { rangeSpec, frame, deviceSeries, corpSeries, RANGES, METRICS, HW_METRICS, PERF_METRICS } from '../metrics/rollup.js';
@@ -23,7 +26,7 @@ export function normalizeWidgets(db, user, raw) {
   const devStmt = db.prepare('SELECT id, corp_id FROM devices WHERE id = ?');
   return raw.map((w, i) => {
     if (!w || typeof w !== 'object' || Array.isArray(w)) throw bad(`위젯 ${i + 1} 형식이 올바르지 않습니다.`);
-    const kind = oneOf(w.kind, ['devices', 'corp'], 'kind');
+    const kind = oneOf(w.kind, ['devices', 'corp', 'explore'], 'kind');
     const title = optStr(w.title, 60, 'title') || '';
     if (kind === 'devices') {
       const metric = oneOf(w.metric, DEVICE_METRICS, 'metric', 'cpu');
@@ -36,6 +39,7 @@ export function normalizeWidgets(db, user, raw) {
       }
       return { kind, title, metric, deviceIds: ids };
     }
+    if (kind === 'explore') return exploreWidget(db, user, w, i, title);
     const metric = oneOf(w.metric, METRICS, 'metric', 'cpu');
     const corpId = intId(w.corpId, 'corpId');
     if (!canReadCorp(user, corpId) || !db.prepare('SELECT 1 FROM corporations WHERE id = ?').get(corpId)) throw bad(`위젯 ${i + 1}: 찾을 수 없는 법인입니다.`);
@@ -46,11 +50,65 @@ export function normalizeWidgets(db, user, raw) {
   });
 }
 
+/** 묶어 보기 위젯 — 지표 탐색과 같은 조건. 법인·데이터센터는 고르지 않아도 된다(볼 때 그 사람이 볼 수 있는 법인 전부). */
+function exploreWidget(db, user, w, i, title) {
+  const metric = oneOf(w.metric, DEVICE_METRICS, 'metric', 'cpu');
+  const by = optStr(w.by, 50, 'by') || 'corp';
+  if (!parseBy(by)) throw bad(`위젯 ${i + 1}: 묶기는 corp·datacenter·type·device 또는 tag:<키> 입니다.`);
+  const agg = oneOf(w.agg, ['avg', 'max'], 'agg', 'avg');
+  const opt = (v) => (v === undefined || v === null || v === '' ? null : v);
+  const corpId = opt(w.corpId) === null ? null : intId(w.corpId, 'corpId');
+  if (corpId !== null && (!canReadCorp(user, corpId) || !db.prepare('SELECT 1 FROM corporations WHERE id = ?').get(corpId))) throw bad(`위젯 ${i + 1}: 찾을 수 없는 법인입니다.`);
+  const datacenterId = opt(w.datacenterId) === null ? null : intId(w.datacenterId, 'datacenterId');
+  if (datacenterId !== null) {
+    const dc = db.prepare('SELECT corp_id FROM datacenters WHERE id = ?').get(datacenterId);
+    if (!dc || !canReadCorp(user, dc.corp_id) || (corpId !== null && dc.corp_id !== corpId)) throw bad(`위젯 ${i + 1}: 찾을 수 없는 데이터센터입니다.`);
+  }
+  const type = opt(w.type) === null ? '' : oneOf(w.type, DEVICE_TYPES, 'type');
+  const tags = optStr(w.tags, 300, 'tags') || '';
+  const tf = parseTagFilter(tags);
+  if (tf.error) throw bad(tf.error);
+  const top = opt(w.top) === null ? MAX_SERIES : Number(w.top);
+  if (!Number.isInteger(top) || top < 1 || top > MAX_SERIES) throw bad(`위젯 ${i + 1}: 그래프 묶음 수는 1~${MAX_SERIES} 입니다.`);
+  return { kind: 'explore', title, metric, by, agg, corpId, datacenterId, type, tags, top };
+}
+
+/**
+ * 묶어 보기 위젯 데이터 — 볼 때 범위를 다시 판정한다(고른 법인·데이터센터를 못 보게 됐으면 hidden). 칸이 바뀔 수 있어 시각 축을 따로 준다.
+ * 장비 길(태그·장비별)은 대시보드 한 번 열기에 ctx.budget(장비 × 칸)을 나눠 쓴다 — 위젯 12개가 각각 탐색 한 번만큼 읽지 않게.
+ */
+function exploreData(db, user, w, spec, ctx) {
+  const base = { ...w, unit: UNITS[w.metric], series: [], hidden: 0, missing: 0 };
+  let corpIds = readableCorpIds(user);
+  let scope = null; // 고른 범위 이름(볼 수 있을 때만)
+  if (w.corpId) {
+    const c = db.prepare('SELECT code FROM corporations WHERE id = ?').get(w.corpId);
+    if (!c) return { ...base, missing: 1 };
+    if (!canReadCorp(user, w.corpId)) return { ...base, hidden: 1 };
+    corpIds = [w.corpId];
+    scope = c.code;
+  }
+  if (w.datacenterId) {
+    const dc = db.prepare('SELECT d.corp_id, d.code, c.code AS corp_code FROM datacenters d JOIN corporations c ON c.id = d.corp_id WHERE d.id = ?').get(w.datacenterId);
+    if (!dc) return { ...base, missing: 1 };
+    if (!canReadCorp(user, dc.corp_id)) return { ...base, hidden: 1 };
+    corpIds = [dc.corp_id];
+    scope = `${dc.corp_code} › ${dc.code}`;
+  }
+  if (corpIds === null) corpIds = db.prepare('SELECT id FROM corporations').all().map((c) => c.id);
+  const tf = parseTagFilter(w.tags || '');
+  const r = explore(db, { metric: w.metric, by: parseBy(w.by), range: spec.range, agg: w.agg, corpIds, datacenterId: w.datacenterId || null, type: w.type || null, tagTerms: tf.error ? [] : tf.terms, top: w.top || MAX_SERIES, budget: Math.max(1, ctx.budget) });
+  if (r.tooWide) return { ...base, error: `장비 ${r.tooWide.devices}대라 이 대시보드에서 더 그릴 수 없습니다 — 위젯을 법인·종류로 좁히거나 기간을 줄이세요(법인·데이터센터·종류별 묶기는 장비 수와 무관합니다).` };
+  if (r.source === 'device') ctx.budget -= r.deviceCount * r.t.length;
+  return { ...base, scope, unit: r.unit, series: r.series, t: r.t, resolutionSec: r.resolutionSec, coarsened: r.coarsened, source: r.source, deviceCount: r.deviceCount, groupCount: r.groupCount };
+}
+
 const parse = (t) => { try { const v = JSON.parse(t); return Array.isArray(v) ? v : []; } catch { return []; } };
 const out = (r) => ({ id: r.id, name: r.name, range: r.range, widgets: parse(r.widgets), createdAt: r.created_at, updatedAt: r.updated_at });
 
-/** 위젯 하나의 데이터. 시각 축은 같은 spec 이라 위젯마다 같다. */
-export function widgetData(db, user, w, spec) {
+/** 위젯 하나의 데이터. 시각 축은 같은 spec 이라 위젯마다 같다(묶어 보기는 1시간 칸으로 바뀔 수 있어 자기 t 를 싣는다). */
+export function widgetData(db, user, w, spec, ctx = { budget: ROW_BUDGET }) {
+  if (w.kind === 'explore') return exploreData(db, user, w, spec, ctx);
   if (w.kind === 'devices') {
     const series = [];
     let hidden = 0;
@@ -126,7 +184,8 @@ export function dashboardsRouter(db) {
     const range = req.query.range === undefined ? d.range : String(req.query.range);
     const spec = rangeSpec(range);
     if (!spec) throw bad(`range 는 ${RANGE_KEYS.join(', ')} 중 하나입니다.`);
-    const widgets = parse(d.widgets).slice(0, MAX_WIDGETS).map((w) => widgetData(db, req.user, w, spec));
+    const ctx = { budget: ROW_BUDGET };
+    const widgets = parse(d.widgets).slice(0, MAX_WIDGETS).map((w) => widgetData(db, req.user, w, spec, ctx));
     res.json({ id: d.id, name: d.name, range: spec.range, resolutionSec: spec.res, t: frame(spec).map((b) => b * 1000), widgets });
   }));
   return r;

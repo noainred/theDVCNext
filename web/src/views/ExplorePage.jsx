@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { get, label } from '../api.js';
+import { get, post, put, label } from '../api.js';
 import { Card, ErrorBox } from '../components/ui.jsx';
 import Table from '../components/Table.jsx';
 import MultiChart, { PALETTE, fmtVal } from '../components/MultiChart.jsx';
@@ -21,6 +21,58 @@ const hashOf = (s) => {
   for (const k of KEYS) if (s[k]) p.set(k, s[k]);
   return `#/explore?${p.toString()}`;
 };
+/** 대시보드 '묶어 보기' 위젯 → 탐색 주소(기간은 그 대시보드에서 보던 기간) */
+export const exploreHref = (w, range) => hashOf({ metric: w.metric, by: w.by, range, agg: w.agg, corpId: w.corpId ? String(w.corpId) : '', datacenterId: w.datacenterId ? String(w.datacenterId) : '', type: w.type || '', tags: w.tags || '' });
+const MAX_WIDGETS = 12;
+
+/** 지금 보는 조건을 대시보드 위젯으로 — 있는 대시보드 끝에 붙이거나 새로 만든다. */
+function AddToDashboard({ s, onClose }) {
+  const [list, setList] = useState(null);
+  const [target, setTarget] = useState('');
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState(null);
+  const [error, setError] = useState(null);
+  useEffect(() => {
+    get('/api/dashboards').then((l) => {
+      const first = l.find((d) => d.widgets.length < MAX_WIDGETS);
+      setList(l); setTarget(first ? String(first.id) : 'new');
+    }, setError);
+  }, []);
+  const widget = { kind: 'explore', title: '', metric: s.metric, by: s.by, agg: s.agg, corpId: s.corpId ? Number(s.corpId) : null, datacenterId: s.datacenterId ? Number(s.datacenterId) : null, type: s.type, tags: s.tags, top: 8 };
+  const add = async (e) => {
+    e.preventDefault();
+    setBusy(true); setError(null);
+    try {
+      if (target === 'new') {
+        const d = await post('/api/dashboards', { name: name.trim(), range: s.range, widgets: [widget] });
+        setDone(d);
+      } else {
+        const d = list.find((x) => String(x.id) === target);
+        setDone(await put(`/api/dashboards/${d.id}`, { widgets: [...d.widgets, widget] }));
+      }
+    } catch (err) { setError(err); } finally { setBusy(false); }
+  };
+  const full = (d) => d.widgets.length >= MAX_WIDGETS;
+  return (
+    <Card title="대시보드에 추가" actions={<button className="linkish" onClick={onClose} aria-label="닫기">닫기</button>}>
+      <ErrorBox error={error} />
+      {done ? (
+        <p style={{ margin: 0 }}>'{done.name}' 에 넣었습니다(위젯 {done.widgets.length}개). <a href={`#/dashboards/${done.id}`}>대시보드 열기</a></p>
+      ) : list && (
+        <form className="explore-bar" onSubmit={add}>
+          <label>넣을 곳 <select value={target} onChange={(e) => setTarget(e.target.value)}>
+            {list.map((d) => <option key={d.id} value={d.id} disabled={full(d)}>{d.name}{full(d) ? ` (가득 참 · ${MAX_WIDGETS}개)` : ` (위젯 ${d.widgets.length}개)`}</option>)}
+            <option value="new">새 대시보드…</option>
+          </select></label>
+          {target === 'new' && <input value={name} onChange={(e) => setName(e.target.value)} placeholder="새 대시보드 이름" maxLength={60} aria-label="새 대시보드 이름" />}
+          <button className="primary" disabled={busy || !target || (target === 'new' && !name.trim())}>넣기</button>
+          <span className="muted small">지금 고른 지표·묶기·거르기가 위젯이 됩니다. 법인을 고르지 않았으면 볼 때마다 그 사람이 볼 수 있는 법인 전부입니다.</span>
+        </form>
+      )}
+    </Card>
+  );
+}
 
 export default function ExplorePage({ corps, query }) {
   const s = stateOf(query);
@@ -29,6 +81,7 @@ export default function ExplorePage({ corps, query }) {
   const [dcs, setDcs] = useState([]);
   const [tagKey, setTagKey] = useState(s.by.startsWith('tag:') ? s.by.slice(4) : '');
   const [tagsDraft, setTagsDraft] = useState(s.tags);
+  const [adding, setAdding] = useState(false);
   const seq = useRef(0);
   const qs = KEYS.map((k) => `${k}=${encodeURIComponent(s[k])}`).join('&');
   useEffect(() => {
@@ -67,7 +120,7 @@ export default function ExplorePage({ corps, query }) {
           <h2>지표 탐색</h2>
           <p className="sub">볼 수 있는 법인 안에서 지표를 묶어 비교합니다. 평균은 표본 합 ÷ 표본 수, 최대는 장비 값 중 최대입니다. 묶음을 누르면 한 단계 좁혀 봅니다.</p>
         </div>
-        <div className="actions"><a className="btn" href="#/">현황으로</a></div>
+        <div className="actions"><button onClick={() => setAdding(true)} disabled={adding}>대시보드에 추가</button><a className="btn" href="#/">현황으로</a></div>
       </div>
       <Card>
         <div className="explore-bar">
@@ -108,6 +161,7 @@ export default function ExplorePage({ corps, query }) {
           {(s.corpId || s.datacenterId || s.type || s.tags) && <button onClick={() => go({ corpId: '', datacenterId: '', type: '', tags: '' })}>거르기 풀기</button>}
         </div>
       </Card>
+      {adding && <AddToDashboard key={qs} s={s} onClose={() => setAdding(false)} />}
       <ErrorBox error={error} />
       {!d && !error && <div className="muted">불러오는 중…</div>}
       {d && (
