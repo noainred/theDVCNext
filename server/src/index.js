@@ -9,7 +9,7 @@ import { loadSecretKey } from './auth/secretBox.js';
 import { ensureInitialAdmin } from './bootstrap.js';
 import { pruneSessions } from './auth/session.js';
 import { sweepStale, pruneEvents } from './edge/events.js';
-import { deliverDue, pruneOutbox } from './notify/notify.js';
+import { deliverDue, pruneOutbox, escalateUnacked } from './notify/notify.js';
 import { pruneMetrics } from './metrics/rollup.js';
 import { pruneCheckHourly } from './checks/checks.js';
 import { pruneDowntimes } from './monitor/downtime.js';
@@ -34,6 +34,8 @@ let tick = 0;
 setInterval(() => {
   try {
     sweepStale(db);
+    // 미확인 재알림 — 채널별 escalate_min 이 지나도록 확인되지 않은 열린 이벤트.
+    try { escalateUnacked(db); } catch (e) { console.error('[notify] 미확인 재알림 실패:', e.message); }
     // 인사이트(이상 탐지·용량 예측) 10분마다 — 법인 사이에서 이벤트 루프에 양보한다.
     if (tick % 10 === 9) refreshInsights(db).catch((e) => console.error('[insight] 계산 실패:', e.message));
     // SLO 상태 5분마다 — 나빠지거나 회복하면 알림 채널(종류 'slo')로 보낸다.
