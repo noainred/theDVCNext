@@ -6,6 +6,7 @@ import { readCorpOr404 } from '../routes/corps.js';
 import { wrap, bad, intId } from '../validate.js';
 import { now } from '../db.js';
 import { listVms, FLAGS, SNAPSHOT_DAYS, OFF_DAYS } from './vms.js';
+import { GUEST_OS_ASOF, OS_SOON_DAYS } from './guestOs.js';
 import { listVmChanges, KINDS, KEEP_DAYS } from './changes.js';
 import { vmServiceMatcher } from '../service/services.js';
 
@@ -41,11 +42,11 @@ export function vmsRouter(db) {
     if (q.flag !== undefined && q.flag !== '') { if (!Object.hasOwn(FLAGS, q.flag)) throw bad(`flag 는 ${Object.keys(FLAGS).join(', ')} 중 하나입니다.`); filter.flag = q.flag; }
     const limit = Math.min(Math.max(Number(q.limit) || 200, 1), 1000);
     if (scope.corpIds !== null && !scope.corpIds.length) {
-      return res.json({ rows: [], total: 0, summary: { total: 0 }, sync: [], flags: FLAGS, snapshotDays: SNAPSHOT_DAYS, offDays: OFF_DAYS });
+      return res.json({ rows: [], total: 0, summary: { total: 0 }, sync: [], flags: FLAGS, snapshotDays: SNAPSHOT_DAYS, offDays: OFF_DAYS, osLifeAsOf: GUEST_OS_ASOF, osSoonDays: OS_SOON_DAYS });
     }
     const out = listVms(db, scope, filter, limit, now());
     withServices(db, out.rows);
-    res.json({ ...out, flags: FLAGS, snapshotDays: SNAPSHOT_DAYS, offDays: OFF_DAYS });
+    res.json({ ...out, flags: FLAGS, snapshotDays: SNAPSHOT_DAYS, offDays: OFF_DAYS, osLifeAsOf: GUEST_OS_ASOF, osSoonDays: OS_SOON_DAYS });
   }));
 
   /** VM 변경 기록 — ?corpId=&days=1|7|30|90&kind=&q=&vcenterId=&limit= (최근 먼저, 종류별 수) */

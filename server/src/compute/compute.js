@@ -4,7 +4,7 @@
 import { vcenterClusters, imbalancedClusters } from '../cluster/clusters.js';
 import { balanceOf, balanceText } from '../cluster/balance.js';
 import { vcenterDatastores, DEFAULT_DATASTORE_PCT } from '../datastore/datastores.js';
-import { flagsOf } from '../vms/vms.js';
+import { flagsOf, LIFE_FLAGS } from '../vms/vms.js';
 import { getAlerting } from '../settings.js';
 import { MAINT_FRESH_MS, maintCountsByCorp } from '../hostmaint/hostmaint.js';
 import { loadStatusMap } from '../edge/status.js';
@@ -49,10 +49,10 @@ export function healthOf(db, corps, at) {
   };
 }
 
-/** VM 한 대 — 화면 칸에 필요한 것만. tone: on·off·warn(노랑 경보 또는 점검 항목)·bad(빨강 경보). */
+/** VM 한 대 — 화면 칸에 필요한 것만. tone: on·off·warn(노랑 경보 또는 점검 항목)·bad(빨강 경보). 수명 항목(지원 끝난 OS)은 운영 상태가 아니라 색에 넣지 않는다. */
 export function vmCell(r, at) {
   const flags = flagsOf(r, at);
-  const tone = r.status === 'red' ? 'bad' : r.power !== 'on' ? 'off' : r.status === 'yellow' || flags.length ? 'warn' : 'ok';
+  const tone = r.status === 'red' ? 'bad' : r.power !== 'on' ? 'off' : r.status === 'yellow' || flags.some((f) => !LIFE_FLAGS.has(f)) ? 'warn' : 'ok';
   return {
     key: r.vm_key, name: r.name, power: r.power, tone, flags, cpu: r.cpu, memMb: r.mem_mb, guestOs: r.guest_os, ip: r.ip,
     snapshots: r.snapshots, oldestSnapshotAt: r.oldest_snapshot_at, tools: r.tools, status: r.status, powerSince: r.power_since ?? r.first_seen_at,
@@ -247,7 +247,7 @@ function vcenterChecks(clusters, rows, sync, at, datastores = []) {
   if (!sync) out.push({ level: 'info', kind: 'nosync', text: 'VM 목록을 아직 받지 못했습니다 — 엣지 0.4.0 이상이 VM 목록을 보내면 호스트마다 VM 칸이 채워집니다.' });
   else {
     const count = (flag) => rows.filter((r) => flagsOf(r, at).includes(flag)).length;
-    const parts = [['alarm', '경보'], ['snapshot', '오래된 스냅숏'], ['tools', 'Tools 꺼짐·없음'], ['offLong', '오래 꺼짐']].map(([f, l]) => [l, count(f)]).filter(([, n]) => n);
+    const parts = [['alarm', '경보'], ['snapshot', '오래된 스냅숏'], ['tools', 'Tools 꺼짐·없음'], ['offLong', '오래 꺼짐'], ['osEol', '지원 끝난 OS']].map(([f, l]) => [l, count(f)]).filter(([, n]) => n);
     if (parts.length) out.push({ level: 'info', kind: 'vmflags', text: `VM 점검: ${parts.map(([l, n]) => `${l} ${n}대`).join(' · ')}.` });
   }
   const rank = { bad: 0, warn: 1, info: 2 };

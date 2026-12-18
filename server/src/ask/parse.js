@@ -107,7 +107,12 @@ const SV_STATUS = [
   [/문제\s*(?:있는|가\s*있는|생긴)?|이상\s*(?:있는)?|살펴볼|안\s*좋은|나쁜/, ['bad', 'warn'], '문제·주의'],
   [/정상|괜찮은|(?<![a-z])(?:ok|healthy)(?![a-z])/, ['ok'], '정상'],
 ];
+// 게스트 OS 지원 종료(vms/guestOs.js) — 'OS'·'운영체제'·'게스트' 와 지원 종료 낱말이 함께 오면 VM 주제로 본다. 임박이 먼저.
+const OS_WORD = /(?<![a-z])os(?![a-z])|운영\s*체제|게스트/;
+const EOL_WORD = /지원\s*(?:이\s*)?(?:곧\s*)?(?:종료|끝|만료)|(?<![a-z])eol(?![a-z])|수명\s*(?:종료|끝)|단종/;
 const VM_FLAGS = [
+  [/지원\s*(?:이\s*)?(?:종료|끝|만료)\S*\s*(?:임박|예정|앞둔|가까운|다가오는)|곧\s*지원\s*(?:이\s*)?(?:종료|끝|만료)\S*|지원\s*(?:이\s*)?곧\s*(?:종료|끝|만료)\S*|(?<![a-z])eol\s*(?:임박|예정)/, 'osEolSoon', 'OS 지원 곧 끝남'],
+  [/지원\s*(?:이\s*)?(?:종료|끝|만료)\S*|(?<![a-z])eol(?![a-z])|수명\s*(?:종료|끝)\S*|단종\S*/, 'osEol', '지원 끝난 OS'],
   [/스냅(?:숏|샷)(?:\s*(?:오래된|남은|있는))?|(?<![a-z])snapshots?(?![a-z])/, 'snapshot', '스냅숏 오래 남음'],
   [/tools\s*(?:가\s*)?(?:업그레이드|업데이트|구버전|오래된|낮은)(?:\s*(?:필요|안\s*된))?/, 'toolsOld', 'Tools 업그레이드 필요'],
   [/tools\s*(?:가\s*)?(?:꺼진|꺼짐|꺼져\s*있는|안\s*도는|안\s*돌|없는|미설치|중지된?)|(?<![a-z])tools(?![a-z])/, 'tools', 'Tools 꺼짐·없음'],
@@ -224,12 +229,13 @@ export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now(
     for (const [re, kind, label] of VM_CHANGE_KIND) if (!out.vmChangeKind && re.test(q)) { out.vmChangeKind = kind; say('종류', label); }
     cut(new RegExp(VM_CHANGE.source, 'g')); cut(/가상\s*머신|(?<![a-z])vms?(?![a-z])|기록|내역|이력/g);
   }
-  if (!out.topic && VM_TOPIC.test(q)) {
+  if (!out.topic && (VM_TOPIC.test(q) || (OS_WORD.test(q) && EOL_WORD.test(q)))) {
     out.topic = 'vms'; say('대상', '가상 머신');
     cut(/vmware/g);
     for (const [re, flag, label] of VM_FLAGS) if (!out.vmFlag && re.test(q)) { out.vmFlag = flag; say('점검', VM_FLAG_TEXT[flag] || label); cut(new RegExp(re.source, 'g')); }
     for (const [re, power, label] of VM_POWER) if (!out.vmPower && re.test(q)) { out.vmPower = power; say('전원', label); cut(new RegExp(re.source, 'g')); }
     cut(/가상\s*머신|(?<![a-z])vms?(?![a-z])/g);
+    if (out.vmFlag === 'osEol' || out.vmFlag === 'osEolSoon') cut(new RegExp(`${OS_WORD.source}|(?<![가-힣])(?:된|쓰는|돌아가는|깔린|설치된)(?![가-힣])`, 'g'));
   }
   if (!out.topic && RC_TOPIC.test(q) && !VM_TOPIC.test(q)) {
     out.topic = 'reclaim'; say('대상', '여유 호스트가 있는 클러스터(추정)');

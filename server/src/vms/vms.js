@@ -6,11 +6,15 @@
 //     toolsOld  Tools 업그레이드 필요(vCenter 판정 toolsVersionStatus2).
 //     offLong   OFF_DAYS(30일) 넘게 꺼져 있음 — 꺼진 것을 본 때(처음 본 VM 은 처음 본 때)부터 센다. 실제로 꺼진 시각은 더 이를 수 있다.
 //     alarm     vCenter 경보 상태가 노랑·빨강(overallStatus).
+//     osEol     게스트 OS 지원 종료(벤더 무상 보안 업데이트 끝남) · osEolSoon  OS_SOON_DAYS(180일) 안에 끝남 — 판정은 guestOs.js 하나.
+//               SQL 은 JS 판정을 못 부르므로, 범위 안 게스트 OS 이름(수십 가지)을 먼저 판정해 이름 목록으로 거른다(osNamesFor).
+//               수명 항목(LIFE_FLAGS)은 운영 상태가 아니어서 VM 칸 색(compute.js vmCell tone)에는 넣지 않는다.
 //   못 읽은 값(null)은 어느 항목에도 넣지 않는다.
 import { numOrNull } from '../numOrNull.js';
 import { tx } from '../db.js';
 import { diffVms, recordVmChanges } from './changes.js';
 import { recordVmUsage } from './usage.js';
+import { guestOsLife, OS_SOON_DAYS } from './guestOs.js';
 
 const DAY = 86400000;
 export const MAX_VMS = 20000;
@@ -20,7 +24,10 @@ export const OFF_DAYS = 30;
 export const SYNC_STALE_MS = 3 * 3600000; // 엣지는 1시간마다 다시 보낸다 — 3시간 넘게 안 오면 '오래된 목록'
 export const FLAGS = Object.freeze({
   snapshot: `스냅숏 ${SNAPSHOT_DAYS}일 넘음`, tools: 'Tools 꺼짐·없음', toolsOld: 'Tools 업그레이드 필요', offLong: `${OFF_DAYS}일 넘게 꺼짐`, alarm: 'vCenter 경보',
+  osEol: '지원 끝난 OS', osEolSoon: `OS 지원 ${OS_SOON_DAYS}일 안에 끝남`,
 });
+export const LIFE_FLAGS = new Set(['osEol', 'osEolSoon']);
+const OS_FLAG_STATE = { osEol: 'ended', osEolSoon: 'soon' };
 const POWER = new Set(['on', 'off', 'suspended']);
 const TOOLS_RUN = new Set(['guestToolsRunning', 'guestToolsNotRunning', 'guestToolsExecutingScripts']);
 const TOOLS_VER = new Set(['guestToolsCurrent', 'guestToolsNeedUpgrade', 'guestToolsNotInstalled', 'guestToolsUnmanaged', 'guestToolsTooOld',
@@ -95,8 +102,18 @@ export function applyVms(db, corpId, vcenterId, items, at, { truncated = items.l
   });
 }
 
-/** 점검 항목 SQL 조건(별칭 m) — 행 판정 flagsOf 와 같은 기준. */
-export function flagSql(flag, at) {
+/** 게스트 OS 이름 목록 → 수명 항목별 이름 목록 { osEol:[…], osEolSoon:[…] } — flagSql 의 osNames 인자. */
+export function osNamesFor(names, at) {
+  const out = { osEol: [], osEolSoon: [] };
+  for (const n of names) {
+    const st = guestOsLife(n, at)?.state;
+    if (st === 'ended') out.osEol.push(n); else if (st === 'soon') out.osEolSoon.push(n);
+  }
+  return out;
+}
+
+/** 점검 항목 SQL 조건(별칭 m) — 행 판정 flagsOf 와 같은 기준. osNames = osNamesFor(범위 안 이름) — 수명 항목에만 필요. */
+export function flagSql(flag, at, osNames = null) {
   const snapBefore = at - SNAPSHOT_DAYS * DAY;
   const offBefore = at - OFF_DAYS * DAY;
   switch (flag) {
@@ -105,6 +122,7 @@ export function flagSql(flag, at) {
     case 'toolsOld': return [`(m.tools_version IN (${TOOLS_OLD.map(() => '?').join(', ')}))`, TOOLS_OLD];
     case 'offLong': return [`(m.power = 'off' AND COALESCE(m.power_since, m.first_seen_at) < ?)`, [offBefore]];
     case 'alarm': return [`(m.status IN ('yellow', 'red'))`, []];
+    case 'osEol': case 'osEolSoon': return [`(m.guest_os IN (SELECT value FROM json_each(?)))`, [JSON.stringify(osNames?.[flag] ?? [])]];
     default: return null;
   }
 }
@@ -117,6 +135,8 @@ export function flagsOf(r, at) {
   if (TOOLS_OLD.includes(r.tools_version)) out.push('toolsOld');
   if (r.power === 'off' && (r.power_since ?? r.first_seen_at) < at - OFF_DAYS * DAY) out.push('offLong');
   if (r.status === 'yellow' || r.status === 'red') out.push('alarm');
+  const life = guestOsLife(r.guest_os, at)?.state;
+  for (const [f, st] of Object.entries(OS_FLAG_STATE)) if (life === st) out.push(f);
   return out;
 }
 
@@ -125,6 +145,7 @@ export const vmOut = (r, at) => ({
   datacenterId: r.datacenter_id, datacenterCode: r.dc_code, power: r.power, powerSince: r.power_since, firstSeenAt: r.first_seen_at,
   host: r.host_name, hostId: r.host_id, cpu: r.cpu, memMb: r.mem_mb, guestOs: r.guest_os, ip: r.ip, tools: r.tools, toolsVersion: r.tools_version,
   committedGb: r.committed_gb, status: r.status, snapshots: r.snapshots, oldestSnapshotAt: r.oldest_snapshot_at, updatedAt: r.updated_at, flags: flagsOf(r, at),
+  osLife: guestOsLife(r.guest_os, at),
   // 마지막 사용률 표본(엣지 0.10.0+) — 켜진 VM 만, 없으면 null
   cpuPct: r.power === 'on' ? r.cpu_pct ?? null : null, memPct: r.power === 'on' ? r.mem_pct ?? null : null,
 });
@@ -149,15 +170,17 @@ export function listVms(db, scope, filter, limit, at) {
     args.push(like, like, like, like);
   }
   if (filter.power) { where.push('m.power = ?'); args.push(filter.power); }
-  if (filter.flag) { const [sql, a] = flagSql(filter.flag, at); where.push(sql); args.push(...a); }
   const FROM = 'FROM vms m JOIN devices v ON v.id = m.vcenter_id JOIN corporations c ON c.id = m.corp_id LEFT JOIN datacenters d ON d.id = v.datacenter_id';
+  // 범위 안 게스트 OS 이름(수십 가지)을 한 번 판정 — 수명 항목의 SQL 조건과 요약 수가 같은 판정을 쓴다.
+  const osNames = osNamesFor(db.prepare(`SELECT DISTINCT m.guest_os AS g ${FROM} WHERE ${scopeWhere} AND m.guest_os IS NOT NULL`).all(...scopeArgs).map((x) => x.g), at);
+  if (filter.flag) { const [sql, a] = flagSql(filter.flag, at, osNames); where.push(sql); args.push(...a); }
   const w = where.join(' AND ') || '1';
   const total = db.prepare(`SELECT COUNT(*) AS n ${FROM} WHERE ${w}`).get(...args).n;
   const rows = db.prepare(`SELECT m.*, v.name AS vcenter_name, v.datacenter_id, d.code AS dc_code, c.code AS corp_code ${FROM} WHERE ${w}
     ORDER BY m.name COLLATE NOCASE, m.vm_key LIMIT ?`).all(...args, limit).map((r) => vmOut(r, at));
   const counts = (sql, a = []) => db.prepare(`SELECT COUNT(*) AS n ${FROM} WHERE ${scopeWhere} AND ${sql}`).get(...scopeArgs, ...a).n;
   const summary = { total: counts('1'), on: counts("m.power = 'on'"), off: counts("m.power = 'off'"), suspended: counts("m.power = 'suspended'") };
-  for (const f of Object.keys(FLAGS)) { const [sql, a] = flagSql(f, at); summary[f] = counts(sql, a); }
+  for (const f of Object.keys(FLAGS)) { const [sql, a] = flagSql(f, at, osNames); summary[f] = counts(sql, a); }
   const syncWhere = []; const syncArgs = [];
   if (scope.corpIds !== null) { syncWhere.push('s.corp_id IN (SELECT value FROM json_each(?))'); syncArgs.push(JSON.stringify(scope.corpIds)); }
   if (scope.corpId) { syncWhere.push('s.corp_id = ?'); syncArgs.push(scope.corpId); }

@@ -101,7 +101,7 @@ test('중앙 — 받기·통째 바꾸기·전원 바뀐 시각·범위·필터�
     const vms = [
       { key: 'u-1', name: 'web-01', power: 'on', host: 'kr-esx-01', cpu: 2, memMb: 4096, ip: '10.1.0.11', guestOs: 'Ubuntu Linux (64-bit)', tools: 'guestToolsRunning', toolsVersion: 'guestToolsCurrent', status: 'green', snapshots: 1, oldestSnapshotAt: now - 10 * DAY, cpuPct: 42.5, memPct: 61 },
       { key: 'u-2', name: 'web-02', power: 'on', host: 'kr-esx-01', tools: 'guestToolsNotRunning', toolsVersion: 'guestToolsNeedUpgrade', status: 'yellow' },
-      { key: 'u-3', name: 'old-db', power: 'off', host: 'unknown-host' },
+      { key: 'u-3', name: 'old-db', power: 'off', host: 'unknown-host', guestOs: 'CentOS 7 (64-bit)' },
     ];
     assert.equal((await push('kr-esx-01', vms)).status, 400); // vCenter 장비가 아님
     assert.equal((await push('us-vc', vms)).status, 400);
@@ -117,6 +117,11 @@ test('중앙 — 받기·통째 바꾸기·전원 바뀐 시각·범위·필터�
     assert.deepEqual(by['web-01'].flags, ['snapshot']);
     assert.deepEqual(by['web-02'].flags, ['tools', 'toolsOld', 'alarm']);
     assert.deepEqual([d.summary.total, d.summary.on, d.summary.off, d.summary.snapshot, d.summary.tools, d.summary.offLong], [3, 2, 1, 1, 1, 0]);
+    // 게스트 OS 지원 종료(vms/guestOs.js) — CentOS 7 은 2024-06-30 에 끝남, 'Ubuntu Linux' 는 판을 적지 않아 판정하지 않음
+    assert.deepEqual(by['old-db'].flags, ['osEol']);
+    assert.deepEqual([by['old-db'].osLife.product, by['old-db'].osLife.state, by['web-01'].osLife], ['CentOS 7', 'ended', null]);
+    assert.deepEqual([d.summary.osEol, d.summary.osEolSoon], [1, 0]);
+    assert.ok(d.osLifeAsOf && d.osSoonDays > 0);
     assert.equal(d.sync[0].count, 3); assert.equal(d.sync[0].stale, false);
     // 사용률 — 켜진 VM 의 마지막 표본만, 못 읽으면 null(0 아님)
     assert.deepEqual([by['web-01'].cpuPct, by['web-01'].memPct, by['web-02'].cpuPct, by['old-db'].cpuPct], [42.5, 61, null, null]);
@@ -136,6 +141,8 @@ test('중앙 — 받기·통째 바꾸기·전원 바뀐 시각·범위·필터�
     assert.deepEqual((await t.call(tok.krview, 'GET', '/api/vms?q=10.1.0.11')).body.rows.map((v) => v.name), ['web-01']);
     assert.deepEqual((await t.call(tok.krview, 'GET', '/api/vms?q=%25')).body.rows, []); // LIKE 특수 문자는 글자 그대로
     assert.deepEqual((await t.call(tok.krview, 'GET', '/api/vms?flag=tools')).body.rows.map((v) => v.name), ['web-02']);
+    assert.deepEqual((await t.call(tok.krview, 'GET', '/api/vms?flag=osEol')).body.rows.map((v) => v.name), ['old-db']);
+    assert.deepEqual((await t.call(tok.krview, 'GET', '/api/vms?flag=osEolSoon')).body.rows, []);
     assert.deepEqual((await t.call(tok.krview, 'GET', '/api/vms?power=off')).body.rows.map((v) => v.name), ['old-db']);
     assert.equal((await t.call(tok.krview, 'GET', `/api/vms?hostId=${hostId}`)).body.total, 2);
     assert.equal((await t.call(tok.krview, 'GET', `/api/vms?vcenterId=${vcId}&flag=tools`)).body.summary.total, 3); // 요약은 필터와 상관없이 범위 전체

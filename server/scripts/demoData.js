@@ -212,6 +212,8 @@ export function vmLoad(name, t) {
 // 데모 서비스(합성) — 법인마다 둘. 이름 규칙 <법인>-<데이터센터>-<서비스>-<역할>-NN 이라 서비스 패턴 '<법인>-*-<서비스>-*' 로 묶인다.
 export const DEMO_SERVICES = [['erp', 'shop'], ['shop', 'crm'], ['mes', 'erp']];
 const ROLES = [['web', 'Ubuntu Linux (64-bit)', 2, 4096], ['app', 'Red Hat Enterprise Linux 9 (64-bit)', 4, 8192], ['db', 'Microsoft Windows Server 2022 (64-bit)', 8, 32768], ['batch', 'Rocky Linux (64-bit)', 4, 16384]];
+// 운영 도구 VM(서비스 미지정)은 오래된 OS 가 섞여 있다 — '지원 끝난 OS'·'OS 지원 곧 끝남'(vms/guestOs.js)을 바로 볼 수 있게.
+const OPS_OS = ['CentOS 7 (64-bit)', 'Microsoft Windows Server 2016 (64-bit)', 'Debian GNU/Linux 12 (64-bit)', 'Microsoft Windows Server 2012 (64-bit)'];
 export function demoVms(names, seed, at) {
   const out = {};
   for (const [vi, vc] of names.filter((n) => n.includes('-vc-')).entries()) {
@@ -221,7 +223,9 @@ export function demoVms(names, seed, at) {
     const vms = [];
     const [svcA, svcB] = DEMO_SERVICES[seed] || ['app', 'web'];
     for (let i = 0; i < 28; i += 1) {
-      const [role, os, cpu, mem] = ROLES[i % ROLES.length];
+      const [role, roleOs, cpu, mem] = ROLES[i % ROLES.length];
+      // 첫 법인 첫 vCenter 의 첫 서비스 app-01 은 RHEL 7(지원 끝남) — 서비스 상세 '지원 끝난 OS' 줄
+      const os = i >= 24 ? OPS_OS[(i + seed + vi) % OPS_OS.length] : seed === 0 && vi === 0 && i === 1 ? 'Red Hat Enterprise Linux 7 (64-bit)' : roleOs;
       const r = rnd(seed * 97 + i);
       const off = i % 11 === 7;
       // 앞 16대 = 첫 서비스, 다음 8대 = 둘째 서비스, 마지막 4대 = 운영 도구(서비스 미지정 — '서비스로 만들기' 후보)

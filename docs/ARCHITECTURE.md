@@ -643,6 +643,12 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
   목록이 바뀌었을 때·1시간마다만 보냅니다. 중앙은 정제(아는 필드·키 형식·상한 2만·미래 시각 버림) 뒤 그 vCenter 의 목록을 한 트랜잭션으로 통째 바꿉니다(없어진 VM 은 지움).
 - 점검 항목(판정은 `vms.js` 하나 — SQL 조건과 행 판정이 같은 상수): 스냅숏 3일 넘음(VMware KB 318825 의 72시간 권장) · 켜진 VM 의 Tools 꺼짐·미설치 · Tools 업그레이드 필요 ·
   30일 넘게 꺼짐(꺼진 것을 본 때부터, 처음 본 VM 은 처음 본 때부터 — 실제보다 짧게 셀 수 있음) · vCenter 경보(노랑·빨강). 못 읽은 값은 어느 항목에도 넣지 않습니다.
+- 게스트 OS 지원 종료(#161, `vms/guestOs.js` — 판정 하나): VM 설정의 게스트 OS 이름(`summary.config.guestFullName`)을 벤더 **무상 보안 업데이트 종료일** 표(Windows Server·
+  Windows 7/8.x/XP/Vista · RHEL 유지 지원 · CentOS · SLES 일반 지원 · Debian LTS · Ubuntu LTS 표준 지원, `GUEST_OS_ASOF` 에 확인, 유상 ESU·ELS·ESM·LTSS 제외)와 맞춥니다.
+  판을 적지 않은 이름('Windows Server 2016 or later'·'Ubuntu Linux'·'CentOS 4/5 or later'·Stream)·Windows 10(에디션마다 다름)·표에 없는 새 판은 판정하지 않고(null),
+  표의 가장 오래된 판보다 오래된 판은 '그 날짜 이전에 끝남'. 점검 항목 `osEol`(지원 끝남)·`osEolSoon`(180일 안) — SQL 은 범위 안 게스트 OS 이름(수십 가지)을 먼저 판정해
+  이름 목록(`json_each`)으로 거릅니다(행 판정과 같은 함수). 수명 항목은 운영 상태가 아니어서 가상화 VM 칸 색에는 넣지 않습니다. 응답 줄마다 `osLife`({ product, endDate, older, state, days }),
+  목록 `osLifeAsOf`·`osSoonDays`. VM 화면 살펴볼 것(지남 = 주의, 임박 = 참고) · vCenter·서비스 'VM 점검' 줄 · 질문('지원 끝난 OS VM'·'OS 지원 곧 끝나는 VM').
 - `GET /api/vms`(corpId·datacenterId·vcenterId·hostId·q·power·flag·limit) — 조회 범위는 장비와 같고 범위 밖 법인을 지정하면 404. 요약 수는 찾기·필터와 상관없이 범위 전체입니다.
   3시간 넘게 목록이 오지 않은 vCenter 는 '오래된 목록' 으로 표시합니다. 읽기 전용 API 키로도 읽을 수 있습니다.
 - 화면: 법인 › 가상 머신 탭, `#/vms`(현황의 '가상 머신' 카드에서), vCenter·ESXi 호스트 장비 상세의 VM 카드. 데모 데이터는 vCenter 마다 합성 VM 28대를 보냅니다.
