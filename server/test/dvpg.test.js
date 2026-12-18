@@ -144,3 +144,60 @@ test('중앙 — 보고 저장(vCenter 만·더 새로 읽은 것만)·오래됨
     assert.equal((await t.call(tok.usadmin, 'GET', `/api/compute/vcenters/${vcId}`)).status, 404);
   } finally { await t.close(); }
 });
+
+test('VLAN 으로 VM 찾기 — 분산(vCenter·이름 짝)·표준(호스트·이름 짝), 트렁크는 세지 않음, 범위·질문', async () => {
+  const t = await startServer(); const s = await seed(t);
+  try {
+    const { kr, us, tok, krDc1, usDc1 } = s;
+    for (const [corp, dc, type, name] of [[kr, krDc1, 'vcenter', 'kr-vc-01'], [kr, krDc1, 'esxi_host', 'kr-esx-01'], [kr, krDc1, 'esxi_host', 'kr-esx-02'], [us, usDc1, 'vcenter', 'us-vc-01']]) {
+      await t.call(corp.code === 'KR' ? tok.kradmin : tok.usadmin, 'POST', `/api/corps/${corp.id}/devices`, { datacenterId: dc.id, type, name });
+    }
+    const krTok = (await t.call(tok.admin, 'POST', `/api/corps/${kr.id}/agents`, { name: 'e1' })).body.token;
+    const usTok = (await t.call(tok.admin, 'POST', `/api/corps/${us.id}/agents`, { name: 'e2' })).body.token;
+    const post = (token, path, body) => fetch(`${t.base}/api/agent/v1/${path}`, { method: 'POST', headers: { authorization: `Agent ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+    const now = Date.now();
+    const nics = (pgs) => ({ readAt: now, nics: [{ device: 'vmnic0', up: true, speedMb: 25000 }], switches: [{ name: 'vSwitch0', kind: 'vss', uplinks: ['vmnic0'] }], portgroups: pgs });
+    await post(krTok, 'report', { collectedAt: now, devices: [
+      { name: 'kr-vc-01', state: 'up', dvPortgroups: { readAt: now, list: [
+        { name: 'dvpg-app', vlan: { type: 'vlan', id: 120 } }, { name: 'dvpg-pv', vlan: { type: 'pvlan', id: 120 } },
+        { name: 'dvpg-other', vlan: { type: 'vlan', id: 121 } }, { name: 'dvpg-trunk', vlan: { type: 'trunk', ranges: [[100, 199]] } }] } },
+      // 표준 'VM Network' 는 esx-01 에서만 VLAN 120(esx-02 는 20) — 호스트마다 다를 수 있다
+      { name: 'kr-esx-01', state: 'up', nics: nics([{ name: 'VM Network', vlan: 120, vswitch: 'vSwitch0' }, { name: 'guest-trunk', vlan: 4095, vswitch: 'vSwitch0' }]) },
+      { name: 'kr-esx-02', state: 'up', nics: nics([{ name: 'VM Network', vlan: 20, vswitch: 'vSwitch0' }]) },
+    ] });
+    await post(usTok, 'report', { collectedAt: now, devices: [{ name: 'us-vc-01', state: 'up', dvPortgroups: { readAt: now, list: [{ name: 'dvpg-app', vlan: { type: 'vlan', id: 120 } }] } }] });
+    await post(krTok, 'vms', { vcenter: 'kr-vc-01', vms: [
+      { key: 'k1', name: 'app-01', power: 'on', host: 'kr-esx-01', networks: ['dvpg-app'] },
+      { key: 'k2', name: 'pv-01', power: 'on', host: 'kr-esx-02', networks: ['dvpg-pv'] },
+      { key: 'k3', name: 'other-01', power: 'on', host: 'kr-esx-02', networks: ['dvpg-other'] },
+      { key: 'k4', name: 'tr-01', power: 'on', host: 'kr-esx-01', networks: ['dvpg-trunk'] },
+      { key: 'k5', name: 'std-01', power: 'on', host: 'kr-esx-01', networks: ['VM Network'] },
+      { key: 'k6', name: 'std-02', power: 'off', host: 'kr-esx-02', networks: ['VM Network'] },
+      { key: 'k7', name: 'old-01', power: 'on', host: 'kr-esx-01' },
+    ] });
+    await post(usTok, 'vms', { vcenter: 'us-vc-01', vms: [{ key: 'u1', name: 'us-app-01', power: 'on', networks: ['dvpg-app'] }] });
+
+    const kr120 = (await t.call(tok.krview, 'GET', '/api/vms?vlan=120')).body;
+    assert.deepEqual(kr120.rows.map((v) => v.name), ['app-01', 'pv-01', 'std-01']);
+    assert.deepEqual(kr120.vlan, { vlan: 120, dvpgPgs: 2, dvpgVcs: 1, stdPgs: 1, stdHosts: 1, trunks: 2, knownVcs: 1, knownHosts: 2 });
+    // 중앙은 두 법인, US 범위 계정은 US 만
+    assert.deepEqual((await t.call(tok.admin, 'GET', '/api/vms?vlan=120')).body.rows.map((v) => v.name), ['app-01', 'pv-01', 'std-01', 'us-app-01']);
+    assert.deepEqual((await t.call(tok.usadmin, 'GET', '/api/vms?vlan=120')).body.rows.map((v) => v.name), ['us-app-01']);
+    // 아무 포트그룹도 그 VLAN 이 아니면 0
+    assert.equal((await t.call(tok.krview, 'GET', '/api/vms?vlan=999')).body.total, 0);
+    for (const bad of ['4095', '-1', 'x', '12.5']) assert.equal((await t.call(tok.krview, 'GET', `/api/vms?vlan=${bad}`)).status, 400);
+    // 오래된 분산 포트그룹은 쓰지 않음
+    t.db.prepare("UPDATE vcenter_dvpg SET read_at = ? WHERE device_id = (SELECT id FROM devices WHERE name = 'kr-vc-01')").run(now - (DVPG_STALE_MIN + 1) * 60000);
+    assert.deepEqual((await t.call(tok.krview, 'GET', '/api/vms?vlan=120')).body.rows.map((v) => v.name), ['std-01']);
+    t.db.prepare('UPDATE vcenter_dvpg SET read_at = ?').run(now);
+
+    // 질문 — 'VLAN 120 에 붙은 VM'·'VLAN 120 켜진 VM'·'VLAN 120'
+    const ask = async (q) => (await t.call(tok.krview, 'POST', '/api/ask', { q })).body;
+    let a = await ask('VLAN 120 에 붙은 VM');
+    assert.deepEqual([a.topic, a.rows.map((v) => v.name), a.vmVlan.dvpgPgs, a.vmVlan.trunks], ['vms', ['app-01', 'pv-01', 'std-01'], 2, 2]);
+    a = await ask('VLAN 120');
+    assert.deepEqual([a.topic, a.total], ['vms', 3]);
+    a = await ask('vlan 20 꺼진 VM');
+    assert.deepEqual(a.rows.map((v) => v.name), ['std-02']);
+  } finally { await t.close(); }
+});

@@ -20,6 +20,7 @@ import { tx } from '../db.js';
 import { diffVms, recordVmChanges } from './changes.js';
 import { recordVmUsage } from './usage.js';
 import { guestOsLife, OS_SOON_DAYS } from './guestOs.js';
+import { vlanFilter } from './vlan.js';
 
 const DAY = 86400000;
 export const MAX_VMS = 20000;
@@ -219,7 +220,7 @@ export const vmOut = (r, at) => ({
 });
 
 /**
- * 목록 조회. scope: { corpIds(null=전체), corpId, datacenterId, datacenterIds, vcenterId, hostId } · filter: { q, power, flag } · limit.
+ * 목록 조회. scope: { corpIds(null=전체), corpId, datacenterId, datacenterIds, vcenterId, hostId } · filter: { q, power, flag, net, netLike, noNet, vlan } · limit.
  * 반환 { rows, total, summary(범위 전체 — q·power·flag 와 상관없이), sync }
  */
 export function listVms(db, scope, filter, limit, at) {
@@ -242,6 +243,9 @@ export function listVms(db, scope, filter, limit, at) {
   // 네트워크 이름 조각(질문 '포트그룹 db VM') · 켜졌는데 붙은 네트워크가 없음(질문 '네트워크 없는 VM')
   if (filter.netLike) { where.push("m.nets IS NOT NULL AND m.nets LIKE ? ESCAPE '\\'"); args.push(`%${filter.netLike.replace(/[\\%_]/g, (c) => `\\${c}`)}%`); }
   if (filter.noNet) where.push("m.nets = '[]' AND m.power = 'on'");
+  // VLAN 번호 — 그 VLAN 을 쓰는 분산·표준 포트그룹에 붙은 VM(vlan.js). 어디서 몇 개를 찾았는지 함께 돌려준다.
+  let vlanInfo = null;
+  if (Number.isInteger(filter.vlan)) { const v = vlanFilter(db, scope, filter.vlan, at); where.push(v.sql); args.push(...v.args); vlanInfo = v.info; }
   if (filter.power) { where.push('m.power = ?'); args.push(filter.power); }
   const FROM = 'FROM vms m JOIN devices v ON v.id = m.vcenter_id JOIN corporations c ON c.id = m.corp_id LEFT JOIN datacenters d ON d.id = v.datacenter_id';
   // 범위 안 게스트 OS 이름(수십 가지)을 한 번 판정 — 수명 항목의 SQL 조건과 요약 수가 같은 판정을 쓴다.
@@ -261,5 +265,5 @@ export function listVms(db, scope, filter, limit, at) {
   if (scope.vcenterId) { syncWhere.push('s.vcenter_id = ?'); syncArgs.push(scope.vcenterId); }
   const sync = db.prepare(`SELECT s.vcenter_id, s.reported_at, s.count, v.name FROM vm_sync s JOIN devices v ON v.id = s.vcenter_id WHERE ${syncWhere.join(' AND ') || '1'} ORDER BY v.name`)
     .all(...syncArgs).map((s) => ({ vcenterId: s.vcenter_id, name: s.name, reportedAt: s.reported_at, count: s.count, stale: at - s.reported_at > SYNC_STALE_MS }));
-  return { rows, total, summary, sync };
+  return { rows, total, summary, sync, ...(vlanInfo ? { vlan: vlanInfo } : {}) };
 }

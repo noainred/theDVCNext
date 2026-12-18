@@ -900,6 +900,10 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
   (kind `dvpgsec`, `net` → 그 네트워크 패널). 보안 구성 가이드는 셋 다 거부를 권하지만 중첩 ESXi·네트워크 장비 VM 은 일부러 허용하므로 이벤트·알림은 없습니다.
   `networkSummary(rows, vlans, dvpg)` 칸마다 `dvpg {dvs, vlanText, vlan, secOpen, secKnown}`·`dvpgKnown` · VM 화면 networks 에 `dvpg`·`std`(이 VM 호스트의 표준 포트그룹 스위치·VLAN)·허용 포트그룹 참고 줄.
   웹: 네트워크 칩 VLAN·'보안 허용', 네트워크 패널 종류·VLAN·보안 정책, VM 화면 네트워크 줄. 실제 vCenter 미검증(macManagementPolicy 상속 값 표현 포함).
+- VLAN 으로 VM 찾기(#188, `vms/vlan.js vlanFilter`): VLAN 번호 → 분산 포트그룹(`vcenter_dvpg`, 태그 VLAN·PVLAN 번호가 같은 것 — (vCenter, 이름) 짝)·표준 포트그룹(`host_nics` portgroups, 호스트마다 VLAN 이 다를 수 있어
+  (호스트 장비 `vms.host_id`, 이름) 짝) → 그 포트그룹에 붙은 VM. 트렁크(범위·표준 4095)는 게스트 태깅이라 세지 않고 수만(`trunks`), 오래된 보고(분산 120분·표준 60분)는 쓰지 않음, 읽은 vCenter·호스트 수 `knownVcs`·`knownHosts`.
+  `listVms` filter.vlan → 응답 `vlan` 정보 · `GET /api/vms?vlan=0..4094`(밖이면 400) · 질문 'VLAN 120 에 붙은 VM'·'VLAN 120'(VM 낱말 없어도) — parse `VM_VLAN`, 이름 조각은 VM 찾기 칸처럼 더 거름.
+  웹: VM 목록 'VLAN N ✕' 칩(?vlan=), 네트워크 패널 'VLAN N 의 VM 모두'(태그 VLAN 1~4094 하나일 때만), VM 화면 네트워크 줄 VLAN 링크, 질문 답 아래 찾은 포트그룹 수·트렁크 안내.
 - 네트워크 질문(#170): 주제 `netdrift`('네트워크 구성 다른 클러스터'·'포트그룹 빠진 호스트'·'VLAN 다른 호스트'·'분산 스위치 빠진 호스트' — 업링크 주제 앞, VM 낱말이 있으면 제외)
   = `portgroups.js` `driftList`(법인 범위 클러스터를 한 번에 읽어 비교, 주의 먼저·이름 조각은 클러스터·포트그룹·어긋난 호스트). VM 주제의 '포트그룹·네트워크·VLAN' 은 이름 조각을
   네트워크 이름으로만 찾고(`listVms` `netLike`, VM 낱말 없이 '포트그룹 X' 도), '네트워크 없는 VM' 은 켜졌는데 nets 가 빈 VM(`noNet`), '네트워크 바뀐 VM' 은 변경 kind `network`.

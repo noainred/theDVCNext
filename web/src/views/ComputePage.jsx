@@ -110,7 +110,7 @@ export default function ComputePage({ tab, corps, query }) {
               <button type="button" className={query.get('view') === 'changes' ? 'on' : ''} aria-pressed={query.get('view') === 'changes'} onClick={() => go('vms', { view: 'changes' })}>최근 변경</button>
             </div>
             {query.get('view') === 'changes' ? <VmChangesView key={corpId} corpId={corpId} corps={corps} />
-              : <VmList key={`${corpId}-${query.get('q') || ''}-${query.get('flag') || ''}-${query.get('net') || ''}`} corpId={corpId} showCorp={!corpId} initialQ={query.get('q') || ''} initialFlag={query.get('flag') || ''} initialNet={query.get('net') || ''} />}
+              : <VmList key={`${corpId}-${query.get('q') || ''}-${query.get('flag') || ''}-${query.get('net') || ''}-${query.get('vlan') || ''}`} corpId={corpId} showCorp={!corpId} initialQ={query.get('q') || ''} initialFlag={query.get('flag') || ''} initialNet={query.get('net') || ''} initialVlan={query.get('vlan') || ''} />}
           </>
         )
           : tab === 'virtual' ? (
@@ -484,6 +484,11 @@ function DatastoreStrip({ list, pct, focus, onFocus }) {
 }
 
 const NET_SHOW = 12;
+/** 네트워크 하나의 VLAN 번호 하나(태그 VLAN 1~4094) — 트렁크·PVLAN·태그 없음·호스트마다 다름은 null(VLAN 으로 VM 찾기 링크를 내지 않음) */
+const vlanOf = (x) => {
+  if (x?.dvpg) return x.dvpg.vlan?.type === 'vlan' && x.dvpg.vlan.id > 0 ? x.dvpg.vlan.id : null;
+  return x?.vlans?.length === 1 && x.vlans[0] > 0 && x.vlans[0] < 4095 ? x.vlans[0] : null;
+};
 /** 네트워크 칩의 VLAN 글 — 분산 포트그룹(엣지 0.23.0, 서버 hostnet/dvpg.js vlanText) 먼저, 아니면 표준 포트그룹(호스트마다 다르면 주황). */
 function NetVlan({ x }) {
   if (x.dvpg?.vlanText) return <span className="muted">{x.dvpg.vlanText}</span>;
@@ -570,7 +575,12 @@ function NetworkPanel({ name, info, vms, services, onClear, onPick }) {
         ))}
       </ul>
       {vms.length > DS_VM_SHOW && <button type="button" className="link-btn small" onClick={() => setAll(!all)}>{all ? '접기' : `모두 보기(${vms.length})`}</button>}
-      {!none && <div className="actions" style={{ marginTop: 10 }}><a className="btn" href={`#/compute/vms${q({ net: name })}`}>모든 vCenter 에서 이 이름 찾기</a></div>}
+      {!none && (
+        <div className="actions" style={{ marginTop: 10, flexWrap: 'wrap' }}>
+          <a className="btn" href={`#/compute/vms${q({ net: name })}`}>모든 vCenter 에서 이 이름 찾기</a>
+          {vlanOf(info) !== null && <a className="btn" href={`#/compute/vms${q({ vlan: vlanOf(info) })}`} title="이름이 달라도 같은 VLAN 을 쓰는 분산·표준 포트그룹의 VM — 이 VLAN(스위치·게이트웨이)에 문제가 생기면 함께 걸림">VLAN {vlanOf(info)} 의 VM 모두</a>}
+        </div>
+      )}
     </div>
   );
 }
@@ -1066,7 +1076,8 @@ function VmPage({ vcId, vmKey }) {
             : !d.networks.length ? <p className={`small ${vm.power === 'on' ? 'warn-text-inline' : 'muted'}`} style={{ margin: 0 }}>붙은 네트워크가 없습니다.</p>
               : <ul className="vm-nets small">{d.networks.map((x) => (
                 <li key={x.name}><a href={`#/compute/virtual${q({ vc: vcenter.id, net: x.name })}`}><b>{x.name}</b></a>
-                  {x.dvpg?.vlanText && <span> · {x.dvpg.vlanText}</span>}{!x.dvpg && x.std?.vlan !== null && x.std?.vlan !== undefined && <span> · VLAN {x.std.vlan}</span>}
+                  {x.dvpg?.vlanText && <span> · {vlanOf(x) !== null ? <a href={`#/compute/vms${q({ vlan: vlanOf(x) })}`} title="같은 VLAN 의 VM 모두(분산·표준 포트그룹)">{x.dvpg.vlanText}</a> : x.dvpg.vlanText}</span>}
+                  {!x.dvpg && x.std?.vlan !== null && x.std?.vlan !== undefined && <span> · {vlanOf({ vlans: [x.std.vlan] }) !== null ? <a href={`#/compute/vms${q({ vlan: x.std.vlan })}`} title="같은 VLAN 의 VM 모두(분산·표준 포트그룹)">VLAN {x.std.vlan}</a> : `VLAN ${x.std.vlan}`}</span>}
                   {x.dvpg?.secOpen.length > 0 && <span className="warn-text-inline"> · {x.dvpg.secOpen.join('·')} 허용</span>}
                   <span className="muted">{x.dvpg ? ` · 분산${x.dvpg.dvs ? ` ${x.dvpg.dvs}` : ''}` : x.std ? ` · 표준${x.std.vswitch ? ` ${x.std.vswitch}` : ''}` : ''}{x.vms === null ? '' : ` · 이 vCenter 에서 VM ${n0(x.vms)}대(켜짐 ${n0(x.vmsOn)})`}</span></li>
               ))}</ul>}
