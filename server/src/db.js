@@ -518,6 +518,7 @@ function migrate(db) {
   if (!has('events', 'suppressed_by')) db.exec('ALTER TABLE events ADD COLUMN suppressed_by INTEGER');
   if (!has('devices', 'upstream_id')) db.exec('ALTER TABLE devices ADD COLUMN upstream_id INTEGER');
   if (!has('downtimes', 'include_downstream')) db.exec('ALTER TABLE downtimes ADD COLUMN include_downstream INTEGER NOT NULL DEFAULT 0');
+  if (!has('downtime_schedules', 'include_downstream')) db.exec('ALTER TABLE downtime_schedules ADD COLUMN include_downstream INTEGER NOT NULL DEFAULT 0');
   db.exec('CREATE INDEX IF NOT EXISTS idx_devices_upstream ON devices(upstream_id)');
   db.exec('CREATE INDEX IF NOT EXISTS idx_events_incident ON events(incident_id)');
   if (!has('users', 'totp_enabled')) {

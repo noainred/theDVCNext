@@ -57,7 +57,7 @@ export function activeScheduleWindows(db, corpId, at) {
     const sch = { ...s, weekdays: parseDays(s.weekdays) };
     let w = null;
     try { w = windowAt(sch, at); } catch { w = null; } // 시간대를 못 읽으면(런타임 ICU 차이) 무음으로 치지 않는다
-    if (w) out.push({ id: `s${s.id}`, corp_id: s.corp_id, device_id: s.device_id, tag_filter: s.tag_filter, starts_at: at, ends_at: w.endsAt, reason: `${s.reason || '반복 점검'} (반복)` });
+    if (w) out.push({ id: `s${s.id}`, corp_id: s.corp_id, device_id: s.device_id, include_downstream: s.include_downstream, tag_filter: s.tag_filter, starts_at: at, ends_at: w.endsAt, reason: `${s.reason || '반복 점검'} (반복)` });
   }
   return out;
 }
@@ -71,7 +71,7 @@ const out = (s, devName, at) => {
   let active = false;
   try { active = !!(s.enabled && windowAt(sch, at)); } catch { active = false; }
   return {
-    id: s.id, deviceId: s.device_id, deviceName: devName || null, tagFilter: s.tag_filter, scope: s.device_id ? 'device' : s.tag_filter ? 'tags' : 'corp',
+    id: s.id, deviceId: s.device_id, deviceName: devName || null, includeDownstream: !!s.include_downstream, tagFilter: s.tag_filter, scope: s.device_id ? 'device' : s.tag_filter ? 'tags' : 'corp',
     weekdays: sch.weekdays, startMinute: s.start_minute, startTime: hhmm(s.start_minute), durationMinutes: s.duration_minutes, timezone: s.timezone,
     reason: s.reason, enabled: s.enabled === 1, active, text: scheduleText(sch), createdBy: s.created_by_name, createdAt: s.created_at,
   };
@@ -118,11 +118,13 @@ export function scheduleRouter(db) {
       if (tf.error) throw bad(tf.error);
       tagFilter = b.tagFilter.trim().replace(/\s+/g, ' ');
     }
+    const inc = b.includeDownstream === true;
+    if (inc && !deviceId) throw bad('하위 장비 포함은 장비 하나를 고를 때만 쓸 수 있습니다.');
     const reason = optStr(b.reason, 200, 'reason') || '';
     if (db.prepare('SELECT COUNT(*) AS n FROM downtime_schedules WHERE corp_id = ?').get(c.id).n >= MAX_SCHEDULES) throw conflict(`반복 점검 시간은 법인당 ${MAX_SCHEDULES}개까지입니다.`);
     const at = now();
-    const info = db.prepare(`INSERT INTO downtime_schedules (corp_id, device_id, tag_filter, weekdays, start_minute, duration_minutes, timezone, reason, enabled, created_by, created_by_name, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`).run(c.id, deviceId, tagFilter, days.join(','), Number(m[1]) * 60 + Number(m[2]), dur, tz, reason, req.user.id, req.user.username, at);
+    const info = db.prepare(`INSERT INTO downtime_schedules (corp_id, device_id, tag_filter, weekdays, start_minute, duration_minutes, timezone, reason, enabled, created_by, created_by_name, created_at, include_downstream)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`).run(c.id, deviceId, tagFilter, days.join(','), Number(m[1]) * 60 + Number(m[2]), dur, tz, reason, req.user.id, req.user.username, at, inc ? 1 : 0);
     const row = db.prepare('SELECT * FROM downtime_schedules WHERE id = ?').get(info.lastInsertRowid);
     const o = out(row, b.deviceName, at);
     audit(db, req.user, 'downtime.schedule_create', { corpId: c.id, target: b.deviceName || tagFilter || '법인 전체', detail: { text: o.text, reason } });

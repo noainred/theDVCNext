@@ -28,5 +28,14 @@ test('점검 시간 하위 장비 포함', async () => {
     await t.call(s.tok.krop, 'DELETE', `${base}/${dt.id}`);
     await t.call(s.tok.krop, 'POST', base, { deviceName: 'tor', durationMinutes: 30 });
     assert.deepEqual((await t.call(s.tok.krview, 'GET', `/api/corps/${s.kr.id}/devices`)).body.filter((d) => d.muted).map((d) => d.name), ['tor']);
+
+    // 반복 일정도 하위 포함
+    const d = new Date(); const wd = d.getUTCDay() || 7; const mins = Math.max(0, d.getUTCHours() * 60 + d.getUTCMinutes() - 5);
+    const startTime = `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
+    const sbase = `/api/corps/${s.kr.id}/downtime-schedules`;
+    assert.equal((await t.call(s.tok.krop, 'POST', sbase, { weekdays: [wd], startTime, durationMinutes: 60, timezone: 'UTC', includeDownstream: true })).status, 400);
+    const sc = (await t.call(s.tok.krop, 'POST', sbase, { deviceName: 'core', weekdays: [wd], startTime, durationMinutes: 60, timezone: 'UTC', includeDownstream: true })).body;
+    assert.equal(sc.includeDownstream, true);
+    assert.deepEqual((await t.call(s.tok.krview, 'GET', `/api/corps/${s.kr.id}/devices`)).body.filter((x) => x.muted).map((x) => x.name).sort(), ['core', 'h1', 'h2', 'tor']);
   } finally { await t.close(); }
 });
