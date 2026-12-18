@@ -33,7 +33,7 @@ export function sealLegacyUrls(db) {
 }
 
 export const FORMATS = Object.freeze(['generic', 'slack', 'teams']);
-export const EVENT_KINDS = Object.freeze(['down', 'stale', 'breach:cpu', 'breach:memory', 'breach:disk', 'breach:ready', 'breach:latency', 'hardware', 'cert', 'forecast', 'port', 'port_errors', 'check', 'slo', 'policy', 'agent', 'log', 'datastore', 'cluster', 'vcalarm', 'group']);
+export const EVENT_KINDS = Object.freeze(['down', 'stale', 'breach:cpu', 'breach:memory', 'breach:disk', 'breach:ready', 'breach:latency', 'hardware', 'cert', 'forecast', 'port', 'port_errors', 'check', 'slo', 'policy', 'agent', 'log', 'datastore', 'cluster', 'vcalarm', 'group', 'service']);
 const BACKOFF_MIN = [1, 5, 15, 60];
 export const MAX_ATTEMPTS = 5;
 export const SEND_TIMEOUT_MS = 10000;
@@ -143,6 +143,25 @@ export function enqueueGroup(db, corpId, phase, g, at = Date.now()) {
   const link = portalLink(getPortalBase(db), routes.explore({ metric: g.metric, by: 'device', agg: g.agg, range: '6h', corpId, datacenterId: g.datacenterId, type: g.type || g.typeFilter }));
   let n = 0;
   for (const c of matchingChannels(db, corpId, 'group', phase)) { ins.run(c.id, phase, JSON.stringify(withLink(c.format, buildGroupPayload(c.format, phase, g), link)), at, at); n += 1; }
+  return n;
+}
+
+/** 서비스 상태 알림 본문 — open: 알림 기준(문제 또는 주의부터)에 닿음 · close: 기준 아래로. s = { id, key, name, corpCode, tier, status, reason, minutes? } */
+export function buildServicePayload(format, phase, s) {
+  const st = { bad: '문제', warn: '주의', ok: '정상' }[s.status] || s.status;
+  const head = phase === 'open'
+    ? `[서비스 ${st}] ${s.corpCode} ${s.name}${s.tier === 1 ? '(핵심)' : ''}${s.reason ? ` — ${s.reason}` : ''}`
+    : `[서비스 복구] ${s.corpCode} ${s.name} — 지금 ${st}${s.minutes != null ? ` · ${s.minutes}분 동안 알림 기준 넘음` : ''}`;
+  if (format === 'slack' || format === 'teams') return { text: head.slice(0, 1500) };
+  return { text: head.slice(0, 1500), phase: phase === 'open' ? 'service_open' : 'service_close', service: { id: s.id, key: s.key, name: s.name, corp: s.corpCode, tier: s.tier, status: s.status, reason: s.reason || null, minutes: s.minutes ?? null } };
+}
+
+/** 서비스 상태 변화를 대기열에 넣는다(event_id 없음). */
+export function enqueueService(db, corpId, phase, s, at = Date.now()) {
+  const ins = db.prepare('INSERT INTO notify_outbox (channel_id, event_id, phase, payload, next_at, created_at) VALUES (?, NULL, ?, ?, ?, ?)');
+  const link = portalLink(getPortalBase(db), routes.service(s.id));
+  let n = 0;
+  for (const c of matchingChannels(db, corpId, 'service', phase)) { ins.run(c.id, phase, JSON.stringify(withLink(c.format, buildServicePayload(c.format, phase, s), link)), at, at); n += 1; }
   return n;
 }
 

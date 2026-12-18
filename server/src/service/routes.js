@@ -17,7 +17,7 @@ import {
   buildServices, summarize, byBadness, suggestGroups, previewPatterns, cleanPattern, parsePatterns,
   TIERS, KEY_RE, MAX_PATTERNS, MAX_PINS, MAX_DEPS, MAX_SERVICES_PER_CORP,
 } from './services.js';
-import { stripsFor, serviceHistory } from './history.js';
+import { stripsFor, serviceHistory, ALERT_LEVELS } from './history.js';
 
 /** 이름 → 키 후보(영문 소문자·숫자·_ . -). 한글뿐이면 빈 문자열. 정규식 반복 없이 한 글자씩. */
 export function slugOf(name) {
@@ -87,6 +87,10 @@ function saveDeps(db, serviceId, corpId, ids) {
   const ins = db.prepare('INSERT INTO service_deps (service_id, depends_on_id, corp_id) VALUES (?, ?, ?)');
   for (const d of ids) ins.run(serviceId, d, corpId);
 }
+function alertLevelOf(v) {
+  if (!ALERT_LEVELS.includes(v)) throw bad("alertLevel 은 'off'(끔)·'bad'(문제일 때)·'warn'(주의부터) 중 하나여야 합니다.");
+  return v;
+}
 function tierOf(v) {
   const n = Number(v);
   if (![1, 2, 3].includes(n)) throw bad('tier 는 1(핵심)·2(중요)·3(일반) 중 하나여야 합니다.');
@@ -113,6 +117,7 @@ export function serviceInput(b, cur) {
     patterns: has('vmPatterns') ? patternsOf(b.vmPatterns) : cur ? parsePatterns(cur.vm_patterns) : [],
     pinNames: has('pinNames') ? pinNamesOf(b.pinNames) : null, // null = 그대로 둠
     dependsOn: has('dependsOn') ? depIdsOf(b.dependsOn) : null, // null = 그대로 둠
+    alertLevel: has('alertLevel') ? alertLevelOf(b.alertLevel) : cur ? cur.alert_level || 'off' : 'off',
   };
 }
 
@@ -209,14 +214,14 @@ export function serviceRouter(db) {
     try {
       id = tx(db, () => {
         const t = now();
-        const newId = Number(db.prepare(`INSERT INTO services (corp_id, key, name, tier, owner, note, vm_patterns, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-          .run(corp.id, x.key, x.name, x.tier, x.owner, x.note, JSON.stringify(x.patterns), req.user.id, t, t).lastInsertRowid);
+        const newId = Number(db.prepare(`INSERT INTO services (corp_id, key, name, tier, owner, note, vm_patterns, alert_level, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+          .run(corp.id, x.key, x.name, x.tier, x.owner, x.note, JSON.stringify(x.patterns), x.alertLevel, req.user.id, t, t).lastInsertRowid);
         if (pins.length) savePins(db, newId, corp.id, pins);
         if (deps.length) saveDeps(db, newId, corp.id, deps);
         return newId;
       });
     } catch (e) { mapUnique(e, `이 법인에 key '${x.key}' 인 서비스가 이미 있습니다.`); }
-    audit(db, req.user, 'service.create', { corpId: corp.id, target: x.name, detail: { key: x.key, patterns: x.patterns, pins: pins.length, dependsOn: deps } });
+    audit(db, req.user, 'service.create', { corpId: corp.id, target: x.name, detail: { key: x.key, patterns: x.patterns, pins: pins.length, dependsOn: deps, alertLevel: x.alertLevel } });
     res.status(201).json({ id });
   }));
 
@@ -229,11 +234,13 @@ export function serviceRouter(db) {
       tx(db, () => {
         db.prepare('UPDATE services SET key = ?, name = ?, tier = ?, owner = ?, note = ?, vm_patterns = ?, updated_at = ? WHERE id = ?')
           .run(x.key, x.name, x.tier, x.owner, x.note, JSON.stringify(x.patterns), now(), row.id);
+        // 알림 기준을 바꾸면 열린 알림은 조용히 닫고 다음 판정(5분 안)에서 새 기준으로 다시 본다 — '끔' 이 '복구' 로 보내지지 않게.
+        if (x.alertLevel !== (row.alert_level || 'off')) db.prepare('UPDATE services SET alert_level = ?, alert_open_at = NULL WHERE id = ?').run(x.alertLevel, row.id);
         if (pins) savePins(db, row.id, row.corp_id, pins);
         if (deps) saveDeps(db, row.id, row.corp_id, deps);
       });
     } catch (e) { mapUnique(e, `이 법인에 key '${x.key}' 인 서비스가 이미 있습니다.`); }
-    audit(db, req.user, 'service.update', { corpId: row.corp_id, target: x.name, detail: { key: x.key, patterns: x.patterns, ...(pins ? { pins: pins.length } : {}), ...(deps ? { dependsOn: deps } : {}) } });
+    audit(db, req.user, 'service.update', { corpId: row.corp_id, target: x.name, detail: { key: x.key, patterns: x.patterns, ...(pins ? { pins: pins.length } : {}), ...(deps ? { dependsOn: deps } : {}), ...(x.alertLevel !== (row.alert_level || 'off') ? { alertLevel: x.alertLevel } : {}) } });
     res.json({ ok: true });
   }));
 

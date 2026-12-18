@@ -224,11 +224,14 @@ function ServiceMap({ services, showCorp, onOpen }) {
 
 /* ───────────── 만들기·고치기 ───────────── */
 
+const ALERT_OPTIONS = [['off', '끔'], ['bad', '문제일 때'], ['warn', '주의부터']];
+const ALERT_TEXT = Object.fromEntries(ALERT_OPTIONS);
+
 function ServiceForm({ initial, writable, onCancel, onSaved }) {
   const editing = !!initial.id;
   const [f, setF] = useState({
     corpId: initial.corpId, name: initial.name || '', key: initial.key || '', tier: initial.tier || 2, owner: initial.owner || '', note: initial.note || '',
-    patterns: (initial.patterns || []).join('\n'), pins: (initial.pinNames || []).join('\n'), deps: initial.dependsOn || [],
+    patterns: (initial.patterns || []).join('\n'), pins: (initial.pinNames || []).join('\n'), deps: initial.dependsOn || [], alertLevel: initial.alertLevel || 'off',
   });
   const [names] = useLoad(`/api/services/names?corpId=${f.corpId}`);
   const depChoices = (names?.services || []).filter((x) => x.id !== initial.id);
@@ -251,7 +254,7 @@ function ServiceForm({ initial, writable, onCancel, onSaved }) {
   const save = async (e) => {
     e.preventDefault();
     setBusy(true); setErr(null);
-    const body = { name: f.name, key: f.key.trim(), tier: Number(f.tier), owner: f.owner, note: f.note, vmPatterns: lines(f.patterns), pinNames: lines(f.pins), dependsOn: names ? f.deps.filter((id) => depChoices.some((x) => x.id === id)) : undefined }; // 목록을 못 읽었으면 보내지 않음(그대로 둠)
+    const body = { name: f.name, key: f.key.trim(), tier: Number(f.tier), owner: f.owner, note: f.note, vmPatterns: lines(f.patterns), pinNames: lines(f.pins), dependsOn: names ? f.deps.filter((id) => depChoices.some((x) => x.id === id)) : undefined, alertLevel: f.alertLevel }; // 목록을 못 읽었으면 보내지 않음(그대로 둠)
     try {
       if (editing) { await patch(`/api/services/${initial.id}`, body); onSaved(initial.id); } else { const r = await post('/api/services', { ...body, corpId: f.corpId }); onSaved(r.id); }
     } catch (x) { setErr(x); setBusy(false); }
@@ -268,6 +271,7 @@ function ServiceForm({ initial, writable, onCancel, onSaved }) {
         <Field label="키 (장비 태그 service:키)"><input value={f.key} onChange={set('key')} maxLength={40} placeholder={editing ? '' : '비우면 이름(영문)에서 만듦'} /></Field>
         <Field label="등급"><select value={f.tier} onChange={set('tier')}>{TIER_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
         <Field label="담당"><input value={f.owner} onChange={set('owner')} maxLength={60} placeholder="예: ERP 운영팀" /></Field>
+        <Field label="알림 (종류 '서비스 상태' 채널로)"><select value={f.alertLevel} onChange={set('alertLevel')}>{ALERT_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
       </div>
       <div className="svc-form-2">
         <Field label="VM 이름 패턴 (줄마다 하나, * 는 아무 글자)"><textarea rows={3} value={f.patterns} onChange={set('patterns')} placeholder="kr-*-erp-*" /></Field>
@@ -382,7 +386,7 @@ function ServiceDetail({ id, onBack }) {
     <>
       <button type="button" className="link-btn" onClick={onBack}>← 서비스 목록</button>
       {editing && (
-        <ServiceForm initial={{ id: s.id, corpId: s.corpId, name: s.name, key: s.key, tier: s.tier, owner: s.owner, note: s.note, patterns: s.patterns, pinNames: d.pins.filter((p) => p.present).map((p) => p.name), dependsOn: (s.dependsOn || []).map((x) => x.id) }}
+        <ServiceForm initial={{ id: s.id, corpId: s.corpId, name: s.name, key: s.key, tier: s.tier, owner: s.owner, note: s.note, patterns: s.patterns, pinNames: d.pins.filter((p) => p.present).map((p) => p.name), dependsOn: (s.dependsOn || []).map((x) => x.id), alertLevel: s.alertLevel }}
           writable={[]} onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); reload(); }} />
       )}
       <section className="card svc-detail">
@@ -391,6 +395,7 @@ function ServiceDetail({ id, onBack }) {
           <h3>{s.name}</h3>
           <span className={`svc-tier t${s.tier}`}>{s.tierText}</span>
           <span className="muted small">{s.corpCode}{s.owner && ` · 담당 ${s.owner}`}{s.where.length > 0 && ` · ${s.where.join(' · ')}`}</span>
+          <span className={`badge ${s.alertOpen ? 'bad' : ''}`} title={s.alertOpen ? `알림 열림 — ${new Date(s.alertOpen).toLocaleString('ko-KR')} 부터` : '서비스 상태 알림 기준(고치기에서 바꿈)'}>알림 {ALERT_TEXT[s.alertLevel] || '끔'}{s.alertOpen ? ' · 열림' : ''}</span>
           <span className="grow" />
           {d.canWrite && !editing && <button type="button" onClick={() => setEditing(true)}>고치기</button>}
           {d.canWrite && (sure

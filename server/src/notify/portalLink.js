@@ -64,6 +64,7 @@ export const routes = Object.freeze({
   slo: (corpId, sloId) => `slos/${sloId}?corpId=${corpId}`,
   policy: (corpId) => `corps/${corpId}/policies`,
   agents: () => 'edges',
+  service: (serviceId) => `compute/services?svc=${serviceId}`,
   events: () => 'events',
   explore: (q) => `explore?${Object.entries(q).filter(([, v]) => v !== null && v !== undefined && v !== '').map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&')}`,
   home: () => '',
