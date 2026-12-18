@@ -3,6 +3,8 @@
 //   down         : 엣지가 down 을 보고 → 열림, up 을 보고 → 닫힘. unknown 이면 판단하지 않고 그대로 둔다.
 //   breach:<m>   : 지표가 임계치 이상 → 열림(값 갱신), 미만 → 닫힘. 값이 없으면(null) 그대로 둔다. 임계치가 없어지면 닫힘.
 //   hardware     : 엣지가 보낸 Redfish 전체 상태가 warning·critical → 열림(내용 = 이상 부속), ok → 닫힘. 하드웨어 값이 없으면 그대로.
+//   cert         : 엣지가 읽은 TLS 인증서의 남은 날수가 certDays(기본 30, 0 = 끔) 이하 → 열림, 갱신되어 넘으면 닫힘.
+//                  점검 결과가 없거나 오류(TLS 아님·응답 없음)면 그대로 둔다. 인증서는 깜빡이지 않으므로 지속 시간을 적용하지 않는다.
 //   stale        : 보고가 '수집 주기 × 3' 넘게 없으면 주기 점검(sweepStale)이 연다. 다음 보고가 오면 닫힌다.
 // '판단할 수 없음' 은 열지도 닫지도 않는다 — 못 읽은 값을 정상으로도 장애로도 세지 않는다.
 //
@@ -22,9 +24,24 @@ export const EVENT_RETENTION_MS = 90 * 24 * 3600 * 1000;
  * 순수 함수 — 보고 1건과 열린 이벤트 종류로 열 것·닫을 것·갱신할 것을 정한다.
  * @returns {{ open: [{kind,value,threshold,detail}], close: [kind], update: [{kind,value}] }}
  */
+export const DEFAULT_CERT_DAYS = 30;
+const certDays = (thresholds) => (thresholds?.certDays == null ? DEFAULT_CERT_DAYS : thresholds.certDays);
+const ymd = (ms) => new Date(ms + 9 * 3600000).toISOString().slice(0, 10); // KST 날짜
+
 export function diffConditions(report, thresholds, openKinds) {
   const open = []; const close = []; const update = [];
   const has = (k) => openKinds.has(k);
+  const t = report.tls;
+  const warn = certDays(thresholds);
+  if (warn === 0) { if (has('cert')) close.push('cert'); } // 경고를 끄면 열린 것도 닫는다
+  else if (t && t.daysLeft != null) {
+    if (t.daysLeft <= warn) {
+      if (!has('cert')) {
+        const who = [t.subject && `CN ${t.subject}`, t.selfSigned ? '자체 서명' : t.issuer && `발급 ${t.issuer}`].filter(Boolean).join(' · ');
+        open.push({ kind: 'cert', value: t.daysLeft, threshold: warn, detail: `${t.daysLeft < 0 ? '만료됨' : '만료'} ${ymd(t.notAfter)}${who ? ` · ${who}` : ''}` });
+      } else update.push({ kind: 'cert', value: t.daysLeft }); // 남은 날수는 최신값으로(최댓값 아님)
+    } else if (has('cert')) close.push('cert');
+  }
   if (report.state === 'down') { if (!has('down')) open.push({ kind: 'down', value: null, threshold: null, detail: report.detail || '' }); }
   else if (report.state === 'up' && has('down')) close.push('down');
   if (has('stale')) close.push('stale');
@@ -54,6 +71,7 @@ export function hardwareDetail(hw) {
 
 export function falseKinds(report, thresholds) {
   const out = [];
+  if (report.tls?.daysLeft != null && (certDays(thresholds) === 0 || report.tls.daysLeft > certDays(thresholds))) out.push('cert');
   if (report.state === 'up') out.push('down');
   if (report.hardware?.health === 'ok') out.push('hardware');
   for (const m of COND_METRICS) {
@@ -81,6 +99,7 @@ export function applyEvents(db, corpId, items, devices, resolve, at) {
   const ins = db.prepare('INSERT INTO events (corp_id, device_id, kind, started_at, value, threshold, detail, muted) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
   const end = db.prepare('UPDATE events SET ended_at = ? WHERE id = ?');
   const upd = db.prepare('UPDATE events SET value = MAX(COALESCE(value, ?), ?) WHERE id = ?');
+  const updSet = db.prepare('UPDATE events SET value = ? WHERE id = ?');
   const pIns = db.prepare('INSERT INTO pending_conditions (device_id, kind, since, value) VALUES (?, ?, ?, ?)');
   const pUpd = db.prepare('UPDATE pending_conditions SET value = ? WHERE device_id = ? AND kind = ?');
   const pDel = db.prepare('DELETE FROM pending_conditions WHERE device_id = ? AND kind = ?');
@@ -100,7 +119,7 @@ export function applyEvents(db, corpId, items, devices, resolve, at) {
     for (const o of d.open) {
       let startedAt = at;
       let value = o.value;
-      if (forMs > 0) {
+      if (forMs > 0 && o.kind !== 'cert') {
         const key = `${deviceId}|${o.kind}`;
         const p = pending.get(key);
         if (!p) { pIns.run(deviceId, o.kind, at, o.value); pending.set(key, { since: at, value: o.value }); held += 1; continue; }
@@ -113,7 +132,8 @@ export function applyEvents(db, corpId, items, devices, resolve, at) {
       }
       const info = ins.run(corpId, deviceId, o.kind, startedAt, value, o.threshold, String(o.detail).slice(0, 200), isMuted ? 1 : 0);
       const eventId = Number(info.lastInsertRowid);
-      changes.push({ eventId, phase: 'open', muted: isMuted, incident: assignIncident(db, eventId, corpId, deviceId, at) });
+      // 인증서 만료는 장애 묶음(사건)에 넣지 않는다 — 몇 주씩 열려 있는 예고성 이벤트라 같은 시각 장애와 상관이 없다.
+      changes.push({ eventId, phase: 'open', muted: isMuted, incident: o.kind === 'cert' ? null : assignIncident(db, eventId, corpId, deviceId, at) });
       opened += 1;
     }
     for (const k of d.close) {
@@ -122,7 +142,10 @@ export function applyEvents(db, corpId, items, devices, resolve, at) {
       changes.push({ eventId: e.id, phase: 'close', muted: isMuted || !!e.muted, incidentClosed: closeIncidentIfDone(db, e.incident_id, at) });
       closed += 1;
     }
-    for (const u of d.update) upd.run(u.value, u.value, cur.get(u.kind).id);
+    for (const u of d.update) {
+      if (u.kind === 'cert') updSet.run(u.value, cur.get(u.kind).id);
+      else upd.run(u.value, u.value, cur.get(u.kind).id);
+    }
   }
   const queued = enqueueEvents(db, changes.filter((c) => !c.muted), at);
   return { opened, closed, held, queued, mutedChanges: changes.filter((c) => c.muted).length };
@@ -165,4 +188,4 @@ export function pruneEvents(db, at = Date.now()) {
     .run(at - EVENT_RETENTION_MS).changes;
 }
 
-export const KIND_LABEL = { down: '장애', stale: '보고 끊김', 'breach:cpu': 'CPU 임계 초과', 'breach:memory': '메모리 임계 초과', 'breach:disk': '디스크 임계 초과', 'breach:ready': 'CPU 준비율 임계 초과', 'breach:latency': '디스크 지연 임계 초과', hardware: '하드웨어 이상' };
+export const KIND_LABEL = { down: '장애', stale: '보고 끊김', 'breach:cpu': 'CPU 임계 초과', 'breach:memory': '메모리 임계 초과', 'breach:disk': '디스크 임계 초과', 'breach:ready': 'CPU 준비율 임계 초과', 'breach:latency': '디스크 지연 임계 초과', hardware: '하드웨어 이상', cert: '인증서 만료 임박' };

@@ -19,6 +19,7 @@ import { policiesForCorp } from '../policy/store.js';
 import { audit } from '../audit.js';
 import { now, tx } from '../db.js';
 import { parseCsv, toCsv, unescapeFormula } from '../csv.js';
+import { tlsOut } from '../cert/tls.js';
 import { normalizeTags, tagsToCol, colToTags, parseTagFilter, matchTags, tagKey } from '../tags.js';
 import {
   wrap, bad, notFound, forbidden, conflict, reqStr, optStr, oneOf, intId, mapUnique, HttpError,
@@ -245,7 +246,7 @@ export function corpsRouter(db) {
     ).all(c.id, d.name);
     res.json({
       ...out, datacenter: dcOut(dc), violations: evaluateDevice(out, policies), live: st, health: deviceHealth(st, monitoring, t),
-      monitoring, muted: mutedMap(db, c.id, t).get(d.id) || null, hardware: hardwareOf(d.id), insights: deviceInsights(db, d.id), history, events: deviceEvents(db, d.id), canManage: canManageDevices(req.user, c.id),
+      monitoring, muted: mutedMap(db, c.id, t).get(d.id) || null, hardware: hardwareOf(d.id), tls: tlsOut(db.prepare('SELECT * FROM device_tls WHERE device_id = ?').get(d.id), t), insights: deviceInsights(db, d.id), history, events: deviceEvents(db, d.id), canManage: canManageDevices(req.user, c.id),
     });
   }));
 

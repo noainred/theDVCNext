@@ -3,7 +3,7 @@ import { get, post, patch, del, fmtTime, label } from '../api.js';
 import Table from '../components/Table.jsx';
 import { ErrorBox, Card, Field } from '../components/ui.jsx';
 
-const KINDS = [['down', '장애'], ['stale', '보고 끊김'], ['breach:cpu', 'CPU 임계 초과'], ['breach:memory', '메모리 임계 초과'], ['breach:disk', '디스크 임계 초과'], ['breach:ready', 'CPU 준비율 임계 초과'], ['breach:latency', '디스크 지연 임계 초과'], ['hardware', '하드웨어 이상']];
+const KINDS = [['down', '장애'], ['stale', '보고 끊김'], ['breach:cpu', 'CPU 임계 초과'], ['breach:memory', '메모리 임계 초과'], ['breach:disk', '디스크 임계 초과'], ['breach:ready', 'CPU 준비율 임계 초과'], ['breach:latency', '디스크 지연 임계 초과'], ['hardware', '하드웨어 이상'], ['cert', '인증서 만료 임박']];
 const TYPES = ['vcenter', 'esxi_host', 'server', 'storage', 'network', 'san_switch', 'other'];
 const EMPTY = { kind: 'down', deviceType: '', tagFilter: '', title: '', steps: '' };
 

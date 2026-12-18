@@ -35,6 +35,16 @@ export const LABEL = {
   active: '운영', maintenance: '점검', retired: '폐기', inactive: '비활성',
 };
 export const label = (k) => LABEL[k] || k;
+/** 이벤트 값의 단위 — 서버 notify.valueUnit 과 같다. */
+export const valueUnit = (kind) => (kind === 'breach:latency' ? 'ms' : kind === 'cert' ? '일' : '%');
+/** 이벤트 값 표기 — 인증서는 '남은 N일 / 경고 M일'. */
+export function eventValueText(e) {
+  if (e.value == null) return '—';
+  const u = valueUnit(e.kind);
+  const v = Math.round(e.value * 10) / 10;
+  if (e.kind === 'cert') return v < 0 ? `${-v}일 지남` : `${v}일 남음${e.threshold != null ? ` / 경고 ${e.threshold}일` : ''}`;
+  return `${v}${u}${e.threshold != null ? ` / ${e.threshold}${u}` : ''}`;
+}
 export const fmtTime = (ms) => (ms ? new Date(ms).toLocaleString('ko-KR') : '—');
 
 const ACTIONS = {

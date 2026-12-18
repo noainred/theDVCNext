@@ -3,7 +3,7 @@
 // 정책 종류(type)
 //   naming          : rules = { pattern: '^KR-[A-Z0-9-]+$', deviceTypes?: [...] }  장비 이름 규칙
 //   required_fields : rules = { fields: ['serial','model',...], tagKeys?: ['env',...], deviceTypes?: [...] } 필수 입력 항목·필수 태그 키
-//   monitoring      : rules = { pollIntervalSec, thresholds: { cpu, memory, disk, ready(%), latency(ms) }, forMinutes?, tagFilter? }  법인에 배포하는 감시 설정
+//   monitoring      : rules = { pollIntervalSec, thresholds: { cpu, memory, disk, ready(%), latency(ms), certDays(일) }, forMinutes?, tagFilter? }  법인에 배포하는 감시 설정
 //                     forMinutes: 조건이 그만큼 이어져야 이벤트를 연다(깜빡임 억제). tagFilter: 그 태그 장비에만 적용(임계치·지속 시간만 — 주기는 법인 단위)
 //
 // enforcement
@@ -78,6 +78,12 @@ export function normalizeRules(type, rules) {
       const hi = k === 'latency' ? 100000 : 100;
       if (!Number.isFinite(v) || v <= 0 || v > hi) return { error: k === 'latency' ? '디스크 지연 임계치는 0 초과 100000 이하(ms)입니다.' : `임계치 ${k} 는 0 초과 100 이하(%)입니다.` };
       thresholds[k] = v;
+    }
+    // 인증서 만료 경고 날수 — 0~365 정수, 0 이면 인증서 이벤트를 열지 않는다(지정하지 않으면 30일).
+    if (th.certDays !== undefined && th.certDays !== null && th.certDays !== '') {
+      const v = Number(th.certDays);
+      if (!Number.isInteger(v) || v < 0 || v > 365) return { error: '인증서 만료 경고(certDays)는 0~365일 정수입니다(0 = 끔).' };
+      thresholds.certDays = v;
     }
     if (Object.keys(thresholds).length) out.thresholds = thresholds;
     if (out.pollIntervalSec === undefined && !out.thresholds && out.forMinutes === undefined) return { error: '수집 주기·임계치·지속 시간 중 하나 이상 지정하세요.' };

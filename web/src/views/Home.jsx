@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { get, fmtTime } from '../api.js';
 import Table from '../components/Table.jsx';
+import { CertSummary } from '../components/Certs.jsx';
 import { ErrorBox, Card, Stat } from '../components/ui.jsx';
 import { HealthBar, ago } from '../components/health.jsx';
 import EventsTable from '../components/EventsTable.jsx';
@@ -53,6 +54,7 @@ export default function Home({ me }) {
           <EventsTable rows={events} showCorp limit={20} canAck={(e) => me.memberships.some((m) => m.corpId === e.corpId && m.role !== 'corp_viewer')} onChange={load} />
         </Card>
       )}
+      <CertSummary />
       <Card title="인사이트 — 이상 탐지 · 용량 예측">
         <Insights url="/api/insights" showCorp />
       </Card>
