@@ -1,6 +1,7 @@
 // 중앙 정책 — central_admin 이 만들고 법인에 내린다. 조회는 중앙 역할 전체.
 // 정책을 고치면 version 이 올라가고, 법인은 새 버전을 다시 확인(ack)해야 한다.
 import express from 'express';
+import { previewMonitoring } from '../policy/preview.js';
 import { requireCentral, requireCentralAdmin } from '../auth/access.js';
 import { POLICY_TYPES, ENFORCEMENTS, normalizeRules } from '../policy/engine.js';
 import { listPolicies, getPolicy } from '../policy/store.js';
@@ -27,6 +28,16 @@ export function policiesRouter(db) {
   const r = express.Router();
 
   r.get('/', requireCentral, (_req, res) => res.json(listPolicies(db)));
+
+  /** 감시 정책 미리보기 — 발행 전, 이 설정이면 지금·지난 7일 얼마나 울리는지(policy/preview.js). 읽기만 하므로 중앙 조회자도. */
+  r.post('/preview', requireCentral, wrap((req, res) => {
+    const b = req.body || {};
+    const nr = normalizeRules('monitoring', b.rules);
+    if (nr.error) throw bad(nr.error);
+    const { targetAll, corpIds } = targetsInput(db, b);
+    const ids = targetAll ? db.prepare("SELECT id FROM corporations WHERE status = 'active'").all().map((c) => c.id) : corpIds;
+    res.json(previewMonitoring(db, nr.rules, ids));
+  }));
 
   r.post('/', requireCentralAdmin, wrap((req, res) => {
     const b = req.body || {};

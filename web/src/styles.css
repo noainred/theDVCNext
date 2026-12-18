@@ -232,3 +232,7 @@ a.badge-link { text-decoration: none; }
 .audit-filters > input { flex: 1 1 160px; min-width: 0; }
 .audit-filters select { max-width: 100%; }
 .audit-filters label { display: inline-flex; align-items: center; gap: 4px; }
+
+/* 감시 정책 미리보기 */
+.preview { margin-top: 14px; padding-top: 12px; border-top: 1px dashed #c4ccd6; min-width: 0; }
+.preview h4 { margin: 8px 0 4px; font-size: 13px; }

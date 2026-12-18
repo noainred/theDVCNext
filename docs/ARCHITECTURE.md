@@ -411,3 +411,9 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
   `action`(`device.` 처럼 점으로 끝나면 분류 전체) · `from`·`to`(epoch ms, to 미포함) · `before`(id 커서) · `limit`(≤500). 응답 `{ rows, nextBefore }`.
 - `…/audit/export.csv`: 같은 조건, 최신순 최대 5만 건(넘으면 `X-Truncated: 1`), 시각은 ISO UTC, 수식 주입 방지(`csvCell`).
 - 화면: 관리 › 감사 로그, 법인 › 감사 로그 모두 `components/AuditSearch.jsx`(기간은 브라우저 시간대의 날짜).
+
+## 감시 정책 미리보기
+
+- `POST /api/policies/preview`(중앙 역할, 읽기만) `{ rules, targetAll, targetCorpIds }` — 감시 정책을 내리기 전에 그 임계치·지속 시간·태그 범위로
+  **지금** 넘는 장비(오래된 보고 제외)와 **지난 7일** 울렸을 횟수(1시간 롤업 최댓값이 임계치 이상인 연속 구간, 지속 시간은 시간 단위 올림)를 돌려줍니다(`policy/preview.js`).
+  1시간 최댓값 기준이라 실제보다 많게 셀 수 있는 추정입니다. 운영 중지(retired) 장비는 뺍니다. 화면: 정책 양식(감시 설정)의 '미리보기' 버튼.
