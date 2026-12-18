@@ -184,3 +184,4 @@ a.badge-link { text-decoration: none; }
 .transfer-item { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid #eef2f6; }
 .transfer-item > div:first-child { min-width: 0; }
 .qr { display: block; margin: 8px 0; border: 1px solid #e3e8ef; border-radius: 6px; max-width: 100%; height: auto; }
+.ellipsis { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

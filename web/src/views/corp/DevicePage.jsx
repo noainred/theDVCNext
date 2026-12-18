@@ -15,6 +15,7 @@ import { SwitchCard } from '../../components/Network.jsx';
 import { DeviceConfig } from '../../components/Config.jsx';
 import { TransferBox } from '../../components/Transfer.jsx';
 import { AnomalyTable, ForecastTable } from '../../components/Insights.jsx';
+import { DeviceChecks } from '../../components/Checks.jsx';
 
 const METRICS = [['cpu', 'CPU'], ['memory', '메모리'], ['disk', '디스크']];
 
@@ -144,6 +145,7 @@ export default function DevicePage({ corpId, deviceId }) {
           <p className="muted" style={{ marginBottom: 0 }}>편차는 평소 값(같은 시각 지난 14일 중앙값)에서 벗어난 정도를 평소 흔들림(MAD 기반, 지표별 하한 있음)으로 나눈 값입니다. 4 이상이고 차이도 충분히 클 때만 이상으로 봅니다.</p>
         </Card>
       )}
+      <DeviceChecks corpId={corp.id} deviceId={d.id} />
       <StorageCard storage={d.storage} threshold={d.monitoring?.thresholds?.disk ?? null} />
       <SwitchCard network={d.network} />
       <Hardware hw={d.hardware} />

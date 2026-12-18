@@ -392,6 +392,43 @@ CREATE TABLE IF NOT EXISTS slo_states (
   since INTEGER NOT NULL,
   PRIMARY KEY (slo_id, corp_id)
 );
+CREATE TABLE IF NOT EXISTS http_checks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  url TEXT NOT NULL,
+  expect_status TEXT NOT NULL DEFAULT '200-399',
+  keyword TEXT NOT NULL DEFAULT '',
+  timeout_ms INTEGER NOT NULL DEFAULT 10000,
+  tls_verify INTEGER NOT NULL DEFAULT 1,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  updated_by TEXT NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL,
+  UNIQUE (device_id, name)
+);
+CREATE TABLE IF NOT EXISTS check_status (
+  check_id INTEGER PRIMARY KEY REFERENCES http_checks(id) ON DELETE CASCADE,
+  device_id INTEGER NOT NULL,
+  ok INTEGER NOT NULL,
+  status INTEGER,
+  ms INTEGER,
+  error TEXT NOT NULL DEFAULT '',
+  reason TEXT NOT NULL DEFAULT '',
+  observed_at INTEGER NOT NULL,
+  since INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_check_status_device ON check_status(device_id);
+CREATE TABLE IF NOT EXISTS check_hourly (
+  check_id INTEGER NOT NULL REFERENCES http_checks(id) ON DELETE CASCADE,
+  hour INTEGER NOT NULL,
+  ok_n INTEGER NOT NULL DEFAULT 0,
+  fail_n INTEGER NOT NULL DEFAULT 0,
+  ms_sum REAL NOT NULL DEFAULT 0,
+  ms_n INTEGER NOT NULL DEFAULT 0,
+  ms_max REAL,
+  PRIMARY KEY (check_id, hour)
+);
+CREATE INDEX IF NOT EXISTS idx_check_hourly_hour ON check_hourly(hour);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL,

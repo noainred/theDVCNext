@@ -16,6 +16,7 @@ import { sanitizeInventory, configWriter } from '../inventory/inventory.js';
 import { wrap, bad, HttpError } from '../validate.js';
 import { sanitizeStorage } from '../storage/storage.js';
 import { sanitizeNetwork } from '../network/network.js';
+import { checksForEdge, sanitizeCheckResults, applyCheckResults } from '../checks/checks.js';
 
 export const MAX_REPORT_DEVICES = 20000;
 const HW_HEALTH = new Set(['ok', 'warning', 'critical']);
@@ -136,6 +137,7 @@ export function agentApiRouter(db) {
       devices,
       monitoring: effectiveMonitoring(policies),
       policies: policies.filter((p) => p.enabled).map((p) => ({ id: p.id, name: p.name, type: p.type, version: p.version })),
+      checks: checksForEdge(db, c.id),
       serverTime: now(),
     });
   });
@@ -183,7 +185,19 @@ export function agentApiRouter(db) {
     const addRollup = rollupWriter(db);
     const writeConfig = configWriter(db, c.id);
     let rolled = 0;
+    // 서비스 점검 — 이 법인의 사용 중인 점검 id 만 받는다. 판정은 중앙(judge).
+    const checkRows = db.prepare(`SELECT c.* FROM http_checks c JOIN devices d ON d.id = c.device_id WHERE d.corp_id = ? AND c.enabled = 1`).all(c.id);
+    const checkResults = sanitizeCheckResults(req.body.checks, new Map(checkRows.map((x) => [x.id, x])));
+    const hasChecks = new Set(checkRows.map((x) => x.device_id));
+    const checkSummary = { reported: checkResults.length, failing: checkResults.filter((x) => !x.ok).length };
     tx(db, () => {
+      const byDevice = applyCheckResults(db, checkResults, rep.observedAt);
+      for (const [name, s] of rep.items) {
+        const id = ids.get(name);
+        // 결과가 온 장비는 그 결과로, 점검이 하나도 없는 장비는 '실패 없음' 으로(지운 점검의 이벤트를 닫는다). 결과가 안 온 장비는 판단하지 않는다.
+        if (byDevice.has(id)) s.checks = byDevice.get(id);
+        else if (!hasChecks.has(id)) s.checks = { total: 0, failing: [] };
+      }
       for (const [name, s] of rep.items) {
         const id = ids.get(name);
         const changed = up.run(id, c.id, s.state, s.cpu, s.memory, s.disk, s.detail, rep.observedAt, receivedAt, req.agent.id, s.perf ? JSON.stringify(s.perf) : null).changes;
@@ -199,7 +213,7 @@ export function agentApiRouter(db) {
       }
       ev = applyEvents(db, c.id, rep.items, devices, resolve, rep.observedAt);
     });
-    const summary = { accepted: rep.items.size, ...counts, sampled: rolled, eventsOpened: ev.opened, eventsClosed: ev.closed, eventsPending: ev.held, configChanges: writeConfig.count(), unknownNames: rep.unknownNames, invalid: rep.invalid, observedAt: rep.observedAt };
+    const summary = { accepted: rep.items.size, ...counts, sampled: rolled, eventsOpened: ev.opened, eventsClosed: ev.closed, eventsPending: ev.held, checks: checkSummary, configChanges: writeConfig.count(), unknownNames: rep.unknownNames, invalid: rep.invalid, observedAt: rep.observedAt };
     db.prepare('UPDATE edge_agents SET last_report_at = ?, last_summary = ? WHERE id = ?').run(receivedAt, JSON.stringify(summary), req.agent.id);
     // 0건이어도 요약을 남긴다(무음 실패 금지 — 화면에서 '보고는 왔지만 맞는 장비가 없음' 을 볼 수 있게).
     if (!rep.items.size) console.warn(`[agent] ${c.code}/${req.agent.name}: 보고 0건 (모르는 이름 ${rep.unknownNames}, 형식 오류 ${rep.invalid})`);

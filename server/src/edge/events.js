@@ -7,6 +7,8 @@
 //                  점검 결과가 없거나 오류(TLS 아님·응답 없음)면 그대로 둔다. 인증서는 깜빡이지 않으므로 지속 시간을 적용하지 않는다.
 //   port         : 스위치 err-disabled 포트가 1개 이상 → 열림(값 = 포트 수, 최신값), 0 이면 닫힘. 포트 정보가 없으면 그대로.
 //   port_errors  : 스위치 포트 오류 증가분(직전 수집 이후)이 portErrors 이상 → 열림, 미만 → 닫힘. 임계치가 없으면 끔. 증가분을 모르면 그대로.
+//   check        : 서비스 점검(HTTP) 중 하나라도 실패 → 열림(값 = 실패 수, 최신값, 내용 = 점검 이름: 이유), 결과가 온 점검이 모두 성공이거나 점검이 없으면 닫힘.
+//                  이번 보고에 점검 결과가 없으면 그대로(엣지가 못 본 것은 판단하지 않는다).
 //   stale        : 보고가 '수집 주기 × 3' 넘게 없으면 주기 점검(sweepStale)이 연다. 다음 보고가 오면 닫힌다.
 // '판단할 수 없음' 은 열지도 닫지도 않는다 — 못 읽은 값을 정상으로도 장애로도 세지 않는다.
 //
@@ -60,6 +62,13 @@ export function diffConditions(report, thresholds, openKinds) {
       else update.push({ kind: 'port_errors', value: net.errorsDelta });
     } else if (has('port_errors')) close.push('port_errors');
   }
+  const ck = report.checks;
+  if (ck) {
+    if (ck.failing.length) {
+      if (!has('check')) open.push({ kind: 'check', value: ck.failing.length, threshold: null, detail: ck.failing.slice(0, 4).map((f) => `${f.name}: ${f.reason}`).join(' · ') + (ck.failing.length > 4 ? ` 외 ${ck.failing.length - 4}` : '') });
+      else update.push({ kind: 'check', value: ck.failing.length });
+    } else if (has('check')) close.push('check');
+  }
   if (report.state === 'down') { if (!has('down')) open.push({ kind: 'down', value: null, threshold: null, detail: report.detail || '' }); }
   else if (report.state === 'up' && has('down')) close.push('down');
   if (has('stale')) close.push('stale');
@@ -92,6 +101,7 @@ export function falseKinds(report, thresholds) {
   if (report.tls?.daysLeft != null && (certDays(thresholds) === 0 || report.tls.daysLeft > certDays(thresholds))) out.push('cert');
   if (report.state === 'up') out.push('down');
   if (report.network?.ports?.errDisabled === 0) out.push('port');
+  if (report.checks && !report.checks.failing.length) out.push('check');
   if (thresholds?.portErrors == null || (report.network?.errorsDelta != null && report.network.errorsDelta < thresholds.portErrors)) out.push('port_errors');
   if (report.hardware?.health === 'ok') out.push('hardware');
   for (const m of COND_METRICS) {
@@ -163,7 +173,7 @@ export function applyEvents(db, corpId, items, devices, resolve, at) {
       closed += 1;
     }
     for (const u of d.update) {
-      if (u.kind === 'cert' || u.kind === 'port') updSet.run(u.value, cur.get(u.kind).id);
+      if (u.kind === 'cert' || u.kind === 'port' || u.kind === 'check') updSet.run(u.value, cur.get(u.kind).id);
       else upd.run(u.value, u.value, cur.get(u.kind).id);
     }
   }
@@ -208,4 +218,4 @@ export function pruneEvents(db, at = Date.now()) {
     .run(at - EVENT_RETENTION_MS).changes;
 }
 
-export const KIND_LABEL = { down: '장애', stale: '보고 끊김', 'breach:cpu': 'CPU 임계 초과', 'breach:memory': '메모리 임계 초과', 'breach:disk': '디스크 임계 초과', 'breach:ready': 'CPU 준비율 임계 초과', 'breach:latency': '디스크 지연 임계 초과', hardware: '하드웨어 이상', cert: '인증서 만료 임박', port: '스위치 포트 err-disabled', port_errors: '스위치 포트 오류 증가' };
+export const KIND_LABEL = { down: '장애', stale: '보고 끊김', 'breach:cpu': 'CPU 임계 초과', 'breach:memory': '메모리 임계 초과', 'breach:disk': '디스크 임계 초과', 'breach:ready': 'CPU 준비율 임계 초과', 'breach:latency': '디스크 지연 임계 초과', hardware: '하드웨어 이상', cert: '인증서 만료 임박', port: '스위치 포트 err-disabled', port_errors: '스위치 포트 오류 증가', check: '서비스 점검 실패' };

@@ -13,6 +13,7 @@ import { CorpConfig } from '../../components/Config.jsx';
 import { SloCard } from '../SloPage.jsx';
 import { CorpStorage } from '../../components/Storage.jsx';
 import { CorpNetwork } from '../../components/Network.jsx';
+import { CorpChecks } from '../../components/Checks.jsx';
 import { CorpTransfers } from '../../components/Transfer.jsx';
 import EventsTable from '../../components/EventsTable.jsx';
 import { CorpMetrics } from '../../components/MetricsPanel.jsx';
@@ -145,6 +146,7 @@ function CorpOverview({ corp }) {
       <SloCard corpId={corp.id} />
       <CorpStorage corp={corp} />
       <CorpNetwork corp={corp} />
+      <CorpChecks corp={corp} />
       <Card title="인사이트 — 이상 탐지 · 용량 예측">
         <Insights url={`/api/corps/${corp.id}/insights`} />
       </Card>

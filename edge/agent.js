@@ -9,13 +9,14 @@
 //        데이터는 보내지 않는다. 장비마다 TLS_CHECK_HOURS(기본 6)시간에 한 번만 하고, 그 회차 보고에만 tls 를 싣는다. TLS_CHECK=0 이면 끔.
 //   2-3) STORAGE_FILE 이 있으면 스토리지(Dell Unity · PowerStore)에 REST 로 용량·상태·버전·미해결 경보를 읽는다(용량은 disk 사용률로도 싣는다).
 //   2-4) NETWORK_FILE 이 있으면 스위치(Arista eAPI · Cisco NX-API)에서 포트 상태·오류 증가분·환경(팬·전원·온도)·버전을 읽는다.
+//   2-5) 서비스 점검(HTTP): 중앙 설정의 checks(장비에 붙은 URL 점검)를 GET 으로 돌려 응답 코드·시간·키워드 포함 여부를 보고한다(판정은 중앙).
 //   3) METRICS_FILE(JSON — { "장비이름": { "cpu": 41, "memory": 63, "disk": 70 } })이 있으면 지표를 붙인다.
 //      vCenter·스토리지 등 다른 수집기의 결과를 이 파일로 넘기면 된다. 못 읽은 지표는 null 로 보낸다(0 이 아니다).
 //   4) POST /api/agent/v1/report 로 보내고, 감시 설정의 수집 주기만큼 쉰 뒤 반복한다.
 //
 // 장비 데이터는 법인 밖으로 나가지 않고, 중앙에는 상태 요약만 간다. 의존성 없음(Node 22 내장 모듈만).
 //
-// 환경 변수: TLS_CHECK(0=끔) · TLS_CHECK_HOURS(기본 6) · TLS_TIMEOUT_MS(기본 5000) · VCENTERS_FILE · REDFISH_FILE · RF_DEADLINE_MS · STORAGE_FILE · ST_DEADLINE_MS · NETWORK_FILE · NET_DEADLINE_MS · CENTRAL_URL(필수, https 권장) · AGENT_TOKEN(필수, 중앙에서 발급한 dvce_…) · METRICS_FILE · PROBE_PORT(기본 443)
+// 환경 변수: HTTP_CHECK(0=끔) · HTTP_CHECK_CONCURRENCY(기본 16) · TLS_CHECK(0=끔) · TLS_CHECK_HOURS(기본 6) · TLS_TIMEOUT_MS(기본 5000) · VCENTERS_FILE · REDFISH_FILE · RF_DEADLINE_MS · STORAGE_FILE · ST_DEADLINE_MS · NETWORK_FILE · NET_DEADLINE_MS · CENTRAL_URL(필수, https 권장) · AGENT_TOKEN(필수, 중앙에서 발급한 dvce_…) · METRICS_FILE · PROBE_PORT(기본 443)
 //           PROBE_TIMEOUT_MS(기본 3000) · PROBE_CONCURRENCY(기본 32) · ONCE=1(한 번만 돌고 끝)
 import net from 'node:net';
 import tls from 'node:tls';
@@ -24,6 +25,7 @@ import { collectVcenter } from './vcenter.js';
 import { collectRedfish } from './redfish.js';
 import { collectStorage } from './storage.js';
 import { collectSwitch, errorDeltas } from './network.js';
+import { runChecks } from './httpcheck.js';
 
 export const VERSION = '0.1.0';
 
@@ -374,7 +376,9 @@ export async function runOnce(env = process.env) {
     });
     for (const d of devices) if (tlsResults[d.name]) d.tls = tlsResults[d.name];
   }
-  const summary = await call(base, token, 'POST', '/api/agent/v1/report', { collectedAt: Date.now(), devices });
+  const checks = Array.isArray(config.checks) && config.checks.length && env.HTTP_CHECK !== '0'
+    ? await runChecks(config.checks, { concurrency: Number(env.HTTP_CHECK_CONCURRENCY) || 16 }) : undefined;
+  const summary = await call(base, token, 'POST', '/api/agent/v1/report', { collectedAt: Date.now(), devices, ...(checks ? { checks } : {}) });
   console.log(`[edge] ${config.corp.code}: 장비 ${devices.length}대 보고 — 반영 ${summary.accepted} · up ${summary.up} · down ${summary.down} · unknown ${summary.unknown}`);
   return { config, summary };
 }
