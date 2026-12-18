@@ -99,7 +99,7 @@ test('중앙 — 받기·통째 바꾸기·전원 바뀐 시각·범위·필터�
       .then(async (r) => ({ status: r.status, body: await r.json() }));
     const now = Date.now();
     const vms = [
-      { key: 'u-1', name: 'web-01', power: 'on', host: 'kr-esx-01', cpu: 2, memMb: 4096, ip: '10.1.0.11', guestOs: 'Ubuntu Linux (64-bit)', tools: 'guestToolsRunning', toolsVersion: 'guestToolsCurrent', status: 'green', snapshots: 1, oldestSnapshotAt: now - 10 * DAY },
+      { key: 'u-1', name: 'web-01', power: 'on', host: 'kr-esx-01', cpu: 2, memMb: 4096, ip: '10.1.0.11', guestOs: 'Ubuntu Linux (64-bit)', tools: 'guestToolsRunning', toolsVersion: 'guestToolsCurrent', status: 'green', snapshots: 1, oldestSnapshotAt: now - 10 * DAY, cpuPct: 42.5, memPct: 61 },
       { key: 'u-2', name: 'web-02', power: 'on', host: 'kr-esx-01', tools: 'guestToolsNotRunning', toolsVersion: 'guestToolsNeedUpgrade', status: 'yellow' },
       { key: 'u-3', name: 'old-db', power: 'off', host: 'unknown-host' },
     ];
@@ -118,6 +118,14 @@ test('중앙 — 받기·통째 바꾸기·전원 바뀐 시각·범위·필터�
     assert.deepEqual(by['web-02'].flags, ['tools', 'toolsOld', 'alarm']);
     assert.deepEqual([d.summary.total, d.summary.on, d.summary.off, d.summary.snapshot, d.summary.tools, d.summary.offLong], [3, 2, 1, 1, 1, 0]);
     assert.equal(d.sync[0].count, 3); assert.equal(d.sync[0].stale, false);
+    // 사용률 — 켜진 VM 의 마지막 표본만, 못 읽으면 null(0 아님)
+    assert.deepEqual([by['web-01'].cpuPct, by['web-01'].memPct, by['web-02'].cpuPct, by['old-db'].cpuPct], [42.5, 61, null, null]);
+    // 서비스 — 소속 규칙으로 나눈 서비스(없으면 null)
+    assert.equal(by['web-01'].service, null);
+    const svcId = (await t.call(tok.krop, 'POST', '/api/services', { corpId: kr.id, name: 'WEB', vmPatterns: ['web-*'] })).body.id;
+    d = (await t.call(tok.krview, 'GET', '/api/vms')).body;
+    const by2 = Object.fromEntries(d.rows.map((v) => [v.name, v]));
+    assert.deepEqual([by2['web-01'].service, by2['web-02'].service, by2['old-db'].service], [{ id: svcId, name: 'WEB' }, { id: svcId, name: 'WEB' }, null]);
 
     // 범위 — 다른 법인 사용자는 이 법인 VM 을 못 본다(법인 지정 시 404), 중앙은 본다.
     assert.equal((await t.call(tok.usadmin, 'GET', '/api/vms')).body.total, 0);
