@@ -348,6 +348,8 @@ button.chip.on { background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; }
 .cmp-side { flex: 1 1 300px; min-width: 0; }
 .cmp-side h3 { margin: 0; font-size: 16px; overflow-wrap: anywhere; }
 .cmp-side-h { display: flex; align-items: center; gap: 8px; }
+.cmp-side-h h3 { min-width: 0; }
+.cmp-side-h > .link-btn { white-space: nowrap; flex-shrink: 0; }
 .cmp-vcs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; align-items: stretch; }
 .cmp-vc { text-align: left; display: flex; flex-direction: column; gap: 2px; border-radius: 8px; padding: 7px 12px; max-width: 100%; }
 .cmp-vc b { overflow-wrap: anywhere; } .cmp-vc .small { color: #6b7280; }
@@ -539,6 +541,7 @@ a.badge { text-decoration: none; } a.badge:hover { filter: brightness(.95); }
 .cmp-host.out { border-color: #fda29b; background: repeating-linear-gradient(135deg, #fff, #fff 6px, #fef3f2 6px, #fef3f2 12px); }
 .cmp-host.out .cmp-sq-row { opacity: 0.45; }
 .wi { border-color: #fda29b; }
+.trendp { border-color: #b2ccff; }
 .wi-kpi { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
 .wi-kpi b { font-size: 22px; }
 .wi-cl { border-top: 1px solid #f2f4f7; padding: 8px 0 4px; display: grid; gap: 4px; }
@@ -552,6 +555,10 @@ a.badge { text-decoration: none; } a.badge:hover { filter: brightness(.95); }
 .wi-h4 { margin: 10px 0 6px; font-size: 13px; }
 .cmp-bal-btn { cursor: pointer; border: 1px solid #fec84b; font: inherit; font-size: 12px; }
 .cmp-bal-btn:hover, .cmp-bal-btn.on { background: #fef0c7; border-color: #f79009; }
+.cmp-trend-btn { cursor: pointer; border: 1px solid #d0d5dd; font: inherit; font-size: 12px; }
+.cmp-trend-btn.warn { border-color: #fec84b; }
+.cmp-trend-btn.bad { border-color: #fda29b; }
+.cmp-trend-btn:hover, .cmp-trend-btn.on { border-color: currentColor; }
 .bal { border-color: #fec84b; }
 .bal .wi-bar + .wi-bar { margin-top: 4px; }
 .wi-svc { display: flex; align-items: baseline; gap: 6px 8px; flex-wrap: wrap; padding: 3px 0; }

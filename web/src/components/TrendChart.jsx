@@ -77,7 +77,7 @@ function nearest(points, key, i, gap) {
 // 겹쳐 보이는 표시 — 이벤트는 위쪽 띠(발생~복구) + 발생 세로선, 구성 변경·조치 기록은 세로 점선. 색만으로 구분하지 않게 모양도 다르다.
 export const MARK_COLOR = { event: '#d92d20', muted: '#98a2b3', config: '#7a5af8', note: '#475467' };
 
-export default function TrendChart({ title, points, valueKey, maxKey, threshold, unit = '%', yMax = 100, resolutionSec, hover, onHover, summary, gap = 1, loKey, hiKey, marks = [], valueLabel = '평균' }) {
+export default function TrendChart({ title, points, valueKey, maxKey, threshold, unit = '%', yMax = 100, resolutionSec, hover, onHover, summary, gap = 1, loKey, hiKey, marks = [], valueLabel = '평균', projKey = null }) {
   const [ref, w] = useWidth();
   const n = points.length;
   const iw = Math.max(w - PAD.l - PAD.r, 10);
@@ -88,9 +88,11 @@ export default function TrendChart({ title, points, valueKey, maxKey, threshold,
   const bands = maxKey ? band(points, valueKey, maxKey, x, y, gap) : [];
   // 평소 범위(같은 시각 지난 14일 중앙값 ± 4·MAD) — 회색 띠. 칸마다 있으므로 끊김 없이 잇는다.
   const usual = loKey ? band(points, loKey, hiKey, x, y, n) : [];
+  // 추정선(projKey) — 점선. 실제 값과 같은 축, 오늘 점에서 이어진다.
+  const proj = projKey ? segments(points, projKey, x, y, n) : null;
   const hasData = points.some((p) => p[valueKey] !== null && p[valueKey] !== undefined);
   const ticks = n ? [0, Math.round((n - 1) / 3), Math.round(((n - 1) * 2) / 3), n - 1] : [];
-  const hi = hover !== null && hover !== undefined && hover < n ? nearest(points, valueKey, hover, gap) : null;
+  const hi = hover !== null && hover !== undefined && hover < n ? (projKey && points[hover]?.[projKey] != null && points[hover]?.[valueKey] == null ? hover : nearest(points, valueKey, hover, gap)) : null;
   const hp = hi === null ? null : points[hi];
 
   const onMove = (e) => {
@@ -104,7 +106,7 @@ export default function TrendChart({ title, points, valueKey, maxKey, threshold,
     <div className="trend">
       <div className="trend-h">
         <span className="trend-t">{title}</span>
-        <span className="trend-v">{hp ? <>{resolutionSec >= 86400 ? fmtTick(hp.t, resolutionSec) : fmtFull(hp.t)} · {valueLabel} <b>{fmtVal(hp[valueKey], unit)}</b>{maxKey && <> · 최대 {fmtVal(hp[maxKey], unit)}</>}{loKey && hp[loKey] !== null && <> · 평소 {hp[loKey]}~{hp[hiKey]}{unit}</>}</> : summary}</span>
+        <span className="trend-v">{hp ? <>{resolutionSec >= 86400 ? fmtTick(hp.t, resolutionSec) : fmtFull(hp.t)} · {projKey && hp[valueKey] == null && hp[projKey] != null ? <>추정 <b>{fmtVal(hp[projKey], unit)}</b></> : <>{valueLabel} <b>{fmtVal(hp[valueKey], unit)}</b></>}{maxKey && <> · 최대 {fmtVal(hp[maxKey], unit)}</>}{loKey && hp[loKey] !== null && <> · 평소 {hp[loKey]}~{hp[hiKey]}{unit}</>}</> : summary}</span>
       </div>
       <div ref={ref} className="trend-plot">
         {w > 0 && (
@@ -140,12 +142,13 @@ export default function TrendChart({ title, points, valueKey, maxKey, threshold,
               }
               return <line key={`m${k}`} x1={xs} x2={xs} y1={PAD.t} y2={PAD.t + ih} stroke={color} strokeDasharray={m.type === 'config' ? '4 3' : '1 3'} opacity="0.7" pointerEvents="none" />;
             })}
+            {proj && proj.paths.map((d, i) => <path key={`p${i}`} d={d} fill="none" stroke={SERIES} strokeWidth="2" strokeDasharray="5 4" opacity="0.55" />)}
             {line.paths.map((d, i) => <path key={i} d={d} fill="none" stroke={SERIES} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />)}
             {line.dots.map(([cx, cy], i) => <circle key={`d${i}`} cx={cx} cy={cy} r="3" fill={SERIES} />)}
             {hp && (
               <g pointerEvents="none">
                 <line x1={x(hi)} x2={x(hi)} y1={PAD.t} y2={PAD.t + ih} stroke="#98a2b3" />
-                {hp[valueKey] !== null && <circle cx={x(hi)} cy={y(hp[valueKey])} r="4" fill={SERIES} stroke="#fff" strokeWidth="2" />}
+                {hp[valueKey] !== null && hp[valueKey] !== undefined && <circle cx={x(hi)} cy={y(hp[valueKey])} r="4" fill={SERIES} stroke="#fff" strokeWidth="2" />}
               </g>
             )}
             {!hasData && <text x={PAD.l + iw / 2} y={PAD.t + ih / 2} textAnchor="middle" className="trend-empty">이 기간에 받은 값이 없습니다</text>}

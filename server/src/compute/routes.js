@@ -9,6 +9,7 @@ import { whatIf, MAX_WHATIF_HOSTS } from './whatif.js';
 import { vmDetail } from './vm.js';
 import { serverDetail } from './server.js';
 import { balancePlan } from './rebalance.js';
+import { clusterTrend, TREND_DAYS } from '../cluster/forecast.js';
 
 /** ?corpId= 가 있으면 그 법인 하나(범위 밖 404), 없으면 볼 수 있는 법인 전부. */
 export function scopeCorps(db, user, corpIdRaw) {
@@ -54,6 +55,17 @@ export function computeRouter(db) {
     const plan = balancePlan(db, vc, key, metric);
     if (!plan) throw notFound('cluster');
     res.json(plan);
+  }));
+  // 클러스터 N+1 추이(하루 최고값) + 여유가 바닥나는 날 추정선 — ?cluster=&days=30|90
+  r.get('/compute/vcenters/:id/cluster-trend', wrap((req, res) => {
+    const vc = vcenterOr404(req);
+    const key = String(req.query.cluster || '');
+    if (!key || key.length > 80) throw bad('cluster 에 클러스터 key 를 주세요.');
+    const days = req.query.days === undefined || req.query.days === '' ? 30 : Number(req.query.days);
+    if (!TREND_DAYS.includes(days)) throw bad(`days 는 ${TREND_DAYS.join(', ')} 중 하나입니다.`);
+    const d = clusterTrend(db, vc.id, key, days);
+    if (!d) throw notFound('cluster');
+    res.json(d);
   }));
   // VM 한 대 — 키는 vCenter 의 VM moref(예 vm-123). 없으면 404.
   r.get('/compute/vcenters/:id/vms/:key', wrap((req, res) => {

@@ -9,6 +9,7 @@ import VmChangesView, { ChangeList } from '../components/VmChanges.jsx';
 import { VmUsage } from '../components/Rightsize.jsx';
 import { runway } from '../components/Clusters.jsx';
 import { DeviceMetrics } from '../components/MetricsPanel.jsx';
+import TrendChart from '../components/TrendChart.jsx';
 
 // 컴퓨팅 — 서비스 · vCenter · 클러스터 · 호스트 · VM 과 물리 서버를 한 메뉴에서. 탭: 서비스 · 가상화 · 물리 서버 · VM.
 // 가상화는 vCenter 를 고르면 클러스터 → 호스트 → VM 칸(한 칸 = VM 한 대)이 펼쳐진다. 물리 서버는 데이터센터별 칸에 하드웨어 다섯 부분.
@@ -114,12 +115,17 @@ function Bar({ label, v, warnAt = 85 }) {
 }
 
 const BAL_METRIC = { cpu: 'CPU', mem: '메모리' };
-function ClusterChips({ c, onBalance, balanceOn }) {
+function ClusterChips({ c, onBalance, balanceOn, onTrend, trendOn }) {
   if (c.key === null) return <span className="muted small">vCenter 클러스터 목록에 없는 호스트에 놓인 VM</span>;
   const bal = c.balance?.imbalanced ? c.balance[c.balance.metric] : null;
+  // 1대 장애 시 사용률·바닥나는 날 칩은 누르면 하루 최고값 추이(TrendPanel)를 연다 — 셋 다 같은 패널.
+  const trend = (tone, title, children) => (
+    <button type="button" className={`badge ${tone} cmp-trend-btn ${trendOn ? 'on' : ''}`} aria-pressed={trendOn} onClick={() => onTrend(trendOn ? null : c.key)}
+      title={`${title} — 누르면 하루 최고값 추이와 바닥나는 날(추정)을 봅니다`}>{children}</button>
+  );
   const n1 = c.memN1 === null || c.memN1 === undefined
     ? <span className="badge warn" title="일하는 호스트가 1대라 1대 장애 시를 계산할 수 없습니다">메모리 {pctText(c.memPct)} · 1대만 일함</span>
-    : <span className={`badge ${c.memN1 > 100 ? 'bad' : c.memN1 > 90 ? 'warn' : ''}`} title="일하는 호스트 메모리 사용량 합 ÷ 가장 큰 호스트를 뺀 용량(추정)">메모리 {pctText(c.memPct)} → 1대 장애 시 {pctText(c.memN1)}</span>;
+    : trend(c.memN1 > 100 ? 'bad' : c.memN1 > 90 ? 'warn' : '', '일하는 호스트 메모리 사용량 합 ÷ 가장 큰 호스트를 뺀 용량(추정)', <>메모리 {pctText(c.memPct)} → 1대 장애 시 {pctText(c.memN1)}</>);
   const oc = c.overcommit?.known && c.overcommit.vcpuRatio !== null
     ? <span className={`badge ${c.overcommit.high ? 'warn' : ''}`} title="켜진 VM vCPU 합 ÷ 일하는 호스트 물리 코어 합">vCPU {c.overcommit.vcpuRatio}:1{c.overcommit.vcpuRatioN1 !== null && ` → ${c.overcommit.vcpuRatioN1}:1`}</span> : null;
   return (
@@ -129,13 +135,10 @@ function ClusterChips({ c, onBalance, balanceOn }) {
       {c.drs === false && <span className="badge">DRS 꺼짐</span>}
       {n1}
       {c.cpuN1 !== null && c.cpuN1 !== undefined && c.cpuN1 > 90 && (c.memN1 === null || c.memN1 === undefined || c.cpuN1 > c.memN1) && (
-        <span className={`badge ${c.cpuN1 > 100 ? 'bad' : 'warn'}`} title="일하는 호스트 CPU 사용량 합 ÷ 가장 큰 호스트를 뺀 용량(추정)">CPU {pctText(c.cpuPct)} → 1대 장애 시 {pctText(c.cpuN1)}</span>
+        trend(c.cpuN1 > 100 ? 'bad' : 'warn', '일하는 호스트 CPU 사용량 합 ÷ 가장 큰 호스트를 뺀 용량(추정)', <>CPU {pctText(c.cpuPct)} → 1대 장애 시 {pctText(c.cpuN1)}</>)
       )}
-      {c.forecast && (
-        <span className={`badge ${c.forecast.daysToFull <= 30 ? 'warn' : ''}`} title={`최근 30일 하루 최고값의 직선(꾸준히 늘 때만) — 지금 ${c.forecast.current}%, 하루 +${c.forecast.slopePerDay}%p. 계단식 변화(이관·정리)는 맞추지 못합니다.`}>
-          1대 장애 시 {c.forecast.resource === 'cpu' ? 'CPU' : '메모리'} 100%까지 약 {runway(c.forecast.daysToFull)}
-        </span>
-      )}
+      {c.forecast && trend(c.forecast.daysToFull <= 30 ? 'warn' : '', `최근 30일 하루 최고값의 직선(꾸준히 늘 때만) — 지금 ${c.forecast.current}%, 하루 +${c.forecast.slopePerDay}%p. 계단식 변화(이관·정리)는 맞추지 못합니다`,
+        <>1대 장애 시 {BAL_METRIC[c.forecast.resource]} 100%까지 약 {runway(c.forecast.daysToFull)}</>)}
       {oc}
       {bal && (
         <button type="button" className={`badge warn cmp-bal-btn ${balanceOn ? 'on' : ''}`} aria-pressed={balanceOn} onClick={() => onBalance(balanceOn ? null : c.key)}
@@ -279,6 +282,47 @@ function ShiftBar({ name, before, after, eligible }) {
   );
 }
 
+const TREND_SPAN = [30, 90];
+const lastOf = (points, k) => { for (let i = points.length - 1; i >= 0; i -= 1) if (points[i][k] !== null && points[i][k] !== undefined) return points[i][k]; return null; };
+/** 클러스터 1대 장애 시 사용률(N+1) 하루 최고값 추이 + 바닥나는 날 추정선(점선) — 서버 cluster/forecast.js clusterTrend. 축은 그래프마다 하나(메모리·CPU 따로). */
+function TrendPanel({ vcId, cluster, onClear }) {
+  const [days, setDays] = useState(30);
+  const [d, err] = useLoad(`/api/compute/vcenters/${vcId}/cluster-trend${q({ cluster: cluster.key, days })}`);
+  const [hover, setHover] = useState(null);
+  const ok = d && d.days === days;
+  const f = ok ? d.forecast : null;
+  const vals = ok ? d.points.flatMap((p) => [p.cpuN1, p.memN1, p.cpuProj, p.memProj]).filter((v) => typeof v === 'number') : [];
+  const yMax = Math.ceil((Math.max(100, ...vals) * 1.1) / 10) * 10; // 100% 선이 늘 보이게, 넘으면 넘은 만큼 축을 늘린다
+  const recorded = ok ? d.points.filter((p) => p.cpuN1 !== null || p.memN1 !== null).length : 0;
+  const chart = (res, title) => {
+    const now = lastOf(d.points, `${res}N1`);
+    return (
+      <TrendChart title={title} points={d.points} valueKey={`${res}N1`} projKey={f?.resource === res ? `${res}Proj` : null} threshold={100} yMax={yMax} resolutionSec={86400}
+        hover={hover} onHover={setHover} valueLabel="그날 최고" gap={2} summary={now === null ? '—' : <>마지막 <b>{now}%</b></>} />
+    );
+  };
+  return (
+    <div className="card trendp">
+      <div className="cmp-side-h"><h3>{cluster.name} <span className="muted small">1대 장애 시 추이</span></h3><span className="grow" /><button type="button" className="link-btn small" onClick={onClear}>닫기</button></div>
+      <span className="seg" role="group" aria-label="기간" style={{ margin: '4px 0 8px' }}>
+        {TREND_SPAN.map((n) => <button key={n} type="button" className={days === n ? 'on' : ''} aria-pressed={days === n} onClick={() => { setDays(n); setHover(null); }}>{n}일</button>)}
+      </span>
+      <ErrorBox error={err} />
+      {!ok ? !err && <div className="muted small">불러오는 중…</div> : (
+        <>
+          <div className="wi-kpi">
+            {f ? <><b>약 {runway(f.daysToFull)} 뒤</b><span className="small muted">호스트 1대 장애 시 {BAL_METRIC[f.resource]} 100% — 지금 {f.current}%, 하루 +{f.slopePerDay}%p(최근 30일 직선 · 추정)</span></>
+              : <><b>{recorded ? '바닥날 추세 없음' : '기록 없음'}</b><span className="small muted">{recorded ? '최근 30일 하루 최고값이 꾸준히 늘지 않아(직선이 맞지 않거나 줄어듦) 바닥나는 날을 추정하지 않습니다.' : '이 기간에 받은 하루 기록이 없습니다(엣지가 클러스터를 보고하면 하루에 한 점씩 쌓입니다).'}</span></>}
+          </div>
+          {chart('mem', '메모리 — 1대 장애 시')}
+          {chart('cpu', 'CPU — 1대 장애 시')}
+          <p className="muted small" style={{ margin: '8px 0 0' }}>선 = 그날 가장 높았던 1대 장애 시 사용률(일하는 호스트 사용량 합 ÷ 가장 큰 호스트를 뺀 용량), 주황 점선 = 100%{f && ', 옅은 파란 점선 = 지금 추세가 이어질 때(추정)'}. 이관·정리 같은 계단식 변화는 맞추지 못합니다.</p>
+        </>
+      )}
+    </div>
+  );
+}
+
 /** 클러스터 쏠림 줄이기 — 서버(compute/rebalance.js)가 고른 이동안 · 안내 · PowerCLI 초안(복사만). 포탈은 VM 을 옮기지 않는다. */
 function BalancePanel({ vcId, cluster, onClear, onPick }) {
   const [metric, setMetric] = useState(cluster.balance?.metric || 'cpu');
@@ -363,13 +407,14 @@ function VirtualTab({ corpId, vcId, initialOut, initialBal, onPick }) {
   const [picked, setPicked] = useState(null);
   const [outHosts, setOutHosts] = useState([]);
   const [balKey, setBalKey] = useState(null); // 쏠림 줄이기 패널을 연 클러스터 key
+  const [trendKey, setTrendKey] = useState(null); // 1대 장애 시 추이 패널을 연 클러스터 key
   const [dsFocus, setDsFocus] = useState(null); // 비출 데이터스토어 key
-  const sideRef = useReveal(picked ?? (outHosts.length ? outHosts.join(',') : balKey));
+  const sideRef = useReveal(picked ?? (outHosts.length ? outHosts.join(',') : (trendKey ?? balKey)));
   const [find, setFind] = useState('');
   // VM 화면의 '이 호스트를 빼면?'(?out=)·용량 화면의 쏠린 클러스터(?bal=) 로 왔으면 그 vCenter 를 처음 열 때 한 번만 미리 고른다.
   const usedOut = React.useRef(false);
   useEffect(() => {
-    setPicked(null); setFocus(null); setDsFocus(null);
+    setPicked(null); setFocus(null); setDsFocus(null); setTrendKey(null);
     const first = !usedOut.current && cur && cur === String(vcId);
     if (cur) usedOut.current = true;
     setOutHosts(first && initialOut ? initialOut.split(',').filter(Boolean).slice(0, 32) : []);
@@ -399,6 +444,7 @@ function VirtualTab({ corpId, vcId, initialOut, initialBal, onPick }) {
   const sel = picked ? index.get(picked) : null;
   const services = d?.services || [];
   const balCluster = balKey ? d?.clusters.find((c) => c.key === balKey) : null;
+  const trendCluster = trendKey ? d?.clusters.find((c) => c.key === trendKey) : null;
   return (
     <>
       <div className="cmp-vcs" role="group" aria-label="vCenter 고르기">
@@ -462,7 +508,7 @@ function VirtualTab({ corpId, vcId, initialOut, initialBal, onPick }) {
               <div key={c.key ?? 'loose'} className="card cmp-cluster">
                 <header>
                   <h3>{c.name} <span className="muted small">{c.key === null ? `호스트 ${c.hostCount}대` : c.activeCount === c.hostCount ? `호스트 ${c.hostCount}대` : `호스트 ${c.activeCount}/${c.hostCount}대 일함`}</span></h3>
-                  <ClusterChips c={c} onBalance={setBalKey} balanceOn={balKey === c.key} />
+                  <ClusterChips c={c} onBalance={setBalKey} balanceOn={balKey === c.key} onTrend={setTrendKey} trendOn={trendKey === c.key} />
                 </header>
                 <div className="cmp-hosts">
                   {c.hosts.map((h) => <HostCard key={h.name} h={h} focus={focus} dsFocus={dsFocus} picked={picked} onPick={setPicked} mode={mode} services={services} isOut={outHosts.includes(h.name)} onOut={toggleOut} />)}
@@ -471,13 +517,14 @@ function VirtualTab({ corpId, vcId, initialOut, initialBal, onPick }) {
             ))}
           </section>
           <aside className="cmp-side" ref={sideRef}>
+            {trendCluster && <TrendPanel key={`${cur}|${trendCluster.key}`} vcId={cur} cluster={trendCluster} onClear={() => setTrendKey(null)} />}
             {balCluster && <BalancePanel key={`${cur}|${balCluster.key}`} vcId={cur} cluster={balCluster} onClear={() => setBalKey(null)} onPick={setPicked} />}
             {outHosts.length > 0 && <WhatIfPanel vcId={cur} hosts={outHosts} onClear={() => setOutHosts([])} />}
             <div className="card">
               {sel ? <VmDetail {...sel} services={services} vcId={cur} /> : (
                 <>
                   <h3 style={{ marginTop: 0 }}>VM 칸을 눌러 보세요</h3>
-                  <p className="muted small" style={{ marginBottom: 0 }}>색 칩을 누르면 그 색 VM 만 밝아져 어느 호스트에 몰려 있는지 바로 보입니다. 호스트 이름을 누르면 물리 서버 화면(하드웨어·이벤트)으로, '빼 보기' 를 누르면 그 호스트가 빠질 때 영향을 미리 봅니다. 클러스터의 '쏠림' 표시를 누르면 어느 VM 을 옮기면 되는지(추정) 봅니다.</p>
+                  <p className="muted small" style={{ marginBottom: 0 }}>색 칩을 누르면 그 색 VM 만 밝아져 어느 호스트에 몰려 있는지 바로 보입니다. 호스트 이름을 누르면 물리 서버 화면(하드웨어·이벤트)으로, '빼 보기' 를 누르면 그 호스트가 빠질 때 영향을 미리 봅니다. 클러스터의 '1대 장애 시' 표시를 누르면 하루 최고값 추이와 바닥나는 날을, '쏠림' 표시를 누르면 어느 VM 을 옮기면 되는지(추정) 봅니다.</p>
                 </>
               )}
             </div>
@@ -486,6 +533,7 @@ function VirtualTab({ corpId, vcId, initialOut, initialBal, onPick }) {
               {d.checks.length ? d.checks.map((k, i) => (
                 <div key={i} className="cmp-check"><span className={`cmp-dot l-${k.level}`} aria-hidden="true" />
                   <span>{k.text}{k.kind === 'balance' && <> <button type="button" className="link-btn small" onClick={() => setBalKey(k.cluster)}>이동안 보기</button></>}
+                    {k.kind === 'runway' && <> <button type="button" className="link-btn small" onClick={() => setTrendKey(k.cluster)}>추이 보기</button></>}
                     {k.kind === 'ds' && d.datastores.some((x) => x.key === k.ds && x.vms) && <> <button type="button" className="link-btn small" onClick={() => setDsFocus(k.ds)}>쓰는 VM 비추기</button></>}</span></div>
               ))
                 : <p className="good-text small" style={{ margin: 0 }}>클러스터 여유·HA·과할당·쏠림·유지보수 모두 이상 없습니다.</p>}

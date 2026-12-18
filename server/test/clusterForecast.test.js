@@ -81,3 +81,55 @@ test('클러스터 여유 예측 — 하루 최고값 기록·예측 저장·목
     assert.equal(ev.length, 1); assert.equal(ev[0].device_id, vc); assert.match(ev[0].detail, /^클러스터 fast/);
   } finally { await t.close(); }
 });
+
+test('클러스터 1대 장애 시 추이 — 하루 한 점·빈 날 null·추정선·범위·입력 검증', async () => {
+  const t = await startServer();
+  try {
+    const s = await seed(t);
+    const vc = (await t.call(s.tok.kradmin, 'POST', `/api/corps/${s.kr.id}/devices`, { datacenterId: s.krDc1.id, type: 'vcenter', name: 'kr-vc-1' })).body.id;
+    const at = Date.now();
+    const item = (key, name, memN1) => ({ key, name, ha: true, admission: true, drs: true, drsMode: 'fullyAutomated', hostCount: 3, activeCount: 3, cpuPct: 40, cpuN1: 50, memPct: 50, memN1, status: 'ok', hosts: [] });
+    clusterWriter(t.db, s.kr.id)(vc, [item('c1', 'prod', 90), item('c2', 'flat', 40)], at);
+    const ins = t.db.prepare('INSERT OR REPLACE INTO cluster_daily (vcenter_id, cl_key, day, cpu_n1, mem_n1) VALUES (?, ?, ?, ?, ?)');
+    for (let i = 13; i >= 0; i -= 1) {
+      if (i === 5) continue; // 하루 비움 — 0 이 아니라 null 로 나와야 한다
+      ins.run(vc, 'c1', kst(at - i * DAY), 50, 90 - i * 0.5);
+      ins.run(vc, 'c2', kst(at - i * DAY), 30, 40 + (i % 2));
+    }
+    storeClusterForecasts(t.db, s.kr.id, computeClusterForecasts(t.db, s.kr.id, at), at);
+    const url = (q) => `/api/compute/vcenters/${vc}/cluster-trend?${q}`;
+    const r = await t.call(s.tok.kradmin, 'GET', url('cluster=c1'));
+    assert.equal(r.status, 200);
+    const d = r.body;
+    assert.equal(d.name, 'prod');
+    assert.equal(d.days, 30);
+    assert.equal(d.threshold, 100);
+    assert.equal(d.forecast.resource, 'mem');
+    // 실제 값 30칸(오늘이 마지막) + 추정 칸(바닥나는 날 + 2일, 최대 60)
+    const actual = d.points.slice(0, 30);
+    const ahead = d.points.slice(30);
+    assert.equal(ahead.length, Math.min(60, Math.ceil(d.forecast.daysToFull) + 2));
+    assert.equal(actual[29].memN1, 90);
+    assert.equal(actual[29].memProj, d.forecast.current); // 추정선은 오늘 점에서 시작
+    assert.equal(actual[29 - 5].memN1, null);
+    assert.equal(actual[29 - 5].cpuN1, null);
+    assert.equal(actual[0].memN1, null); // 기록 전 날
+    assert.ok(ahead.every((p) => p.memN1 === null && p.cpuN1 === null && typeof p.memProj === 'number'));
+    assert.ok(ahead.at(-1).memProj > 100, `마지막 추정 ${ahead.at(-1).memProj}`);
+    assert.ok(d.points.every((p, i) => i === 0 || p.t - d.points[i - 1].t === DAY), '하루 간격');
+    assert.equal(kst(actual[29].t), kst(at)); // 마지막 실제 칸 = 오늘(KST)
+    assert.ok(!('cpuProj' in actual[29]));
+    // 추세 없는 클러스터 — 예측·추정선 없음, 90일 보기
+    const flat = (await t.call(s.tok.kradmin, 'GET', url('cluster=c2&days=90'))).body;
+    assert.equal(flat.forecast, null);
+    assert.equal(flat.points.length, 90);
+    assert.ok(flat.points.every((p) => !('memProj' in p) && !('cpuProj' in p)));
+    // 입력·범위
+    assert.equal((await t.call(s.tok.kradmin, 'GET', url('days=30'))).status, 400);
+    assert.equal((await t.call(s.tok.kradmin, 'GET', url('cluster=c1&days=7'))).status, 400);
+    assert.equal((await t.call(s.tok.kradmin, 'GET', url('cluster=nope'))).status, 404);
+    assert.equal((await t.call(s.tok.usadmin, 'GET', url('cluster=c1'))).status, 404); // 다른 법인
+    assert.equal((await t.call(s.tok.krview, 'GET', url('cluster=c1'))).status, 200); // 조회만 하는 법인 사용자도 본다
+    assert.equal((await t.call(s.tok.admin, 'GET', url('cluster=c1'))).status, 200); // 중앙
+  } finally { await t.close(); }
+});
