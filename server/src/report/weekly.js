@@ -1,0 +1,169 @@
+// 주간 리포트 — 한 주(KST 월요일 0시 ~ 다음 월요일 0시) 동안의 법인별 운영 요약. 규칙·통계·템플릿만 쓴다(외부 전송 없음).
+//
+// 가용률 = 정상 /(정상 + 장애) 보고 수(1시간 롤업 — '모름'·보고 없음은 분모에 넣지 않는다). 롤업 보관(35일)을 넘는 주는 null('자료 없음').
+// 장애 시간 = 장애(down) 이벤트가 그 주 안에 걸친 시간의 합(장비별, 겹침 없음 — 장비당 down 은 한 번에 하나만 열린다).
+// 위험 장비 = 지금 시점의 용량 예측(30일 안 임계 도달) · 평소와 다름 · 하드웨어 경고/심각. 지난 주를 볼 때도 '지금' 값이다(화면에 밝힌다).
+import { evaluateDevice } from '../policy/engine.js';
+import { listPolicies, policiesForCorp } from '../policy/store.js';
+import { deviceOut } from '../routes/corps.js';
+import { analyzeIncident } from '../incident/incidents.js';
+import { KIND_LABEL } from '../edge/events.js';
+
+const METRIC_KO = { cpu: 'CPU', memory: '메모리', disk: '디스크' };
+const DAY = 86400000;
+const WEEK = 7 * DAY;
+const KST = 9 * 3600000;
+export const MAX_WEEKS_BACK = 12;
+
+/** 시각 → 그 시각이 든 주의 시작(KST 월요일 0시, epoch ms) */
+export function weekStart(t) {
+  const local = t + KST;
+  const dayIdx = (Math.floor(local / DAY) + 3) % 7; // 1970-01-01 은 목요일 → 월요일 = 0
+  return Math.floor(local / DAY) * DAY - dayIdx * DAY - KST;
+}
+
+/** 'YYYY-MM-DD'(KST 날짜) → 그 날짜가 든 주의 시작. 형식이 틀리면 null */
+export function parseWeek(s) {
+  if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+  const t = Date.parse(`${s}T00:00:00+09:00`);
+  return Number.isFinite(t) ? weekStart(t) : null;
+}
+
+export const fmtDate = (t) => new Date(t + KST).toISOString().slice(0, 10);
+
+const r3 = (v) => (v === null || v === undefined ? null : Math.round(v * 1000) / 1000);
+
+function availability(db, corpId, from, to) {
+  const r = db.prepare('SELECT SUM(up_n) up, SUM(down_n) down FROM metrics_rollup WHERE corp_id = ? AND res = 3600 AND bucket >= ? AND bucket < ?')
+    .get(corpId, Math.floor(from / 1000), Math.floor(to / 1000));
+  const n = (r?.up || 0) + (r?.down || 0);
+  return n ? (100 * r.up) / n : null;
+}
+
+function deviceAvailability(db, corpId, from, to) {
+  return db.prepare(`SELECT m.device_id, d.name, d.type, SUM(m.up_n) up, SUM(m.down_n) down FROM metrics_rollup m JOIN devices d ON d.id = m.device_id
+    WHERE m.corp_id = ? AND m.res = 3600 AND m.bucket >= ? AND m.bucket < ? GROUP BY m.device_id HAVING SUM(m.down_n) > 0`)
+    .all(corpId, Math.floor(from / 1000), Math.floor(to / 1000))
+    .map((x) => ({ deviceId: x.device_id, name: x.name, type: x.type, availability: r3((100 * x.up) / (x.up + x.down)) }))
+    .sort((a, b) => a.availability - b.availability);
+}
+
+function eventStats(db, corpId, from, to) {
+  const rows = db.prepare(`SELECT e.*, d.name FROM events e JOIN devices d ON d.id = e.device_id
+    WHERE e.corp_id = ? AND e.started_at < ? AND (e.ended_at IS NULL OR e.ended_at >= ?)`).all(corpId, to, from);
+  const byKind = {};
+  let downMs = 0;
+  const perDevice = new Map();
+  let longest = null;
+  for (const e of rows) {
+    const opened = e.started_at >= from; // 이 주에 새로 열린 것만 '건수' 로 센다
+    if (opened) byKind[e.kind] = (byKind[e.kind] || 0) + 1;
+    if (e.kind === 'down') {
+      const ms = Math.min(e.ended_at ?? to, to) - Math.max(e.started_at, from);
+      downMs += ms;
+      const p = perDevice.get(e.device_id) || { deviceId: e.device_id, name: e.name, downMinutes: 0, count: 0 };
+      p.downMinutes += ms / 60000; if (opened) p.count += 1;
+      perDevice.set(e.device_id, p);
+      if (!longest || ms > longest.ms) longest = { ms, deviceId: e.device_id, name: e.name, startedAt: e.started_at, endedAt: e.ended_at };
+    }
+  }
+  const opened = Object.values(byKind).reduce((a, b) => a + b, 0);
+  return {
+    opened, byKind: Object.entries(byKind).map(([kind, count]) => ({ kind, label: KIND_LABEL[kind] || kind, count })).sort((a, b) => b.count - a.count),
+    downMinutes: Math.round(downMs / 60000),
+    topDown: [...perDevice.values()].map((p) => ({ ...p, downMinutes: Math.round(p.downMinutes) })).sort((a, b) => b.downMinutes - a.downMinutes).slice(0, 5),
+    longest: longest ? { ...longest, minutes: Math.round(longest.ms / 60000), ms: undefined } : null,
+  };
+}
+
+function incidentStats(db, corpId, from, to) {
+  const rows = db.prepare(`SELECT i.*, dc.code AS dc_code FROM incidents i LEFT JOIN datacenters dc ON dc.id = i.datacenter_id
+    WHERE i.corp_id = ? AND i.opened_at >= ? AND i.opened_at < ? ORDER BY i.event_count DESC, i.opened_at LIMIT 200`).all(corpId, from, to);
+  const top = rows.slice(0, 5).map((i) => {
+    const h = analyzeIncident(db, i).hypotheses[0];
+    return { id: i.id, datacenterCode: i.dc_code, openedAt: i.opened_at, closedAt: i.closed_at, eventCount: i.event_count,
+      minutes: Math.round(((i.closed_at ?? Math.min(Date.now(), to)) - i.opened_at) / 60000), headline: h ? { title: h.title, confidence: h.confidence } : null };
+  });
+  return { count: rows.length, top };
+}
+
+function risks(db, corpId) {
+  const forecasts = db.prepare(`SELECT f.*, d.name FROM device_forecasts f JOIN devices d ON d.id = f.device_id
+    WHERE f.corp_id = ? AND f.days_to_threshold IS NOT NULL AND f.days_to_threshold <= 30 ORDER BY f.days_to_threshold LIMIT 10`).all(corpId)
+    .map((f) => ({ deviceId: f.device_id, name: f.name, metric: f.metric, current: f.current, daysToThreshold: f.days_to_threshold, threshold: f.threshold }));
+  const anomalies = db.prepare('SELECT COUNT(DISTINCT device_id) n FROM device_anomalies WHERE corp_id = ?').get(corpId).n;
+  const hardware = db.prepare(`SELECT h.device_id, h.health, d.name FROM device_hardware h JOIN devices d ON d.id = h.device_id
+    WHERE h.corp_id = ? AND h.health IN ('warning', 'critical') ORDER BY h.health = 'critical' DESC, d.name LIMIT 10`).all(corpId)
+    .map((h) => ({ deviceId: h.device_id, name: h.name, health: h.health }));
+  return { forecasts, anomalies, hardware };
+}
+
+function changes(db, corpId, from, to) {
+  const rows = db.prepare("SELECT action, COUNT(*) n FROM audit_log WHERE corp_id = ? AND ts >= ? AND ts < ? AND action IN ('device.create', 'device.delete', 'device.update', 'device.import', 'device.fix_applied', 'downtime.create', 'event.note') GROUP BY action").all(corpId, from, to);
+  return Object.fromEntries(rows.map((r) => [r.action, r.n]));
+}
+
+/** 숫자 비교 문장 — 템플릿 */
+function highlights(c) {
+  const out = [];
+  const a = c.availability; const pa = c.prev.availability;
+  if (a !== null && pa !== null && Math.abs(a - pa) >= 0.05) out.push({ tone: a < pa ? 'bad' : 'good', text: `가용률이 지난주보다 ${Math.abs(a - pa).toFixed(2)}%p ${a < pa ? '낮아졌습니다' : '높아졌습니다'}(${pa.toFixed(2)}% → ${a.toFixed(2)}%).` });
+  const d = c.events.downMinutes; const pd = c.prev.downMinutes;
+  if (d || pd) {
+    if (d > pd * 1.5 && d - pd >= 30) out.push({ tone: 'bad', text: `장애 시간이 지난주 ${pd}분 → 이번 주 ${d}분으로 늘었습니다.` });
+    else if (pd > d * 1.5 && pd - d >= 30) out.push({ tone: 'good', text: `장애 시간이 지난주 ${pd}분 → 이번 주 ${d}분으로 줄었습니다.` });
+  }
+  if (c.events.longest && c.events.longest.minutes >= 30) out.push({ tone: 'bad', text: `가장 오래 끈 장애: ${c.events.longest.name} ${c.events.longest.minutes}분.` });
+  const rep = c.events.topDown.filter((x) => x.count >= 3);
+  if (rep.length) out.push({ tone: 'warn', text: `같은 장비 장애가 3번 이상 반복: ${rep.map((x) => `${x.name}(${x.count}번)`).join(', ')} — 근본 원인 확인 대상입니다.` });
+  if (c.risks.forecasts.length) out.push({ tone: 'warn', text: `30일 안에 임계에 닿을 것으로 보이는 지표 ${c.risks.forecasts.length}건(추정) — 가장 빠른 것: ${c.risks.forecasts[0].name} ${METRIC_KO[c.risks.forecasts[0].metric] || c.risks.forecasts[0].metric} 약 ${Math.round(c.risks.forecasts[0].daysToThreshold)}일.` });
+  if (c.risks.hardware.length) out.push({ tone: 'warn', text: `하드웨어 경고·심각 장비 ${c.risks.hardware.length}대.` });
+  if (c.policy.violatingDevices) out.push({ tone: '', text: `정책 위반 장비 ${c.policy.violatingDevices}대 — 법인 › 정책의 수정 제안을 확인하세요.` });
+  if (!out.length) out.push({ tone: 'good', text: '특이 사항이 없습니다.' });
+  return out;
+}
+
+/** 법인 목록(행) → 리포트. at 은 '지금'(진행 중인 주는 지금까지만 센다). */
+export function buildWeekly(db, corps, start, at = Date.now()) {
+  const end = start + WEEK;
+  const to = Math.min(end, at);
+  const all = listPolicies(db);
+  const out = corps.map((c) => {
+    const policies = policiesForCorp(db, c.id, all);
+    const devices = db.prepare("SELECT * FROM devices WHERE corp_id = ? AND status != 'retired'").all(c.id).map(deviceOut);
+    const violating = devices.filter((d) => evaluateDevice(d, policies).length).length;
+    const row = {
+      corpId: c.id, corpCode: c.code, corpName: c.name, devices: devices.length,
+      availability: r3(availability(db, c.id, start, to)),
+      lowestAvailability: deviceAvailability(db, c.id, start, to).slice(0, 5),
+      events: eventStats(db, c.id, start, to),
+      incidents: incidentStats(db, c.id, start, to),
+      risks: risks(db, c.id),
+      policy: { violatingDevices: violating },
+      changes: changes(db, c.id, start, to),
+      prev: null,
+    };
+    const pe = eventStats(db, c.id, start - WEEK, start);
+    row.prev = { availability: r3(availability(db, c.id, start - WEEK, start)), downMinutes: pe.downMinutes, opened: pe.opened };
+    row.highlights = highlights(row);
+    return row;
+  });
+  const sum = (f) => out.reduce((a, c) => a + f(c), 0);
+  // 전체 가용률은 법인 가용률의 평균이 아니라 보고 수 가중 — 법인별 합을 다시 모은다.
+  let up = 0; let down = 0;
+  for (const c of corps) {
+    const r = db.prepare('SELECT SUM(up_n) up, SUM(down_n) down FROM metrics_rollup WHERE corp_id = ? AND res = 3600 AND bucket >= ? AND bucket < ?').get(c.id, Math.floor(start / 1000), Math.floor(to / 1000));
+    up += r?.up || 0; down += r?.down || 0;
+  }
+  return {
+    week: { start, end, label: `${fmtDate(start)} ~ ${fmtDate(end - DAY)}`, inProgress: at < end, startDate: fmtDate(start) },
+    totals: {
+      corporations: out.length, devices: sum((c) => c.devices), availability: up + down ? r3((100 * up) / (up + down)) : null,
+      eventsOpened: sum((c) => c.events.opened), downMinutes: sum((c) => c.events.downMinutes), incidents: sum((c) => c.incidents.count),
+      riskForecasts: sum((c) => c.risks.forecasts.length), hardware: sum((c) => c.risks.hardware.length), violatingDevices: sum((c) => c.policy.violatingDevices),
+    },
+    corporations: out,
+    generatedAt: at,
+  };
+}
+
