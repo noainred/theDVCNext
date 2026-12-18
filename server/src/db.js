@@ -294,6 +294,7 @@ CREATE TABLE IF NOT EXISTS notify_outbox (
 );
 CREATE INDEX IF NOT EXISTS idx_outbox_due ON notify_outbox(status, next_at);
 CREATE INDEX IF NOT EXISTS idx_outbox_created ON notify_outbox(created_at);
+CREATE INDEX IF NOT EXISTS idx_outbox_channel_sent ON notify_outbox(channel_id, status, sent_at);
 CREATE TABLE IF NOT EXISTS audit_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts INTEGER NOT NULL,
@@ -433,6 +434,7 @@ function migrate(db) {
       ALTER TABLE users ADD COLUMN totp_pending_enc TEXT; ALTER TABLE users ADD COLUMN totp_last_step INTEGER;`);
   }
   if (!has('notify_channels', 'group_incidents')) db.exec('ALTER TABLE notify_channels ADD COLUMN group_incidents INTEGER NOT NULL DEFAULT 1');
+  if (!has('notify_channels', 'rate_per_min')) db.exec('ALTER TABLE notify_channels ADD COLUMN rate_per_min INTEGER NOT NULL DEFAULT 20');
 }
 
 /** fn 을 하나의 트랜잭션으로 실행한다. 던지면 ROLLBACK. */

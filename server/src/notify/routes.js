@@ -22,6 +22,7 @@ function input(db, b, cur) {
     onClose: b.onClose === undefined ? (cur ? cur.onClose : true) : b.onClose === true,
     groupIncidents: b.groupIncidents === undefined ? (cur ? cur.groupIncidents : true) : b.groupIncidents === true,
     enabled: b.enabled === undefined ? (cur ? cur.enabled : true) : b.enabled === true,
+    ratePerMin: cur ? cur.ratePerMin : 20,
     kinds: cur ? cur.kinds : [],
     targetAll: cur ? cur.targetAll : true,
     corpIds: cur ? cur.targetCorpIds : [],
@@ -42,6 +43,11 @@ function input(db, b, cur) {
     if (p) throw bad(p);
     out.url = b.url.trim();
   } else if (!cur) throw bad('웹훅 URL 을 입력하세요.');
+  if (b.ratePerMin !== undefined) {
+    const n = typeof b.ratePerMin === 'number' ? b.ratePerMin : NaN; // '' · null 을 0(제한 없음)으로 읽지 않는다
+    if (!Number.isInteger(n) || n < 0 || n > 600) throw bad('분당 최대 발송(ratePerMin)은 0~600 정수입니다(0 = 제한 없음).');
+    out.ratePerMin = n;
+  }
   if (!out.onOpen && !out.onClose) throw bad('발생·복구 중 하나는 보내야 합니다.');
   return out;
 }
@@ -60,9 +66,9 @@ export function notifyRouter(db) {
     try {
       id = tx(db, () => {
         const info = db.prepare(
-          `INSERT INTO notify_channels (name, format, url, target_all, kinds, on_open, on_close, group_incidents, enabled, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).run(v.name, v.format, '', v.targetAll ? 1 : 0, JSON.stringify(v.kinds), v.onOpen ? 1 : 0, v.onClose ? 1 : 0, v.groupIncidents ? 1 : 0, v.enabled ? 1 : 0, t, t);
+          `INSERT INTO notify_channels (name, format, url, target_all, kinds, on_open, on_close, group_incidents, rate_per_min, enabled, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(v.name, v.format, '', v.targetAll ? 1 : 0, JSON.stringify(v.kinds), v.onOpen ? 1 : 0, v.onClose ? 1 : 0, v.groupIncidents ? 1 : 0, v.ratePerMin, v.enabled ? 1 : 0, t, t);
         const cid = Number(info.lastInsertRowid);
         db.prepare('UPDATE notify_channels SET url = ? WHERE id = ?').run(sealUrl(db, cid, v.url), cid); // id 가 정해진 뒤 그 id 로 묶어 암호화
         for (const c of v.corpIds) db.prepare('INSERT INTO notify_targets (channel_id, corp_id) VALUES (?, ?)').run(cid, c);
@@ -80,9 +86,9 @@ export function notifyRouter(db) {
     try {
       tx(db, () => {
         db.prepare(
-          `UPDATE notify_channels SET name = ?, format = ?, url = COALESCE(?, url), target_all = ?, kinds = ?, on_open = ?, on_close = ?, group_incidents = ?, enabled = ?, updated_at = ?
+          `UPDATE notify_channels SET name = ?, format = ?, url = COALESCE(?, url), target_all = ?, kinds = ?, on_open = ?, on_close = ?, group_incidents = ?, rate_per_min = ?, enabled = ?, updated_at = ?
             WHERE id = ?`,
-        ).run(v.name, v.format, v.url ? sealUrl(db, cur.id, v.url) : null, v.targetAll ? 1 : 0, JSON.stringify(v.kinds), v.onOpen ? 1 : 0, v.onClose ? 1 : 0, v.groupIncidents ? 1 : 0, v.enabled ? 1 : 0, now(), cur.id);
+        ).run(v.name, v.format, v.url ? sealUrl(db, cur.id, v.url) : null, v.targetAll ? 1 : 0, JSON.stringify(v.kinds), v.onOpen ? 1 : 0, v.onClose ? 1 : 0, v.groupIncidents ? 1 : 0, v.ratePerMin, v.enabled ? 1 : 0, now(), cur.id);
         db.prepare('DELETE FROM notify_targets WHERE channel_id = ?').run(cur.id);
         for (const c of v.corpIds) db.prepare('INSERT INTO notify_targets (channel_id, corp_id) VALUES (?, ?)').run(cur.id, c);
       });

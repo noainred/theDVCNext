@@ -5,9 +5,9 @@ import { ErrorBox, Card, Field } from '../components/ui.jsx';
 
 const KINDS = [['down', '장애'], ['stale', '보고 끊김'], ['breach:cpu', 'CPU 임계'], ['breach:memory', '메모리 임계'], ['breach:disk', '디스크 임계'], ['breach:ready', 'CPU 준비율 임계'], ['breach:latency', '디스크 지연 임계'], ['hardware', '하드웨어 이상'], ['cert', '인증서 만료 임박'], ['port', '포트 err-disabled'], ['port_errors', '포트 오류 증가'], ['slo', 'SLO 상태'], ['policy', '정책 위반(법인별 요약)']];
 const FORMATS = [['generic', '일반 JSON'], ['slack', 'Slack'], ['teams', 'Teams']];
-const EMPTY = { name: '', format: 'slack', url: '', targetAll: true, targetCorpIds: [], kinds: [], onOpen: true, onClose: true, groupIncidents: true, enabled: true };
+const EMPTY = { name: '', format: 'slack', url: '', targetAll: true, targetCorpIds: [], kinds: [], onOpen: true, onClose: true, groupIncidents: true, ratePerMin: 20, enabled: true };
 const toggleIn = (list, v) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
-const STATUS = { pending: ['대기', 'warn'], sent: ['보냄', 'good'], failed: ['실패', 'bad'] };
+const STATUS = { pending: ['대기', 'warn'], sent: ['보냄', 'good'], failed: ['실패', 'bad'], merged: ['묶음으로 보냄', ''] };
 
 /** 알림 채널 — 이벤트가 열리고 닫힐 때 웹훅으로 보낸다. 관리는 중앙 관리자, 조회는 중앙 역할. */
 export default function NotifyAdmin({ corps, canEdit }) {
@@ -26,6 +26,7 @@ export default function NotifyAdmin({ corps, canEdit }) {
     const body = { ...form };
     delete body.id;
     if (form.id && !form.url) delete body.url; // 비우면 기존 URL 유지
+    if (body.ratePerMin === '') delete body.ratePerMin; // 빈 칸은 0(제한 없음)이 아니라 '바꾸지 않음'
     try {
       if (form.id) await patch(`/api/notify/channels/${form.id}`, body); else await post('/api/notify/channels', body);
       setForm(null); setMsg('저장했습니다.'); load();
@@ -73,6 +74,10 @@ export default function NotifyAdmin({ corps, canEdit }) {
               <label><input type="checkbox" checked={form.groupIncidents} onChange={() => setForm({ ...form, groupIncidents: !form.groupIncidents })} />사건 단위로 묶기 — 같은 데이터센터에서 10분 안에 이어진 이벤트는 첫 알림·확대(5·20·100건)·전부 복구만 보냄</label>
             </div>
           </Field>
+          <Field label="분당 최대 발송(0 = 제한 없음)">
+            <input type="number" min="0" max="600" value={form.ratePerMin} onChange={(e) => setForm({ ...form, ratePerMin: e.target.value === '' ? '' : Number(e.target.value) })} />
+            <div className="muted small">넘치면 한도 안에서 앞 알림을 보내고 나머지는 한 건의 '알림 묶음' 으로 보냅니다.</div>
+          </Field>
           <Field label="대상 법인">
             <div className="checks">
               <label><input type="checkbox" checked={form.targetAll} onChange={() => setForm({ ...form, targetAll: !form.targetAll })} />전 법인</label>
@@ -96,7 +101,7 @@ export default function NotifyAdmin({ corps, canEdit }) {
             { key: 'format', title: '형식', render: (c) => FORMATS.find(([k]) => k === c.format)?.[1] },
             { key: 'url', title: 'URL' },
             { key: 'kinds', title: '이벤트', sort: (c) => c.kinds.length, render: (c) => (c.kinds.length ? c.kinds.map((k) => KINDS.find(([x]) => x === k)?.[1]).join(', ') : '전부') },
-            { key: 'phase', title: '단계', nosort: true, render: (c) => `${[c.onOpen && '발생', c.onClose && '복구'].filter(Boolean).join('·')}${c.groupIncidents ? ' · 사건 묶기' : ''}` },
+            { key: 'phase', title: '단계', nosort: true, render: (c) => `${[c.onOpen && '발생', c.onClose && '복구'].filter(Boolean).join('·')}${c.groupIncidents ? ' · 사건 묶기' : ''}${c.ratePerMin ? ` · 분당 ${c.ratePerMin}건` : ''}` },
             { key: 'target', title: '대상', sort: (c) => (c.targetAll ? '' : c.targetCorpIds.map(corpCode).join(',')), render: (c) => (c.targetAll ? '전 법인' : c.targetCorpIds.map(corpCode).join(', ')) },
             { key: 'enabled', title: '상태', render: (c) => (c.enabled ? <span className="badge good">사용</span> : <span className="badge">중지</span>) },
             ...(canEdit ? [{

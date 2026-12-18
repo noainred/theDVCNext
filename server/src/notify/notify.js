@@ -6,6 +6,7 @@
 //   저장할 때는 AES-GCM 으로 암호화한다(문맥 notify:<채널 id> — 다른 채널 행으로 옮겨 쓸 수 없다).
 import { KIND_LABEL } from '../edge/events.js';
 import { GROWTH_MILESTONES } from '../incident/incidents.js';
+import { tx } from '../db.js';
 import { seal, open, keyFor } from '../auth/secretBox.js';
 
 const urlAad = (id) => `notify:${id}`;
@@ -56,7 +57,7 @@ export function channelOut(row, targets, plainUrl) {
   try { kinds = JSON.parse(row.kinds); } catch { kinds = []; }
   return {
     id: row.id, name: row.name, format: row.format, url: plainUrl == null ? '(읽을 수 없음 — 서버 키 확인)' : maskUrl(plainUrl), urlReadable: plainUrl != null, targetAll: !!row.target_all, targetCorpIds: targets,
-    kinds, onOpen: !!row.on_open, onClose: !!row.on_close, groupIncidents: row.group_incidents !== 0, enabled: !!row.enabled, createdAt: row.created_at, updatedAt: row.updated_at,
+    kinds, onOpen: !!row.on_open, onClose: !!row.on_close, groupIncidents: row.group_incidents !== 0, ratePerMin: row.rate_per_min ?? 20, enabled: !!row.enabled, createdAt: row.created_at, updatedAt: row.updated_at,
   };
 }
 
@@ -215,24 +216,71 @@ export function errorText(e) {
 
 /** 기한이 된 대기열을 보낸다. 재진입하지 않는다(진행 중이면 바로 돌아간다). */
 let running = false;
+export const RATE_WINDOW_MS = 60000;
+
+/** 묶음 알림 본문 — 넘친 알림의 첫 줄들을 모은다. */
+export function buildDigestPayload(format, rows) {
+  const heads = rows.map((r) => { try { return String(JSON.parse(r.payload).text || ''); } catch { return ''; } }).filter(Boolean);
+  const open = rows.filter((r) => r.phase === 'open' || r.phase === 'grow').length;
+  const close = rows.filter((r) => r.phase === 'close').length;
+  const sample = heads.slice(0, 5).map((h) => `- ${h.slice(0, 200)}`).join('\n');
+  const head = `[알림 묶음] 1분 안에 보낼 알림이 채널 한도를 넘어 ${rows.length}건을 한 번에 보냅니다(발생 ${open} · 복구 ${close} · 기타 ${rows.length - open - close}).`
+    + `${sample ? `\n${sample}` : ''}${heads.length > 5 ? `\n… 외 ${heads.length - 5}건 — 전체는 포탈 이벤트·사건 화면에서 보세요.` : ''}`;
+  if (format === 'slack' || format === 'teams') return { text: head };
+  return { text: head, phase: 'digest', digest: { count: rows.length, open, close, items: heads.slice(0, 50) } };
+}
+
+/**
+ * 채널 속도 제한 — 지난 1분에 보낸 수 + 이번에 보낼 수가 rate_per_min 을 넘으면, 한도 1건을 남기고 나머지를 한 건의 '묶음' 으로 바꾼다.
+ * 묶인 원래 건은 status 'merged'(재시도 대상 아님). rate_per_min 0 = 제한 없음.
+ */
+export function collapseOverflow(db, at = Date.now()) {
+  let merged = 0;
+  for (const c of db.prepare('SELECT id, format, rate_per_min FROM notify_channels WHERE rate_per_min > 0').all()) {
+    const recent = db.prepare("SELECT COUNT(*) AS n FROM notify_outbox WHERE channel_id = ? AND status = 'sent' AND sent_at >= ?").get(c.id, at - RATE_WINDOW_MS).n;
+    const due = db.prepare("SELECT id, phase, payload FROM notify_outbox WHERE channel_id = ? AND status = 'pending' AND attempts = 0 AND next_at <= ? ORDER BY next_at, id").all(c.id, at);
+    const budget = c.rate_per_min - recent;
+    // 한도가 이미 찼으면 묶지 않고 기다린다(발송 쪽이 건너뜀) — 창이 비면 그때 한 번에 묶는다(5초마다 묶음이 쌓이지 않게).
+    if (budget <= 0 || due.length <= budget) continue;
+    // 한도 안에서 앞 건은 그대로 보내고(budget - 1), 나머지는 묶음 1건으로.
+    const rest = due.slice(budget - 1);
+    if (rest.length < 2) continue;
+    const upd = db.prepare("UPDATE notify_outbox SET status = 'merged', last_error = '묶음 알림으로 보냄' WHERE id = ?");
+    for (const r of rest) upd.run(r.id);
+    db.prepare("INSERT INTO notify_outbox (channel_id, event_id, phase, payload, next_at, created_at) VALUES (?, NULL, 'digest', ?, ?, ?)")
+      .run(c.id, JSON.stringify(buildDigestPayload(c.format, rest)), at, at);
+    merged += rest.length;
+  }
+  return merged;
+}
+
 export async function deliverDue(db, { at = Date.now(), batch = 20, fetchImpl = fetch } = {}) {
   if (running) return { skipped: true };
   running = true;
   let sent = 0; let failed = 0;
   try {
+    tx(db, () => collapseOverflow(db, at));
+    // 채널별 남은 한도(제한 있는 채널만) — 다 쓴 채널은 이번 회차 조회에서 빼서 다른 채널을 막지 않게 한다.
+    const budget = new Map(db.prepare('SELECT id, rate_per_min FROM notify_channels WHERE rate_per_min > 0').all().map((c) => [c.id,
+      c.rate_per_min - db.prepare("SELECT COUNT(*) AS n FROM notify_outbox WHERE channel_id = ? AND status = 'sent' AND sent_at >= ?").get(c.id, at - RATE_WINDOW_MS).n]));
+    const full = [...budget].filter(([, n]) => n <= 0).map(([id]) => id);
     const rows = db.prepare(
       `SELECT o.*, c.url FROM notify_outbox o JOIN notify_channels c ON c.id = o.channel_id
-        WHERE o.status = 'pending' AND o.next_at <= ? ORDER BY o.next_at LIMIT ?`,
-    ).all(at, batch);
+        WHERE o.status = 'pending' AND o.next_at <= ?${full.length ? ` AND o.channel_id NOT IN (${full.map(() => '?').join(',')})` : ''} ORDER BY o.next_at LIMIT ?`,
+    ).all(at, ...full, batch);
     const downChannels = new Set();
     for (const o of rows) {
       // 이번 회차에 이미 실패한 채널의 나머지 건은 건너뛴다(죽은 웹훅 하나가 회차를 시한 × N 만큼 붙잡지 않게).
       if (downChannels.has(o.channel_id)) continue;
+      if (budget.has(o.channel_id)) {
+        if (budget.get(o.channel_id) <= 0) continue;
+        budget.set(o.channel_id, budget.get(o.channel_id) - 1);
+      }
       try {
         const url = openUrl(db, o.channel_id, o.url);
         if (url == null) throw new Error('웹훅 주소를 풀 수 없음(서버 키 확인)');
         await postWebhook(url, JSON.parse(o.payload), fetchImpl);
-        db.prepare("UPDATE notify_outbox SET status = 'sent', attempts = attempts + 1, sent_at = ?, last_error = '' WHERE id = ?").run(Date.now(), o.id);
+        db.prepare("UPDATE notify_outbox SET status = 'sent', attempts = attempts + 1, sent_at = ?, last_error = '' WHERE id = ?").run(at, o.id);
         sent += 1;
       } catch (e) {
         downChannels.add(o.channel_id);
