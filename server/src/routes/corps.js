@@ -12,13 +12,21 @@ import {
 import { DEVICE_TYPES, evaluateDevice, effectiveMonitoring } from '../policy/engine.js';
 import { policiesForCorp } from '../policy/store.js';
 import { audit } from '../audit.js';
-import { now } from '../db.js';
+import { now, tx } from '../db.js';
+import { parseCsv, toCsv, unescapeFormula } from '../csv.js';
 import {
   wrap, bad, notFound, forbidden, conflict, reqStr, optStr, oneOf, intId, mapUnique, HttpError,
 } from '../validate.js';
 
 const CORP_STATUS = ['active', 'inactive'];
 const DEVICE_STATUS = ['active', 'maintenance', 'retired'];
+export const MAX_IMPORT_ROWS = 10000;
+const CSV_COLUMNS = ['datacenter', 'type', 'name', 'mgmtAddress', 'vendor', 'model', 'serial', 'owner', 'status', 'notes'];
+const CSV_ALIASES = {
+  ...Object.fromEntries(CSV_COLUMNS.flatMap((k) => [[k, k], [k.toLowerCase(), k]])),
+  데이터센터: 'datacenter', 종류: 'type', 이름: 'name', 관리주소: 'mgmtAddress', '관리 주소': 'mgmtAddress',
+  제조사: 'vendor', 모델: 'model', 시리얼: 'serial', 담당자: 'owner', 상태: 'status', 메모: 'notes',
+};
 
 export const corpOut = (c) => ({
   id: c.id, code: c.code, name: c.name, country: c.country, region: c.region, status: c.status,
@@ -272,6 +280,104 @@ export function corpsRouter(db) {
     db.prepare('DELETE FROM devices WHERE id = ?').run(d.id);
     audit(db, req.user, 'device.delete', { corpId: c.id, target: d.name });
     res.json({ ok: true });
+  }));
+
+  // ── 장비 CSV 내보내기·가져오기 ─────────────────────────────────
+  // 열: datacenter(데이터센터 코드) · type · name · mgmtAddress · vendor · model · serial · owner · status · notes
+  // 한글 머리글(데이터센터·종류·이름·관리주소·제조사·모델·시리얼·담당자·상태·메모)도 받는다.
+  r.get('/:corpId/devices/export.csv', wrap((req, res) => {
+    const c = readCorp(req);
+    const rows = db.prepare(
+      `SELECT v.*, d.code AS dc_code FROM devices v JOIN datacenters d ON d.id = v.datacenter_id WHERE v.corp_id = ? ORDER BY v.name`,
+    ).all(c.id);
+    const body = toCsv(CSV_COLUMNS, rows.map((d) => [d.dc_code, d.type, d.name, d.mgmt_address, d.vendor, d.model, d.serial, d.owner, d.status, d.notes]));
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="devices-${c.code}.csv"`);
+    res.send(body);
+  }));
+
+  /**
+   * CSV 가져오기 — 이름이 같은 장비가 있으면 고치고(upsert) 없으면 만든다.
+   * 한 줄이라도 오류(형식·데이터센터 없음·강제 정책 위반·파일 안 중복)가 있으면 아무것도 쓰지 않는다(전부 아니면 전무).
+   * dryRun=true 면 검사 결과만 돌려준다. 머리글에 없는 열은 기존 값을 유지하고, 있는 열의 빈 칸은 값을 비운다.
+   */
+  r.post('/:corpId/devices/import', wrap((req, res) => {
+    const c = readCorp(req);
+    needDevices(req, c);
+    if (c.status !== 'active') throw conflict('비활성 법인에는 장비를 등록할 수 없습니다.');
+    const b = req.body || {};
+    if (typeof b.csv !== 'string' || !b.csv.trim()) throw bad('csv 내용이 비어 있습니다.');
+    const dryRun = b.dryRun === true;
+    let table;
+    try { table = parseCsv(b.csv); } catch (e) { throw bad(`CSV 형식 오류: ${e.message}`); }
+    if (table.length < 2) throw bad('머리글과 데이터가 한 줄 이상 있어야 합니다.');
+    if (table.length - 1 > MAX_IMPORT_ROWS) throw bad(`한 번에 ${MAX_IMPORT_ROWS}행까지 가져올 수 있습니다.`);
+
+    const header = table[0].map((h) => CSV_ALIASES[h.trim()] || CSV_ALIASES[h.trim().toLowerCase()] || null);
+    for (const k of ['datacenter', 'name']) if (!header.includes(k)) throw bad(`머리글에 ${k} 열이 없습니다.`);
+    const dup = header.filter((h, i) => h && header.indexOf(h) !== i);
+    if (dup.length) throw bad(`머리글이 중복됐습니다: ${dup.join(', ')}`);
+
+    const dcByCode = new Map(db.prepare('SELECT id, code FROM datacenters WHERE corp_id = ?').all(c.id).map((d) => [d.code.toUpperCase(), d.id]));
+    const existing = new Map(db.prepare('SELECT * FROM devices WHERE corp_id = ?').all(c.id).map((d) => [d.name, deviceOut(d)]));
+    const policies = policiesForCorp(db, c.id);
+    const errors = [];
+    const warnings = [];
+    const plan = [];
+    const seen = new Map();
+
+    for (let i = 1; i < table.length; i += 1) {
+      const line = i + 1;
+      const raw = {};
+      header.forEach((k, j) => { if (k) raw[k] = unescapeFormula((table[i][j] ?? '').trim()); });
+      try {
+        const dcId = dcByCode.get(String(raw.datacenter || '').toUpperCase());
+        if (!dcId) throw bad(`데이터센터 코드 '${raw.datacenter || ''}' 가 이 법인에 없습니다.`);
+        const name = reqStr(raw.name, 128, 'name');
+        if (seen.has(name)) throw bad(`이름 '${name}' 이 ${seen.get(name)}번째 줄과 중복됩니다.`);
+        seen.set(name, line);
+        const cur = existing.get(name) || null;
+        const input = { ...raw, datacenterId: dcId };
+        delete input.datacenter;
+        if (input.type === undefined && !cur) throw bad('새 장비는 type 열이 필요합니다.');
+        if (input.status === '') delete input.status;
+        if (input.type === '' && cur) delete input.type;
+        const d = deviceInput(c, input, cur);
+        const v = evaluateDevice(d, policies);
+        const blocking = v.filter((x) => x.enforcement === 'enforce');
+        if (blocking.length) throw bad(blocking.map((x) => `[${x.policyName}] ${x.message}`).join(' / '));
+        for (const x of v) warnings.push({ line, name, message: `[${x.policyName}] ${x.message}` });
+        plan.push({ cur, d });
+      } catch (e) {
+        if (!(e instanceof HttpError)) throw e;
+        errors.push({ line, name: raw.name || '', message: e.message });
+        if (errors.length >= 200) break;
+      }
+    }
+
+    const created = plan.filter((p) => !p.cur).length;
+    const updated = plan.length - created;
+    const result = { dryRun, rows: table.length - 1, created, updated, errors, warnings: warnings.slice(0, 500), warningCount: warnings.length };
+    if (errors.length) return res.status(422).json({ ...result, created: 0, updated: 0, error: 'import_invalid', message: `오류 ${errors.length}건 — 아무것도 저장하지 않았습니다.` });
+    if (dryRun) return res.json(result);
+
+    const t = now();
+    const ins = db.prepare(
+      `INSERT INTO devices (corp_id, datacenter_id, type, name, mgmt_address, vendor, model, serial, owner, status, notes,
+                            created_by, updated_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    const upd = db.prepare(
+      `UPDATE devices SET datacenter_id = ?, type = ?, mgmt_address = ?, vendor = ?, model = ?, serial = ?, owner = ?,
+                          status = ?, notes = ?, updated_by = ?, updated_at = ? WHERE id = ? AND corp_id = ?`,
+    );
+    tx(db, () => {
+      for (const { cur, d } of plan) {
+        if (cur) upd.run(d.datacenterId, d.type, d.mgmtAddress, d.vendor, d.model, d.serial, d.owner, d.status, d.notes, req.user.id, t, cur.id, c.id);
+        else ins.run(c.id, d.datacenterId, d.type, d.name, d.mgmtAddress, d.vendor, d.model, d.serial, d.owner, d.status, d.notes, req.user.id, req.user.id, t, t);
+      }
+    });
+    audit(db, req.user, 'device.import', { corpId: c.id, target: `${created}건 생성 · ${updated}건 수정`, detail: { rows: result.rows, created, updated } });
+    res.json(result);
   }));
 
   // ── 법인에 적용된 정책 ─────────────────────────────────────────
