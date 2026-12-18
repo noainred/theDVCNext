@@ -32,7 +32,7 @@ export default function EventGuide({ corpId, eventId }) {
           <h2><span className={`badge ${e.kind === 'down' ? 'bad' : 'warn'}`}>{e.kindLabel}</span> {e.deviceName}</h2>
           <p className="sub muted">
             {label(e.deviceType)} · 발생 {fmtTime(e.startedAt)} ({ago(e.startedAt)}) · {e.open ? <b>{dur(e.startedAt)}째 진행 중</b> : `복구 ${fmtTime(e.endedAt)} (${dur(e.startedAt, e.endedAt)})`}
-            {e.value != null && ` · 값 ${Math.round(e.value * 10) / 10}%${e.threshold != null ? ` / 임계 ${e.threshold}%` : ''}`}
+            {e.value != null && ` · 값 ${Math.round(e.value * 10) / 10}${e.kind === 'breach:latency' ? 'ms' : '%'}${e.threshold != null ? ` / 임계 ${e.threshold}${e.kind === 'breach:latency' ? 'ms' : '%'}` : ''}`}
             {e.detail && ` · ${e.detail}`}
           </p>
         </div>

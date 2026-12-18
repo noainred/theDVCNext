@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { get, label } from '../../api.js';
 import { ErrorBox, Card, Stat } from '../../components/ui.jsx';
 import { Crumbs, Tabs } from '../../components/nav.jsx';
-import { HealthBar, HealthBadge } from '../../components/health.jsx';
+import { HealthBar, HealthBadge, breachText } from '../../components/health.jsx';
 import Table from '../../components/Table.jsx';
 import { Devices, Datacenters, CorpPolicies, Members, CorpAudit } from './parts.jsx';
 import Agents from './Agents.jsx';
@@ -55,14 +55,13 @@ export default function CorpPage({ corpId, tab, me, tags = '' }) {
 }
 
 const STATES = ['up', 'down', 'unknown', 'stale', 'unreported'];
-const METRIC = { cpu: 'CPU', memory: '메모리', disk: '디스크' };
 
 /** 주의 사유 — 장애면 엣지가 보낸 내용, 임계치 초과는 값, 정책 위반은 메시지. */
 function reasons(d) {
   const out = [];
   if (d.health.state === 'down') out.push(d.live?.detail || '응답 없음');
   if (d.health.state === 'stale') out.push('엣지 보고가 끊김');
-  for (const b of d.health.breaches) out.push(`${METRIC[b.metric]} ${b.value}% ≥ ${b.threshold}%`);
+  for (const b of d.health.breaches) out.push(breachText(b));
   if (d.hardware && (d.hardware.health === 'warning' || d.hardware.health === 'critical')) out.push(`하드웨어 ${d.hardware.health === 'critical' ? '심각' : '경고'}`);
   for (const v of d.violations) out.push(v.message);
   return out;

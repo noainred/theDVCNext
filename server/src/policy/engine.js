@@ -3,7 +3,7 @@
 // 정책 종류(type)
 //   naming          : rules = { pattern: '^KR-[A-Z0-9-]+$', deviceTypes?: [...] }  장비 이름 규칙
 //   required_fields : rules = { fields: ['serial','model',...], tagKeys?: ['env',...], deviceTypes?: [...] } 필수 입력 항목·필수 태그 키
-//   monitoring      : rules = { pollIntervalSec, thresholds: { cpu, memory, disk }, forMinutes?, tagFilter? }  법인에 배포하는 감시 설정
+//   monitoring      : rules = { pollIntervalSec, thresholds: { cpu, memory, disk, ready(%), latency(ms) }, forMinutes?, tagFilter? }  법인에 배포하는 감시 설정
 //                     forMinutes: 조건이 그만큼 이어져야 이벤트를 연다(깜빡임 억제). tagFilter: 그 태그 장비에만 적용(임계치·지속 시간만 — 주기는 법인 단위)
 //
 // enforcement
@@ -71,10 +71,12 @@ export function normalizeRules(type, rules) {
     }
     const th = r.thresholds && typeof r.thresholds === 'object' ? r.thresholds : {};
     const thresholds = {};
-    for (const k of ['cpu', 'memory', 'disk']) {
+    // cpu·memory·disk·ready 는 %(0 초과 100 이하), latency 는 디스크 지연 ms(0 초과 100000 이하)
+    for (const k of ['cpu', 'memory', 'disk', 'ready', 'latency']) {
       if (th[k] === undefined || th[k] === null || th[k] === '') continue;
       const v = Number(th[k]);
-      if (!Number.isFinite(v) || v <= 0 || v > 100) return { error: `임계치 ${k} 는 0 초과 100 이하(%)입니다.` };
+      const hi = k === 'latency' ? 100000 : 100;
+      if (!Number.isFinite(v) || v <= 0 || v > hi) return { error: k === 'latency' ? '디스크 지연 임계치는 0 초과 100000 이하(ms)입니다.' : `임계치 ${k} 는 0 초과 100 이하(%)입니다.` };
       thresholds[k] = v;
     }
     if (Object.keys(thresholds).length) out.thresholds = thresholds;

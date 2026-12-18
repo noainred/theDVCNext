@@ -8,6 +8,14 @@
 export const DEFAULT_POLL_SEC = 300;
 export const STALE_FACTOR = 3;
 export const METRICS = Object.freeze(['cpu', 'memory', 'disk']);
+// 임계 감시 대상 — 사용률 3종 + vCenter 성능 카운터(CPU 준비율 %, 디스크 최대 지연 ms)
+export const COND_METRICS = Object.freeze(['cpu', 'memory', 'disk', 'ready', 'latency']);
+const PERF_FIELD = { ready: 'cpuReadyPct', latency: 'diskLatencyMs' };
+/** 보고·상태에서 감시 지표 값(없으면 null) */
+export function condValue(src, m) {
+  const v = PERF_FIELD[m] ? src?.perf?.[PERF_FIELD[m]] : src?.[m];
+  return v === undefined ? null : v;
+}
 
 export function staleAfterMs(monitoring) {
   const sec = monitoring?.pollIntervalSec || DEFAULT_POLL_SEC;
@@ -20,8 +28,8 @@ export function deviceHealth(status, monitoring, nowMs) {
   if (nowMs - status.observedAt > staleAfterMs(monitoring)) return { state: 'stale', breaches: [] };
   const th = monitoring?.thresholds || {};
   const breaches = [];
-  for (const m of METRICS) {
-    const v = status[m];
+  for (const m of COND_METRICS) {
+    const v = condValue(status, m);
     if (v !== null && v !== undefined && th[m] != null && v >= th[m]) breaches.push({ metric: m, value: v, threshold: th[m] });
   }
   return { state: status.state, breaches };

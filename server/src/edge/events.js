@@ -9,7 +9,7 @@
 // 지속 시간(forMinutes > 0): down·breach 는 조건이 처음 보인 시각을 pending_conditions 에 적어 두고, 그 뒤 보고에서도
 //   이어지며 forMinutes 가 지나야 이벤트를 연다(발생 시각 = 처음 보인 시각). 중간에 조건이 풀리면 대기를 지운다.
 // 무음(점검 시간·운영 상태 '점검'): 이벤트는 열고 닫되 muted 로 표시하고 알림은 보내지 않는다.
-import { METRICS, staleAfterMs } from './health.js';
+import { COND_METRICS, condValue, staleAfterMs } from './health.js';
 import { policiesForCorp, listPolicies } from '../policy/store.js';
 import { effectiveMonitoring } from '../policy/engine.js';
 import { enqueueEvents } from '../notify/notify.js';
@@ -32,10 +32,10 @@ export function diffConditions(report, thresholds, openKinds) {
   if (hw === 'warning' || hw === 'critical') {
     if (!has('hardware')) open.push({ kind: 'hardware', value: null, threshold: null, detail: hardwareDetail(report.hardware) });
   } else if (hw === 'ok' && has('hardware')) close.push('hardware');
-  for (const m of METRICS) {
+  for (const m of COND_METRICS) {
     const k = `breach:${m}`;
     const th = thresholds?.[m];
-    const v = report[m];
+    const v = condValue(report, m);
     if (th == null) { if (has(k)) close.push(k); continue; }
     if (v === null || v === undefined) continue;
     if (v >= th) { if (has(k)) update.push({ kind: k, value: v }); else open.push({ kind: k, value: v, threshold: th, detail: '' }); }
@@ -56,9 +56,9 @@ export function falseKinds(report, thresholds) {
   const out = [];
   if (report.state === 'up') out.push('down');
   if (report.hardware?.health === 'ok') out.push('hardware');
-  for (const m of METRICS) {
+  for (const m of COND_METRICS) {
     const th = thresholds?.[m];
-    const v = report[m];
+    const v = condValue(report, m);
     if (th == null || (v !== null && v !== undefined && v < th)) out.push(`breach:${m}`);
   }
   return out;
@@ -165,4 +165,4 @@ export function pruneEvents(db, at = Date.now()) {
     .run(at - EVENT_RETENTION_MS).changes;
 }
 
-export const KIND_LABEL = { down: '장애', stale: '보고 끊김', 'breach:cpu': 'CPU 임계 초과', 'breach:memory': '메모리 임계 초과', 'breach:disk': '디스크 임계 초과', hardware: '하드웨어 이상' };
+export const KIND_LABEL = { down: '장애', stale: '보고 끊김', 'breach:cpu': 'CPU 임계 초과', 'breach:memory': '메모리 임계 초과', 'breach:disk': '디스크 임계 초과', 'breach:ready': 'CPU 준비율 임계 초과', 'breach:latency': '디스크 지연 임계 초과', hardware: '하드웨어 이상' };

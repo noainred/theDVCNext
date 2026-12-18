@@ -54,7 +54,7 @@ function Charts({ data, withAvailability }) {
       ))}
       {withAvailability && HW.filter(([k]) => s?.[k]?.samples > 0).map(([k, t, unit]) => (
         <TrendChart
-          key={k} title={t} points={data.points} valueKey={k} maxKey={`${k}Max`} unit={unit} yMax={niceMax(s[k].max)}
+          key={k} title={t} points={data.points} valueKey={k} maxKey={`${k}Max`} unit={unit} yMax={niceMax(Math.max(s[k].max, data.thresholds?.[k] ?? 0))} threshold={data.thresholds?.[k]}
           resolutionSec={data.resolutionSec} hover={hover} onHover={setHover} gap={data.gapBuckets} {...usual(k)}
           summary={`평균 ${s[k].avg}${unit} · 최대 ${s[k].max}${unit}`}
         />

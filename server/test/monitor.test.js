@@ -118,3 +118,22 @@ test('장비 추이의 임계선은 태그 범위 정책을 따른다', async ()
   assert.equal((await t.call(s.tok.krview, 'GET', `${base()}/devices/${d.id}/metrics?range=1h`)).body.thresholds.cpu, 70);
   assert.equal((await t.call(s.tok.krview, 'GET', `${base()}/metrics?range=1h`)).body.thresholds.cpu, 90);
 });
+
+test('성능 임계 — 디스크 지연(ms)·CPU 준비율(%) 이벤트, 값이 없으면 판단하지 않는다', async () => {
+  assert.ok(normalizeRules('monitoring', { thresholds: { latency: 0 } }).error);
+  assert.ok(normalizeRules('monitoring', { thresholds: { ready: 120 } }).error);
+  assert.deepEqual(normalizeRules('monitoring', { thresholds: { latency: 500, ready: 10 } }).rules, { thresholds: { latency: 500, ready: 10 } });
+  await t.call(s.tok.admin, 'POST', '/api/policies', { name: '지연', type: 'monitoring', rules: { tagFilter: 'env:dev', thresholds: { latency: 30, ready: 10 } } });
+  const T1 = T0 + 28 * 60000; // lab-1(env:dev)은 지속 시간 정책이 없다
+  let r = await report([{ name: 'lab-1', state: 'up', perf: { diskLatencyMs: 45, cpuReadyPct: 3 } }], T1);
+  assert.equal(r.eventsOpened, 1); // 지연만(준비율 3% < 10%)
+  let ev = (await openEvents()).filter((e) => e.deviceName === 'lab-1' && ['breach:latency', 'breach:ready'].includes(e.kind));
+  assert.deepEqual(ev.map((e) => [e.kind, e.threshold]), [['breach:latency', 30]]);
+  // 성능 값이 오지 않으면 열린 이벤트를 닫지 않는다
+  await report([{ name: 'lab-1', state: 'up' }], T1 + 30000);
+  ev = (await openEvents()).filter((e) => e.deviceName === 'lab-1' && e.kind === 'breach:latency');
+  assert.equal(ev.length, 1);
+  await report([{ name: 'lab-1', state: 'up', perf: { diskLatencyMs: 5 } }], T1 + 60000);
+  ev = (await openEvents()).filter((e) => e.deviceName === 'lab-1' && e.kind === 'breach:latency');
+  assert.equal(ev.length, 0);
+});
