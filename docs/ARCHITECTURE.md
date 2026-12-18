@@ -864,6 +864,9 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
   일부 끊김·하나만 남음 '이중화 끊김'·켜진 업링크끼리 속도 다름 = 주의, 업링크 하나뿐 = 참고, 업링크 없는 내부 스위치·묶이지 않은 NIC 는 보지 않음, 받은 지 60분 넘으면 판정 안 함(stale).
   링크 상태는 구성 변경 필드 `nicLinks`('vmnic0 25G · vmnic1 끊김')로도 남아 언제 끊겼는지 보입니다. 이벤트는 만들지 않습니다(vCenter 기본 경보 'Network uplink redundancy lost' 가 vCenter 경보로 이미 들어옴).
   화면: 가상화 호스트 칸 배지('이중화 끊김' 등), 볼 것 kind `nic`(모두 끊김은 호스트마다, 주의·참고는 클러스터 한 줄), 물리 서버 화면 '물리 NIC · 업링크' 카드·살펴볼 것.
+- 업링크 수와 질문(#167): `nics.js` `nicList`(받은 지 60분 안, 나쁜 것 먼저, key down|speed|single)·`nicCounts`(bad·warn) — 컴퓨팅 요약 `nicIssues`(ESXi 카드 '업링크 N', 참고 '하나뿐' 은 세지 않음),
+  아침 요약 컴퓨팅 줄, 주간 리포트 lifecycle `nicKnown`·`nicDown`·`nicIssues`·하이라이트·합계 `hostsNicIssues`. 질문 주제 `nics`('업링크 끊긴 호스트'·'NIC 속도 다른 ESXi'·'이중화 끊긴'·'업링크 하나뿐' —
+  교체 계획 앞, '다운·끊긴·호스트·네트워크' 를 장비 상태·종류로 남기지 않음).
 
 ## 서비스 (`server/src/service/`, 컴퓨팅 › 서비스 `#/compute/services`)
 

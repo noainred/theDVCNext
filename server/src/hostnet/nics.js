@@ -171,3 +171,47 @@ export function nicChecks(cluster, hosts) {
   }
   return out;
 }
+
+/** 법인들의 ESXi 호스트(퇴역 제외)마다 판정 — 받은 것만. [{ row: { device_id, name, corp_id, datacenter_id, dc_code }, n }] */
+function judgeNics(db, corpIds, at, datacenterIds = []) {
+  if (!corpIds.length) return [];
+  const out = [];
+  for (const r of db.prepare(`SELECT h.device_id, h.data, h.observed_at, d.name, d.corp_id, d.datacenter_id, dc.code AS dc_code FROM host_nics h JOIN devices d ON d.id = h.device_id
+    JOIN datacenters dc ON dc.id = d.datacenter_id WHERE d.type = 'esxi_host' AND d.status != 'retired' AND d.corp_id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(corpIds))) {
+    if (datacenterIds.length && !datacenterIds.includes(r.datacenter_id)) continue;
+    let data = null;
+    try { data = JSON.parse(r.data); } catch { data = null; }
+    if (!data || !Array.isArray(data.nics) || !Array.isArray(data.switches)) continue;
+    out.push({ row: r, n: nicOf({ data, observedAt: r.observed_at }, at) });
+  }
+  return out;
+}
+
+/** 질문 항목 — down: 끊김(모두·이중화·일부) · speed: 속도 다름 · single: 업링크 하나뿐 · null: 문제·주의 전부 */
+export const NIC_KEYS = Object.freeze({ down: ['업링크 모두 끊김', '이중화 끊김', '업링크 일부 끊김'], speed: ['업링크 속도 다름'], single: ['업링크 하나뿐'] });
+
+/**
+ * 업링크가 걸린 ESXi 호스트 목록(질문 '업링크 끊긴 호스트'·'NIC 속도 다른 호스트'). 나쁜 것 먼저, 이름 순.
+ * → { rows:[{ corpId, deviceId, name, dc, tone, issues, up, total }], total, known(받은 지 60분 안인 호스트) }
+ */
+export function nicList(db, corpIds, { key = null, datacenterIds = [], names = [], limit = 200 } = {}, at = Date.now()) {
+  const all = judgeNics(db, corpIds, at, datacenterIds);
+  const want = key ? new Set(NIC_KEYS[key] || []) : null;
+  const lows = names.map((x) => x.toLowerCase());
+  const rows = [];
+  for (const { row, n } of all) {
+    if (n.stale) continue;
+    const issues = n.issues.filter((i) => (want ? want.has(i.label) : i.level !== 'info'));
+    if (!issues.length) continue;
+    if (lows.length && !lows.some((x) => row.name.toLowerCase().includes(x))) continue;
+    rows.push({ corpId: row.corp_id, deviceId: row.device_id, name: row.name, dc: row.dc_code, tone: issues.some((i) => i.level === 'bad') ? 'bad' : issues.some((i) => i.level === 'warn') ? 'warn' : 'info', issues, up: n.up, total: n.total });
+  }
+  rows.sort((a, b) => (RANK[b.tone] || 0) - (RANK[a.tone] || 0) || a.name.localeCompare(b.name));
+  return { rows: rows.slice(0, limit), total: rows.length, known: all.filter((x) => !x.n.stale).length };
+}
+
+/** 요약 수 — 받은 지 60분 안인 호스트 중 모두 끊김(bad)·주의(warn) 호스트 수. */
+export function nicCounts(db, corpIds, at = Date.now()) {
+  const all = judgeNics(db, corpIds, at).filter((x) => !x.n.stale);
+  return { known: all.length, bad: all.filter((x) => x.n.tone === 'bad').length, warn: all.filter((x) => x.n.tone === 'warn').length };
+}
