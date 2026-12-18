@@ -18,6 +18,8 @@ test('칸 판정 — 장비 상태·연결·유지보수, 못 받은 칸은 null
   assert.deepEqual([hostCells({ ...base, connection: 'notResponding' }).state.tone, hostCells({ ...base, connection: 'notResponding' }).state.text], ['bad', '응답 없음']);
   assert.deepEqual([hostCells({ ...base, maintenance: true }).state.tone, hostCells({ ...base, maintenance: true }).state.text], ['info', '유지보수']);
   assert.equal(hostCells({ ...base, state: null }).state, null);
+  assert.equal(hostCells({ ...base, state: 'unreported' }).state, null);
+  assert.deepEqual([hostCells({ ...base, state: 'unknown' }).state.tone, hostCells({ ...base, state: 'unknown' }).state.text], ['info', '상태 모름']);
 });
 
 test('칸 글자는 가장 나쁜 항목 — 같은 칸에 참고가 먼저 와도 문제를 앞에, 나머지는 +N', () => {
@@ -84,5 +86,62 @@ test('GET /api/compute/hosts — 나쁜 호스트 먼저, 칸 수, 범위 밖 �
     assert.equal((await t.call(tok.krview, 'GET', `/api/compute/hosts?corpId=${kr.id}`)).body.rows.length, 2);
     assert.equal((await t.call(tok.krview, 'GET', `/api/compute/hosts?corpId=${us.id}`)).status, 404);
     assert.equal((await t.call(tok.admin, 'GET', '/api/compute/hosts')).body.rows.length, 2);
+  } finally { await t.close(); }
+});
+
+// ── 하드웨어 점검표(#181) — serversView 값 그대로, 흡기 경계는 hwFacts(27·32), 보증·EOL 지남 = 주의·soonDays 안 = 참고
+test('하드웨어 칸 — 부분 다섯·흡기 경계·BMC 기록·보증/EOL, 못 받은 칸 null', async () => {
+  const { serverCells, HW_CELLS } = await import('../src/compute/hwMatrix.js');
+  assert.deepEqual(HW_CELLS.map(([k]) => k), ['state', 'psu', 'temp', 'fan', 'disk', 'memory', 'inlet', 'logs', 'warranty', 'eol']);
+  const s0 = { state: 'up', maint: null, hw: null, warrantyUntil: null, warrantyDays: null, eolDate: null, eolDays: null };
+  const c0 = serverCells(s0, 90);
+  assert.deepEqual(c0.state, { tone: 'ok', text: '정상', title: null });
+  for (const k of ['psu', 'temp', 'fan', 'disk', 'memory', 'inlet', 'logs', 'warranty', 'eol']) assert.equal(c0[k], null, k);
+  const hw = { parts: { psu: 'bad', temp: 'ok', fan: 'warn', disk: null, memory: 'ok' }, inletC: 27, logs7d: { critical: 0, warning: 2 } };
+  const c = serverCells({ ...s0, hw, warrantyUntil: '2026-01-31', warrantyDays: -10, eolDate: '2027-02-01', eolDays: 45 }, 90);
+  assert.deepEqual([c.psu.tone, c.psu.text, c.fan.tone, c.temp.tone, c.disk, c.memory.tone], ['bad', '위험', 'warn', 'ok', null, 'ok']);
+  assert.deepEqual([c.inlet.tone, c.inlet.text], ['ok', '27°C']); // 27 은 권장 범위 안(넘어야 주의)
+  assert.equal(serverCells({ ...s0, hw: { ...hw, inletC: 27.5 } }, 90).inlet.tone, 'warn');
+  assert.equal(serverCells({ ...s0, hw: { ...hw, inletC: 32 } }, 90).inlet.tone, 'warn');
+  assert.equal(serverCells({ ...s0, hw: { ...hw, inletC: 33 } }, 90).inlet.tone, 'bad');
+  assert.equal(serverCells({ ...s0, hw: { ...hw, inletC: null } }, 90).inlet, null);
+  assert.deepEqual([c.logs.tone, c.logs.text], ['warn', '경고 2']);
+  assert.deepEqual(serverCells({ ...s0, hw: { ...hw, logs7d: { critical: 1, warning: 3 } } }, 90).logs.text, '위험 1');
+  assert.deepEqual(serverCells({ ...s0, hw: { ...hw, logs7d: { critical: 0, warning: 0 } } }, 90).logs, { tone: 'ok', text: '없음', title: null });
+  assert.deepEqual([c.warranty.tone, c.warranty.text, c.eol.tone, c.eol.text], ['warn', '10일 지남', 'info', '45일 남음']);
+  assert.deepEqual(serverCells({ ...s0, eolDate: '2030-05-01', eolDays: 1200 }, 90).eol, { tone: 'ok', text: '2030-05', title: 'EOL 2030-05-01' });
+  assert.deepEqual([serverCells({ ...s0, state: 'down' }, 90).state.tone, serverCells({ ...s0, maint: { days: 2 } }, 90).state.tone, serverCells({ ...s0, state: 'unreported' }, 90).state], ['bad', 'info', null]);
+});
+
+test('GET /api/compute/hardware — ESXi·서버 함께, 나쁜 것 먼저, 기준값 응답, 범위', async () => {
+  const t = await startServer(); const s = await seed(t);
+  try {
+    const { kr, us, krDc1, tok } = s;
+    const mk = async (type, name, extra = {}) => (await t.call(tok.kradmin, 'POST', `/api/corps/${kr.id}/devices`, { datacenterId: krDc1.id, type, name, ...extra })).body.id;
+    await mk('vcenter', 'kr-vc-01');
+    const esx = await mk('esxi_host', 'esx-a');
+    const day = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+    const db1 = await mk('server', 'db-01', { warrantyUntil: day(-20), eolDate: day(400) });
+    const token = (await t.call(tok.admin, 'POST', `/api/corps/${kr.id}/agents`, { name: 'e1' })).body.token;
+    const host = (name) => ({ name, connection: 'connected', maintenance: false, cores: 32, cpuTotal: 100000, cpuUsed: 10000, memTotalMb: 524288, memUsedMb: 102400 });
+    const st = await fetch(`${t.base}/api/agent/v1/report`, { method: 'POST', headers: { authorization: `Agent ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ collectedAt: Date.now() - MIN, devices: [
+        { name: 'kr-vc-01', state: 'up', clusters: [{ key: 'c1', name: 'prod', ha: true, drs: true, hosts: [host('esx-a')] }] },
+        { name: 'esx-a', state: 'up', hardware: { health: 'critical', components: [{ kind: 'psu', name: 'PSU1', health: 'critical' }, { kind: 'temp', name: 'Inlet Temp', health: 'ok', reading: 35 }] } },
+        { name: 'db-01', state: 'up', hardware: { health: 'ok', model: 'R760', components: [{ kind: 'fan', name: 'Fan1', health: 'ok' }] } },
+      ] }) }).then((r) => r.status);
+    assert.equal(st, 200);
+    const d = (await t.call(tok.krview, 'GET', '/api/compute/hardware')).body;
+    assert.deepEqual([d.soonDays, d.inlet], [90, { recommendedMax: 27, allowedMax: 32 }]);
+    assert.deepEqual(d.rows.map((r) => [r.name, r.deviceId, r.type, r.worst, r.issues, r.cluster]), [['esx-a', esx, 'esxi_host', 'bad', 2, 'prod'], ['db-01', db1, 'server', 'warn', 1, null]]);
+    const a = d.rows[0].cells;
+    assert.deepEqual([a.psu.text, a.inlet.tone, a.inlet.text, a.fan, a.warranty], ['위험', 'bad', '35°C', null, null]);
+    const b = d.rows[1].cells;
+    assert.deepEqual([b.fan.tone, b.warranty.tone, b.eol.tone, d.rows[1].model], ['ok', 'warn', 'ok', 'R760']);
+    assert.match(b.warranty.text, /^2[01]일 지남$/); // 날짜(UTC 하루) 경계에 따라 20·21
+    assert.deepEqual([d.counts.servers, d.counts.bad, d.counts.warn, d.counts.byCell.psu, d.counts.byCell.warranty], [2, 1, 1, { bad: 1, warn: 0, known: 1 }, { bad: 0, warn: 1, known: 1 }]);
+    assert.equal((await t.call(tok.usadmin, 'GET', '/api/compute/hardware')).body.rows.length, 0);
+    assert.equal((await t.call(tok.usadmin, 'GET', `/api/compute/hardware?corpId=${kr.id}`)).status, 404);
+    assert.equal((await t.call(tok.krview, 'GET', `/api/compute/hardware?corpId=${us.id}`)).status, 404);
   } finally { await t.close(); }
 });
