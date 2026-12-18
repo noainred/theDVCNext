@@ -471,7 +471,21 @@ a.badge { text-decoration: none; } a.badge:hover { filter: brightness(.95); }
 .svc-strip { display: grid; grid-template-columns: repeat(48, minmax(0, 1fr)); gap: 1px; height: 6px; }
 .svc-strip i, .svc-hist-bar i, .svc-hist-pct i { display: block; border-radius: 1px; }
 .h-ok { background: #75e0a7; } .h-warn { background: #f79009; } .h-bad { background: #d92d20; } .h-none { background: #eaecf0; }
-.h-text-ok { color: #067647; } .h-text-warn { color: #b54708; } .h-text-bad { color: #b42318; }
+.h-text-ok { color: #067647; } .h-text-warn { color: #b54708; } .h-text-bad { color: #b42318; } .h-text-maint { color: #175cd3; }
+/* 점검 시간 — 빗금(상태 색 위에 파란 빗금), 칩·배지 */
+.svc-strip i.mt, .svc-hist-bar i.mt, .svc-hist-pct i.mt { background-image: repeating-linear-gradient(135deg, rgba(23, 92, 211, .75) 0 2px, transparent 2px 5px); }
+.svc-strip i.mt { background-image: repeating-linear-gradient(135deg, rgba(23, 92, 211, .85) 0 1.5px, transparent 1.5px 3px); }
+.badge.maint, .svc-maint-chip { background: #eff4ff; color: #175cd3; }
+.svc-maint-chip { font-size: 11px; border-radius: 4px; padding: 2px 6px; flex: none; font-weight: 600; }
+.svc-maint-form { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-end; margin: 4px 0 8px; }
+.svc-maint-form > * { min-width: 0; }
+.svc-maint-btns { display: inline-flex; gap: 6px; padding-bottom: 2px; }
+.svc-maint-list { list-style: none; padding: 0; margin: 4px 0 0; display: grid; gap: 4px; }
+.svc-maint-list li { display: grid; grid-template-columns: 4.5em 19em minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.svc-maint-list li > .badge { white-space: nowrap; justify-self: start; }
+.svc-maint-when { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.svc-maint-act { display: inline-flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+@media (max-width: 760px) { .svc-maint-list li { grid-template-columns: auto minmax(0, 1fr); padding-bottom: 4px; border-bottom: 1px solid #f2f4f7; } .svc-maint-list li .svc-hist-why, .svc-maint-act { grid-column: 1 / -1; justify-content: flex-start; } }
 .svc-hist { border: 1px solid #eaecf0; border-radius: 8px; padding: 10px 12px; margin: 4px 0 12px; }
 .svc-hist-h { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; margin-bottom: 8px; }
 .svc-hist-pct { display: flex; gap: 4px 12px; flex-wrap: wrap; color: #475467; }
@@ -481,7 +495,7 @@ a.badge { text-decoration: none; } a.badge:hover { filter: brightness(.95); }
 .svc-hist-bar i { position: absolute; top: 0; bottom: 0; border-radius: 0; box-shadow: inset -1px 0 0 #fff; }
 .svc-hist-axis { display: flex; justify-content: space-between; margin-top: 3px; }
 .svc-hist-list { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 3px; }
-.svc-hist-list li { display: grid; grid-template-columns: 9.5em 9em minmax(0, 1fr); gap: 8px; align-items: baseline; }
+.svc-hist-list li { display: grid; grid-template-columns: 9.5em 12em minmax(0, 1fr); gap: 8px; align-items: baseline; }
 .svc-hist-why { color: #475467; overflow-wrap: anywhere; min-width: 0; }
 @media (max-width: 760px) { .svc-hist-list li { grid-template-columns: 1fr; gap: 0; padding-bottom: 4px; border-bottom: 1px solid #f2f4f7; } }
 .badge-indirect { background: #fff; border: 1px dashed #98a2b3; color: #475467; }

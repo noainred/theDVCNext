@@ -1,6 +1,7 @@
 // 서비스 API — 컴퓨팅 › 서비스.
 //   GET    /api/services?corpId=     목록(나쁜 순) + 서비스 미지정 VM 묶음 후보 + 쓸 수 있는 법인
-//   GET    /api/services/:id         상세(역할 · 실행 위치 · 저장소 · 살펴볼 것 · 직접 지정 · 몰림 풀기 제안 spread)
+//   GET    /api/services/:id         상세(역할 · 실행 위치 · 저장소 · 살펴볼 것 · 직접 지정 · 몰림 풀기 제안 spread · 점검 시간 maintenance)
+//          점검 시간을 정하고 취소하는 것은 점검 시간 API(/api/corps/:corpId/downtimes, 태그 범위 service:<key>)를 그대로 쓴다 — service/maint.js
 //   GET    /api/services/:id/history?days=1|7|30  상태 기록(구간 · 상태별 시간 · 바뀐 때)
 //   GET    /api/services/:id/trend?days=30|90|365  크기 추이(VM 수·켜진 vCPU·메모리·장비·호스트, KST 일별)
 //   GET    /api/services/names?corpId=  그 법인 서비스 이름만(쓰는 서비스 고르기용)
@@ -19,7 +20,8 @@ import {
   buildServices, summarize, byBadness, suggestGroups, previewPatterns, cleanPattern, parsePatterns,
   TIERS, KEY_RE, MAX_PATTERNS, MAX_PINS, MAX_DEPS, MAX_SERVICES_PER_CORP,
 } from './services.js';
-import { stripsFor, serviceHistory, ALERT_LEVELS } from './history.js';
+import { stripsFor, maintStripsFor, serviceHistory, ALERT_LEVELS } from './history.js';
+import { serviceMaintMap, serviceDowntimes, renameServiceDowntimes } from './maint.js';
 import { serviceSlos, sloTargetOf, sloDaysInput } from './slo.js';
 import { spreadPlans } from './spread.js';
 import { serviceTrend, TREND_DAYS } from './trend.js';
@@ -169,10 +171,14 @@ export function serviceRouter(db) {
     const corpCode = new Map(corps.map((c) => [c.id, c.code]));
     const deviceIds = new Set();
     for (const s of services) for (const role of s.roles) for (const d of role.devices) deviceIds.add(d.id);
-    const strips = stripsFor(db, services.map((x) => x.id));
-    const slos = serviceSlos(db, services.map(sloRow));
+    const at = Date.now();
+    const ids = services.map((x) => x.id);
+    const strips = stripsFor(db, ids, at);
+    const maintStrips = maintStripsFor(db, ids, at);
+    const maint = serviceMaintMap(db, services, at);
+    const slos = serviceSlos(db, services.map(sloRow), at);
     res.json({
-      services: services.map((x) => ({ ...summarize(x), strip: strips.get(x.id), slo: slos.get(x.id) || null })).sort(byBadness),
+      services: services.map((x) => ({ ...summarize(x), strip: strips.get(x.id), maintStrip: maintStrips.get(x.id) || null, maint: maint.get(x.id) || null, slo: slos.get(x.id) || null })).sort(byBadness),
       unassigned: suggestGroups(unassigned, corpCode),
       totals: { services: services.length, vms: totalVms, vmsAssigned: totalVms - unassigned.length, devices: deviceIds.size, bad: services.filter((s) => s.status === 'bad').length, warn: services.filter((s) => s.status === 'warn').length },
       writableCorps: corps.filter((c) => canManageDevices(req.user, c.id)).map((c) => ({ id: c.id, code: c.code })),
@@ -199,9 +205,11 @@ export function serviceRouter(db) {
   r.get('/services/:id(\\d+)', wrap((req, res) => {
     const row = serviceOr404(db, req.user, req.params.id);
     const corp = db.prepare('SELECT id, code, name FROM corporations WHERE id = ?').get(row.corp_id);
-    const svc = buildServices(db, [corp], Date.now(), { onlyId: row.id }).services[0];
-    const slo = serviceSlos(db, [row], Date.now(), { daily: true }).get(row.id) || null;
-    res.json({ service: { ...svc, slo }, spread: spreadPlans(db, svc), pins: pinsOf(db, row.id), canWrite: canManageDevices(req.user, row.corp_id), tiers: TIERS });
+    const at = Date.now();
+    const svc = buildServices(db, [corp], at, { onlyId: row.id }).services[0];
+    const slo = serviceSlos(db, [row], at, { daily: true }).get(row.id) || null;
+    const maint = serviceMaintMap(db, [row], at).get(row.id) || null;
+    res.json({ service: { ...svc, slo, maint }, maintenance: serviceDowntimes(db, row, at), spread: spreadPlans(db, svc), pins: pinsOf(db, row.id), canWrite: canManageDevices(req.user, row.corp_id), tiers: TIERS });
   }));
 
   r.get('/services/:id(\\d+)/history', wrap((req, res) => {
@@ -268,6 +276,8 @@ export function serviceRouter(db) {
         if (x.alertLevel !== (row.alert_level || 'off')) db.prepare('UPDATE services SET alert_level = ?, alert_open_at = NULL WHERE id = ?').run(x.alertLevel, row.id);
         if (pins) savePins(db, row.id, row.corp_id, pins);
         if (deps) saveDeps(db, row.id, row.corp_id, deps);
+        // key 를 바꾸면 이 서비스용 점검 시간(태그 범위 service:<옛 key>)도 따라간다 — 장비 태그는 사람이 바꾼다.
+        renameServiceDowntimes(db, row.corp_id, row.key, x.key);
       });
     } catch (e) { mapUnique(e, `이 법인에 key '${x.key}' 인 서비스가 이미 있습니다.`); }
     audit(db, req.user, 'service.update', { corpId: row.corp_id, target: x.name, detail: { key: x.key, patterns: x.patterns, ...(pins ? { pins: pins.length } : {}), ...(deps ? { dependsOn: deps } : {}), ...(x.alertLevel !== (row.alert_level || 'off') ? { alertLevel: x.alertLevel } : {}), ...(x.sloTarget !== (row.slo_target ?? null) || x.sloDays !== (row.slo_days || 30) ? { sloTarget: x.sloTarget, sloDays: x.sloDays } : {}) } });
