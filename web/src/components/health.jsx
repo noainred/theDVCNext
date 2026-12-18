@@ -8,14 +8,16 @@ export const HEALTH = {
   stale: { text: '보고 끊김', tone: 'warn' },
   unreported: { text: '미보고', tone: 'muted' },
 };
-const METRIC = { cpu: 'CPU', memory: '메모리', disk: '디스크' };
+const METRIC = { cpu: 'CPU', memory: '메모리', disk: '디스크', ready: 'CPU 준비율', latency: '디스크 지연' };
+/** 임계 초과 한 줄 — 'CPU 92% ≥ 90%' · '디스크 지연 45ms ≥ 30ms' */
+export const breachText = (b) => { const u = b.metric === 'latency' ? 'ms' : '%'; return `${METRIC[b.metric] || b.metric} ${Math.round(b.value * 10) / 10}${u} ≥ ${b.threshold}${u}`; };
 
 export function HealthBadge({ health }) {
   const h = HEALTH[health?.state] || HEALTH.unreported;
   return (
     <span className="health">
       <span className={`dot ${h.tone}`} />{h.text}
-      {health?.breaches?.length > 0 && <span className="badge warn" title={health.breaches.map((b) => `${METRIC[b.metric]} ${b.value}% ≥ ${b.threshold}%`).join('\n')}>임계 {health.breaches.length}</span>}
+      {health?.breaches?.length > 0 && <span className="badge warn" title={health.breaches.map(breachText).join('\n')}>임계 {health.breaches.length}</span>}
     </span>
   );
 }

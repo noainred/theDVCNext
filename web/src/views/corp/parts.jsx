@@ -215,6 +215,8 @@ export function CorpPolicies({ corp }) {
             임계치 CPU <b>{mon.thresholds.cpu != null ? `${mon.thresholds.cpu}%` : '—'}</b> ·
             메모리 <b>{mon.thresholds.memory != null ? `${mon.thresholds.memory}%` : '—'}</b> ·
             디스크 <b>{mon.thresholds.disk != null ? `${mon.thresholds.disk}%` : '—'}</b>
+            {mon.thresholds.ready != null && <> · CPU 준비율 <b>{mon.thresholds.ready}%</b></>}
+            {mon.thresholds.latency != null && <> · 디스크 지연 <b>{mon.thresholds.latency}ms</b></>}
             <div className="muted">근거: {mon.sources.map((s) => `${s.name} v${s.version}`).join(', ')}</div>
           </div>
         )}
