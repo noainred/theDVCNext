@@ -243,11 +243,20 @@
 
 엣지 보고의 버전·펌웨어·하드웨어 식별 값을 장비별 마지막 구성(`device_config`)과 비교해 바뀐 항목을 `config_changes` 에 남깁니다(`inventory/inventory.js`, 1년 보관).
 
-- 출처: vCenter `about` 버전·빌드, 호스트 `summary.config.product` 버전·빌드·`summary.hardware` 제조사·모델(vSphere), Redfish BIOS·BMC 펌웨어·모델·시리얼·CPU·메모리, TLS 인증서 지문.
+- 출처: vCenter `about` 버전·빌드, 스토리지 OS 버전(Unity·PowerStore), 호스트 `summary.config.product` 버전·빌드·`summary.hardware` 제조사·모델(vSphere), Redfish BIOS·BMC 펌웨어·모델·시리얼·CPU·메모리, TLS 인증서 지문.
 - 이번 보고에 없는 값은 '모름' 이라 변경으로도 삭제로도 보지 않습니다. 처음 보는 값은 기준으로만 적습니다. 늦게 온 옛 보고(관측 시각이 마지막 반영보다 이른 것)는 무시합니다.
 - 버전 분포(`GET /api/corps/:id/versions`): BIOS·BMC 펌웨어는 모델 단위, ESXi·vCenter 버전은 장비 종류 단위로 값별 장비 수를 세고, 값이 여럿인 묶음을 앞에 둡니다.
   가장 많은 값을 기준으로 표시할 뿐 권장 버전이라는 뜻은 아닙니다.
 - 화면: 법인 › 운영(버전 분포·구성 변경), 장비 상세(구성·변경 이력). API `GET /api/corps/:id/changes?days=`.
+
+## 스토리지 용량·상태
+
+엣지가 스토리지 REST(Dell Unity · PowerStore, `edge/storage.js`)로 읽은 요약을 보냅니다. 용량 사용률은 `disk` 로 들어가 추이·용량 예측·임계치를 그대로 타고,
+컨트롤러(SP·노드)와 전체 상태는 `hardware`(하드웨어 이벤트), 풀·미해결 경보는 `device_storage`, OS 버전은 구성 변경 추적(`storageVersion`)으로 갑니다.
+
+- 중앙 정제(`storage/storage.js sanitizeStorage`): 아는 필드만 · 바이트는 0 ~ 1 EB · 사용이 전체보다 크면 그 쌍을 버림(null) · 풀 64개 상한.
+- `GET /api/corps/:id/storage`: 장비별 용량과 합계. 2시간 넘게 갱신되지 않았거나 못 읽은 장비는 합계에서 빼고 따로 셉니다. 사용률 색은 그 장비에 적용된 disk 임계치 기준.
+- 화면: 법인 개요(스토리지 용량 표 — 수집 중인 스토리지가 없으면 숨김), 장비 상세(스토리지 용량 · 풀 표).
 
 ## 로그인 2단계 인증(OTP)
 
@@ -277,6 +286,6 @@
 
 ## 아직 없는 것(다음 단계 후보)
 
-- 스토리지·네트워크 장비 실지표 수집(지금은 도달 여부 + 지표 파일).
+- 네트워크 장비 실지표 수집, Unity·PowerStore 외 스토리지(지금은 도달 여부 + 지표 파일).
 - vCenter·장비 실수집(성능·상태), Excel(.xlsx) 가져오기, SSO/LDAP, OTP QR 표시, 법인 간 장비 이관, 정책 위반 알림.
 - 로그인 실패 잠금은 메모리 기반이라 재시작 시 초기화됩니다.

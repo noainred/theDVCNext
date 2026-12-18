@@ -14,6 +14,7 @@ import { rollupWriter } from '../metrics/rollup.js';
 import { colToTags } from '../tags.js';
 import { sanitizeInventory, configWriter } from '../inventory/inventory.js';
 import { wrap, bad, HttpError } from '../validate.js';
+import { sanitizeStorage } from '../storage/storage.js';
 
 export const MAX_REPORT_DEVICES = 20000;
 const HW_HEALTH = new Set(['ok', 'warning', 'critical']);
@@ -108,6 +109,7 @@ export function sanitizeReport(body, knownNames, receivedAt) {
       perf: sanitizePerf(d.perf),
       tls: sanitizeTls(d.tls, receivedAt),
       inventory: sanitizeInventory(d.inventory),
+      storage: sanitizeStorage(d.storage),
     });
   }
   return { observedAt, items: out, unknownNames, invalid };
@@ -166,6 +168,11 @@ export function agentApiRouter(db) {
        ON CONFLICT (device_id) DO UPDATE SET not_after = excluded.not_after, data = excluded.data, observed_at = excluded.observed_at
        WHERE excluded.observed_at >= device_tls.observed_at`,
     );
+    const stUp = db.prepare(
+      `INSERT INTO device_storage (device_id, corp_id, data, observed_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (device_id) DO UPDATE SET data = excluded.data, observed_at = excluded.observed_at
+       WHERE excluded.observed_at >= device_storage.observed_at`,
+    );
     const addRollup = rollupWriter(db);
     const writeConfig = configWriter(db, c.id);
     let rolled = 0;
@@ -178,6 +185,7 @@ export function agentApiRouter(db) {
         if (changed && (prevObs.get(id) ?? -1) < rep.observedAt) { addRollup(id, c.id, s, rep.observedAt); rolled += 1; }
         if (s.hardware) hwUp.run(id, c.id, s.hardware.health, JSON.stringify(s.hardware), rep.observedAt);
         writeConfig(id, s, rep.observedAt);
+        if (s.storage) stUp.run(id, c.id, JSON.stringify(s.storage), rep.observedAt);
         if (s.tls) tlsUp.run(id, c.id, s.tls.notAfter, JSON.stringify(s.tls), s.tls.checkedAt);
         counts[s.state] += 1;
       }

@@ -10,7 +10,7 @@ import { now } from '../db.js';
 const DAY = 86400000;
 
 export const CONFIG_FIELDS = Object.freeze({
-  vcVersion: 'vCenter 버전', vcBuild: 'vCenter 빌드', esxiVersion: 'ESXi 버전', esxiBuild: 'ESXi 빌드',
+  vcVersion: 'vCenter 버전', vcBuild: 'vCenter 빌드', storageVersion: '스토리지 OS 버전', esxiVersion: 'ESXi 버전', esxiBuild: 'ESXi 빌드',
   bios: 'BIOS', bmcFirmware: 'BMC 펌웨어', vendor: '제조사', model: '모델', serial: '시리얼',
   cpuCount: 'CPU 수', memoryGiB: '메모리(GiB)', certFingerprint: '인증서(지문)',
 });
@@ -23,7 +23,7 @@ export function sanitizeInventory(i) {
   if (!i || typeof i !== 'object' || Array.isArray(i)) return null;
   const out = {
     vcVersion: str(i.vcVersion, 32), vcBuild: str(i.vcBuild, 32), esxiVersion: str(i.esxiVersion, 32), esxiBuild: str(i.esxiBuild, 32),
-    hwVendor: str(i.hwVendor), hwModel: str(i.hwModel),
+    hwVendor: str(i.hwVendor), hwModel: str(i.hwModel), storageVersion: str(i.storageVersion, 32),
   };
   return Object.values(out).some((v) => v !== null) ? out : null;
 }
@@ -34,7 +34,7 @@ export function trackedFrom(rep) {
   const hw = rep.hardware || {};
   const n = (v) => { const x = numOrNull(v); return x === null ? null : String(x); };
   return {
-    vcVersion: inv.vcVersion ?? null, vcBuild: inv.vcBuild ?? null, esxiVersion: inv.esxiVersion ?? null, esxiBuild: inv.esxiBuild ?? null,
+    vcVersion: inv.vcVersion ?? null, vcBuild: inv.vcBuild ?? null, esxiVersion: inv.esxiVersion ?? null, esxiBuild: inv.esxiBuild ?? null, storageVersion: inv.storageVersion ?? null,
     bios: hw.bios || null, bmcFirmware: hw.bmcFirmware || null,
     vendor: hw.manufacturer || inv.hwVendor || null, model: hw.model || inv.hwModel || null, serial: hw.serial || null,
     cpuCount: n(hw.cpuCount), memoryGiB: n(hw.memoryGiB),

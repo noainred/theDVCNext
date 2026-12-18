@@ -7,19 +7,21 @@
 //        자격증명은 이 파일에만 있고 중앙으로 보내지 않는다. 인증에 실패한 vCenter 는 파일이 바뀔 때까지 다시 시도하지 않는다.
 //   2-2) TLS 인증서 점검: 관리 주소(포트가 없으면 PROBE_PORT)로 TLS 핸드셰이크만 해서 서버 인증서의 만료일·발급자·신뢰 여부를 읽는다.
 //        데이터는 보내지 않는다. 장비마다 TLS_CHECK_HOURS(기본 6)시간에 한 번만 하고, 그 회차 보고에만 tls 를 싣는다. TLS_CHECK=0 이면 끔.
+//   2-3) STORAGE_FILE 이 있으면 스토리지(Dell Unity · PowerStore)에 REST 로 용량·상태·버전·미해결 경보를 읽는다(용량은 disk 사용률로도 싣는다).
 //   3) METRICS_FILE(JSON — { "장비이름": { "cpu": 41, "memory": 63, "disk": 70 } })이 있으면 지표를 붙인다.
 //      vCenter·스토리지 등 다른 수집기의 결과를 이 파일로 넘기면 된다. 못 읽은 지표는 null 로 보낸다(0 이 아니다).
 //   4) POST /api/agent/v1/report 로 보내고, 감시 설정의 수집 주기만큼 쉰 뒤 반복한다.
 //
 // 장비 데이터는 법인 밖으로 나가지 않고, 중앙에는 상태 요약만 간다. 의존성 없음(Node 22 내장 모듈만).
 //
-// 환경 변수: TLS_CHECK(0=끔) · TLS_CHECK_HOURS(기본 6) · TLS_TIMEOUT_MS(기본 5000) · VCENTERS_FILE · REDFISH_FILE · RF_DEADLINE_MS · CENTRAL_URL(필수, https 권장) · AGENT_TOKEN(필수, 중앙에서 발급한 dvce_…) · METRICS_FILE · PROBE_PORT(기본 443)
+// 환경 변수: TLS_CHECK(0=끔) · TLS_CHECK_HOURS(기본 6) · TLS_TIMEOUT_MS(기본 5000) · VCENTERS_FILE · REDFISH_FILE · RF_DEADLINE_MS · STORAGE_FILE · ST_DEADLINE_MS · CENTRAL_URL(필수, https 권장) · AGENT_TOKEN(필수, 중앙에서 발급한 dvce_…) · METRICS_FILE · PROBE_PORT(기본 443)
 //           PROBE_TIMEOUT_MS(기본 3000) · PROBE_CONCURRENCY(기본 32) · ONCE=1(한 번만 돌고 끝)
 import net from 'node:net';
 import tls from 'node:tls';
 import fs from 'node:fs';
 import { collectVcenter } from './vcenter.js';
 import { collectRedfish } from './redfish.js';
+import { collectStorage } from './storage.js';
 
 export const VERSION = '0.1.0';
 
@@ -181,6 +183,45 @@ export async function collectRedfishAll(config, file, { concurrency = 8, deadlin
   return out;
 }
 
+const TIB = 1024 ** 4;
+const tib = (b) => (b === null || b === undefined ? '—' : (b / TIB).toFixed(1));
+
+/** 스토리지 REST 수집 → { 장비이름: 보고 항목(hardware·storage 포함) }. 인증 실패는 설정 파일을 고칠 때까지 다시 로그인하지 않는다. */
+export async function collectStorageAll(config, file, { concurrency = 4, deadlineMs = 60000 } = {}) {
+  const { list, mtime } = readCredFile(file, 'STORAGE_FILE');
+  const known = new Map(config.devices.map((d) => [d.name, d]));
+  const out = {};
+  await pool(list.filter((v) => known.has(v.device)), concurrency, async (v) => {
+    const key = `st:${v.device}@${mtime}`;
+    if (authBlocked.has(key)) {
+      out[v.device] = { name: v.device, state: 'unknown', detail: '스토리지 인증 실패로 수집 중지 — 설정 파일을 고치면 다시 시도합니다', cpu: null, memory: null, disk: null };
+      return;
+    }
+    try {
+      const s = await collectStorage(v, { deadlineMs, readFile: (f) => fs.readFileSync(f) });
+      const notes = [`용량 ${tib(s.usedBytes)}/${tib(s.totalBytes)} TiB`];
+      if (s.version) notes.push(`OS ${s.version}`);
+      if (s.alerts && (s.alerts.critical || s.alerts.major)) notes.push(`미해결 경보 심각 ${s.alerts.critical}·주요 ${s.alerts.major}`);
+      const badPools = s.pools.filter((p) => p.health === 'warning' || p.health === 'critical');
+      if (badPools.length) notes.push(`풀 이상: ${badPools.slice(0, 3).map((p) => p.name).join(', ')}`);
+      if (s.partial.length) notes.push(`일부 못 읽음(${s.partial.join(', ')})`);
+      out[v.device] = {
+        name: v.device, state: 'up', detail: notes.join(' · ').slice(0, 200), cpu: null, memory: null, disk: s.usedPct,
+        hardware: {
+          health: s.health, manufacturer: s.vendor, model: s.model, serial: s.serial, powerState: null,
+          components: s.nodes.map((n) => ({ kind: 'controller', name: n.name, health: n.health })), partial: s.partial.length > 0,
+        },
+        inventory: { storageVersion: s.version },
+        storage: { kind: s.kind, totalBytes: s.totalBytes, usedBytes: s.usedBytes, pools: s.pools, alerts: s.alerts },
+      };
+    } catch (e) {
+      if (e.authFailed) authBlocked.add(key);
+      out[v.device] = { name: v.device, state: e.authFailed ? 'unknown' : 'down', detail: `스토리지: ${String(e.message).slice(0, 180)}`, cpu: null, memory: null, disk: null };
+    }
+  });
+  return out;
+}
+
 /** vCenter 수집 → { 장비이름: 보고 항목 } (vCenter 장비 + 이름이 맞는 ESXi 호스트 장비). */
 export async function collectVcenters(config, vcFile, { concurrency = 4, deadlineMs = 120000 } = {}) {
   const { list, mtime } = readVcenters(vcFile);
@@ -222,7 +263,15 @@ export async function collect(config, opts = {}) {
   const metrics = opts.metrics || {};
   const fromVc = opts.vcResults || {};
   const fromRf = opts.rfResults || {};
+  const fromSt = opts.stResults || {};
   return pool(config.devices, Number(opts.concurrency) || 32, async (d) => {
+    if (fromSt[d.name]) {
+      // 스토리지 결과가 보고 자체. cpu·memory 는 지표 파일로만, disk 는 REST 용량이 없을 때만 지표 파일로.
+      const r = { ...fromSt[d.name] };
+      const m = metrics[d.name] || {};
+      for (const k of ['cpu', 'memory', 'disk']) if (r[k] === null) r[k] = metric(m[k]);
+      return r;
+    }
     const rf = fromRf[d.name];
     // vCenter 가 상태·사용률을 줬으면 그쪽을 쓰고 하드웨어만 얹는다(ESXi 호스트). 아니면 Redfish 결과 자체가 보고.
     if (rf && fromVc[d.name]) {
@@ -265,8 +314,9 @@ export async function runOnce(env = process.env) {
   const config = await call(base, token, 'GET', '/api/agent/v1/config');
   const vcResults = await collectVcenters(config, env.VCENTERS_FILE, { deadlineMs: Number(env.VC_DEADLINE_MS) || 120000 });
   const rfResults = await collectRedfishAll(config, env.REDFISH_FILE, { deadlineMs: Number(env.RF_DEADLINE_MS) || 60000 });
+  const stResults = await collectStorageAll(config, env.STORAGE_FILE, { deadlineMs: Number(env.ST_DEADLINE_MS) || 60000 });
   const devices = await collect(config, {
-    probePort: env.PROBE_PORT, timeoutMs: env.PROBE_TIMEOUT_MS, concurrency: env.PROBE_CONCURRENCY, metrics: readMetrics(env.METRICS_FILE), vcResults, rfResults,
+    probePort: env.PROBE_PORT, timeoutMs: env.PROBE_TIMEOUT_MS, concurrency: env.PROBE_CONCURRENCY, metrics: readMetrics(env.METRICS_FILE), vcResults, rfResults, stResults,
   });
   if (env.TLS_CHECK !== '0') {
     const tlsResults = await collectTls(config, {

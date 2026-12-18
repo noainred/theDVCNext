@@ -175,6 +175,7 @@ a.badge-link { text-decoration: none; }
 .budget-bar i { display: block; height: 100%; background: #12b76a; }
 .budget-bar.warn i { background: #f79009; }
 .budget-bar.bad { background: #fecdca; }
+.budget-bar.over i { background: #f04438; }
 .daystrip { display: flex; flex-wrap: wrap; gap: 3px; margin: 4px 0 8px; }
 .daystrip .day { width: 16px; height: 22px; border-radius: 3px; background: #e3e8ef; }
 .daystrip .day.good { background: #32d583; }

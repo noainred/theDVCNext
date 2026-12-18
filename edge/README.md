@@ -24,6 +24,8 @@ CENTRAL_URL=https://dvc.example.com AGENT_TOKEN=dvce_xxx node edge/agent.js
 | `VC_DEADLINE_MS` | 120000 | vCenter 1대 수집 전체 시한. 넘으면 연결을 끊고 장애로 보고 |
 | `REDFISH_FILE` | — | 서버 BMC(Redfish) 접속 정보 JSON(아래). 있으면 하드웨어 상태를 읽는다 |
 | `RF_DEADLINE_MS` | 60000 | BMC 1대 수집 전체 시한 |
+| `STORAGE_FILE` | — | 스토리지(Dell Unity · PowerStore) REST 접속 정보 JSON(아래). 있으면 용량·상태를 읽는다 |
+| `ST_DEADLINE_MS` | 60000 | 스토리지 1대 수집 전체 시한 |
 | `ONCE` | — | `1` 이면 한 번만 돌고 끝 |
 
 ## 하는 일
@@ -78,6 +80,26 @@ vCenter 에 없는 장비는 관리 주소 TCP 도달 여부로 판단합니다.
 - 부속 하나를 못 읽어도 나머지는 보고하고 '일부 못 읽음' 으로 표시합니다. 전원이 꺼져 있으면(`PowerState: Off`) 장애로 보고합니다.
 - 같은 장비가 vCenter(ESXi 호스트)로도 수집되면 상태·사용률은 vCenter 값을 쓰고 하드웨어 정보만 덧붙입니다.
 - 실제 BMC 로는 아직 시험하지 않았습니다(가짜 BMC 로 두 스키마 방식을 시험).
+
+## 스토리지 수집(Dell Unity · PowerStore REST)
+
+`STORAGE_FILE` 예:
+
+```json
+[
+  { "device": "kr-unity-01", "kind": "unity", "url": "https://unity01.corp.local", "username": "monitor", "passwordEnv": "UNITY_PASSWORD", "caFile": "/etc/dvc/unity-ca.pem" },
+  { "device": "kr-ps-01", "kind": "powerstore", "url": "https://ps01.corp.local", "username": "monitor", "passwordEnv": "PS_PASSWORD" }
+]
+```
+
+- Unity(Unisphere REST, `X-EMC-REST-CLIENT: true`): system(모델·시리얼·health) · systemCapacity(전체·사용) · pool(풀별 용량·health) ·
+  storageProcessor(SP health) · installedSoftwareVersion(OS 버전). health 값 5·7 정상, 10·15 경고, 20 이상 심각, 0 은 '모름'.
+- PowerStore(REST): 용량은 `POST /api/rest/metrics/generate`(`space_metrics_by_cluster`)로 뽑습니다. POST 에는 `login_session` 응답 헤더의
+  `DELL-EMC-TOKEN` 을 싣습니다. 최신 점은 아직 집계 전이라 비어 있을 수 있어 하루 → 1시간 → 5분 간격 순으로 값이 있는 가장 최근 점을 씁니다.
+  장비 전체 health 필드가 없어 미해결 경보(Critical → 심각, Major → 경고)로 상태를 정합니다. 풀 개념이 없어 풀 표는 비어 있습니다.
+- 사용률은 `disk` 로도 보내므로 지표 추이·용량 예측·디스크 임계치가 그대로 적용됩니다. OS 버전은 구성 변경 추적에 들어갑니다.
+- 계정은 읽기 전용(Unity 'Operator', PowerStore 'Operator')이면 충분합니다. 401/403 이면 파일을 고칠 때까지 다시 시도하지 않습니다.
+- 실제 장비로는 아직 시험하지 않았습니다(벤더 API 문서 기준 + 가짜 서버로 시험). 응답 모양이 다르면 '일부 못 읽음' 으로 드러납니다.
 
 ## TLS 인증서 점검
 
