@@ -17,11 +17,19 @@ function securityOf(name, seed, i) {
   };
 }
 
-function inventoryOf(name, seed, i) {
+// 데모 재부팅(엣지 0.14.0 모양) — 부팅 시각은 2026-09 이후 고정(호스트마다 다름), kr-icn1-esx-02 는 재부팅 필요,
+// us-sjc1-esx-05 는 6시간마다 다시 부팅한 것처럼(가상화 화면 '최근 재부팅'·구성 변경 '부팅 시각' 데모).
+function bootOf(seed, i, at) {
+  const recent = seed === 1 && i === 17;
+  const t = recent ? Math.floor(at / (6 * 3600000)) * 6 * 3600000 : Date.UTC(2026, 8, 1) + ((seed * 7 + i * 13) % 90) * 86400000 + i * 3600000;
+  return { rebootRequired: seed === 0 && i === 2, bootTime: new Date(t).toISOString() };
+}
+
+function inventoryOf(name, seed, i, at = Date.now()) {
   if (name.includes('-esx-')) {
     // 둘째 법인 첫 데이터센터 prod 의 esx-03·04 만 옛 빌드 — 클러스터 빌드 섞임(가상화 화면 'ESXi 빌드 2종') 데모
     const [v, b] = ESXI[seed === 1 && (i === 3 || i === 4) ? 1 : 0];
-    return { esxiVersion: v, esxiBuild: b, hwVendor: 'Dell Inc.', hwModel: 'PowerEdge R750', ...securityOf(name, seed, i) };
+    return { esxiVersion: v, esxiBuild: b, hwVendor: 'Dell Inc.', hwModel: 'PowerEdge R750', ...securityOf(name, seed, i), ...bootOf(seed, i, at) };
   }
   if (name.includes('-vc-')) return { vcVersion: '8.0.3', vcBuild: seed === 2 ? '23319993' : '24091160' };
   return null;
@@ -158,7 +166,7 @@ export function demoDevices(names, seed, at, end = at, { outage = true } = {}) {
     if (name === maintHost) {
       // 유지보수 모드 — VM 이 다 빠져 사용률이 거의 없다
       return { name, state: 'up', detail: 'vCenter · connected · 유지보수 모드', cpu: 1 + Math.round(rnd(k) * 2), memory: 3 + Math.round(rnd(k + 1) * 2), disk: null,
-        inventory: inventoryOf(name, seed, i), hardware: hardwareOf(name, seed, i, at), vcMaintenance: true };
+        inventory: inventoryOf(name, seed, i, at), hardware: hardwareOf(name, seed, i, at), vcMaintenance: true };
     }
     // ESXi 는 클러스터 보고와 같은 사용 비율에 하루 주기를 조금 얹는다(쏠린 호스트는 평평하게) — 두 출처가 어긋나지 않게
     const fr = name.includes('-esx-') ? esxFrac(name, seed, names, at) : null;
@@ -168,7 +176,7 @@ export function demoDevices(names, seed, at, end = at, { outage = true } = {}) {
       cpu: down ? null : fr ? clamp(fr.cpu * 100 + (fr.tilt ? 0 : daily * 0.3) + (rnd(k) - 0.5) * 4) : Math.round(Math.max(2, Math.min(98, 45 + daily + (i % 5) * 6 + rnd(k) * 12))),
       memory: down ? null : fr ? clamp(fr.mem * 100 + (rnd(k + 1) - 0.5) * 2) : Math.round(55 + (i % 4) * 7 + rnd(k + 1) * 6),
       disk: down ? null : Math.round(40 + i * 1.5 + rnd(k + 2) * 2),
-      ...(inventoryOf(name, seed, i) ? { inventory: inventoryOf(name, seed, i) } : {}),
+      ...(inventoryOf(name, seed, i, at) ? { inventory: inventoryOf(name, seed, i, at) } : {}),
       ...(hardwareOf(name, seed, i, at) ? { hardware: hardwareOf(name, seed, i, at) } : {}),
       ...(name.includes('-esx-') ? { vcMaintenance: name === maintHost } : {}),
       ...(name.includes('-vc-') && !down ? { datastores: datastoresOf(name, seed, names.filter((n) => n.includes('-vc-')).indexOf(name), at) } : {}),

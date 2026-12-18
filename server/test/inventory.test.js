@@ -8,7 +8,7 @@ import { summarize } from '../../edge/vcenter.js';
 test('sanitizeInventory — 아는 문자열만, 모두 비면 null', () => {
   assert.deepEqual(sanitizeInventory({ esxiVersion: ' 8.0.2 ', esxiBuild: 22380479, x: 'y' }),
     { vcVersion: null, vcBuild: null, esxiVersion: '8.0.2', esxiBuild: null, hwVendor: null, hwModel: null, storageVersion: null, netVersion: null,
-      sshRunning: null, sshPolicy: null, shellRunning: null, shellPolicy: null, ntpServers: null, ntpdRunning: null, lockdown: null });
+      sshRunning: null, sshPolicy: null, shellRunning: null, shellPolicy: null, ntpServers: null, ntpdRunning: null, lockdown: null, rebootRequired: null, bootTime: null });
   assert.equal(sanitizeInventory({ esxiVersion: '' }), null);
   assert.equal(sanitizeInventory('x'), null);
 });
@@ -30,7 +30,7 @@ test('trackedFrom — 하드웨어·인벤토리·인증서에서 모으고, 하
 
 test('vCenter summarize — 호스트 버전·모델을 inventory 로', () => {
   const s = summarize([{ type: 'HostSystem', ref: 'host-1', props: { name: 'esx1', 'runtime.connectionState': 'connected', 'summary.config.product.version': '8.0.2', 'summary.config.product.build': '22380479', 'summary.hardware.model': 'R750' } }]);
-  assert.deepEqual(s.hosts[0].inventory, { esxiVersion: '8.0.2', esxiBuild: '22380479', hwVendor: null, hwModel: 'R750' });
+  assert.deepEqual(s.hosts[0].inventory, { esxiVersion: '8.0.2', esxiBuild: '22380479', hwVendor: null, hwModel: 'R750', rebootRequired: null, bootTime: null });
 });
 
 test('versionSpread — 같은 모델 안 BIOS 가 여럿이면 drift, ESXi 는 장비 종류 단위', () => {

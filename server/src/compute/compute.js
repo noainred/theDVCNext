@@ -14,6 +14,7 @@ import { policiesForCorp, listPolicies } from '../policy/store.js';
 import { effectiveWarrantySql } from '../warranty/warranty.js';
 import { buildMixOf, buildLabel } from '../cluster/builds.js';
 import { hostSecurityOf, ntpDriftOf, securityChecks, securityCounts, SECURE_SINCE_FIELDS } from './hostSecurity.js';
+import { bootOf, bootChecks } from './hostBoot.js';
 import { colToTags } from '../tags.js';
 import { inletOf } from '../util/inlet.js';
 
@@ -123,6 +124,12 @@ export function vcenterView(db, vc, at = Date.now()) {
       else e.changed[r.field] = r.ts;
     }
   }
+  // 재부팅 필요·부팅 시각(엣지 0.14.0) — hostBoot.js. 못 읽었으면 null
+  const bootOut = (id) => {
+    const e = id == null ? null : esxiOf.get(id);
+    const b = e ? bootOf(e.cfg, at) : null;
+    return b?.known ? { rebootRequired: b.rebootRequired, bootAt: b.bootAt, uptimeDays: b.uptimeDays, recent: b.recent } : null;
+  };
   const secOf = (id) => {
     const e = id == null ? null : esxiOf.get(id);
     if (!e) return null;
@@ -154,6 +161,7 @@ export function vcenterView(db, vc, at = Date.now()) {
       ...deviceOf(h.deviceId), vmsOn: on.length, vcpuOn: on.reduce((a, m) => a + (m.cpu || 0), 0), vms,
       esxi: h.deviceId != null && esxiOf.has(h.deviceId) ? { version: esxiOf.get(h.deviceId).version, build: esxiOf.get(h.deviceId).build } : null,
       sec: secOf(h.deviceId),
+      boot: bootOut(h.deviceId),
     };
   };
   const out = clusters.map((c) => {
@@ -212,7 +220,7 @@ function vcenterChecks(clusters, rows, sync, at, datastores = []) {
         ? { level: 'warn', kind: 'build', cluster: c.key, text: `${c.name}: ESXi 빌드가 ${b.groups.length}종 섞여 있습니다 — 최신 ${buildLabel(b.groups[0])} ${b.groups[0].count}대, 뒤처진 호스트 ${b.behindCount}대(${b.behind.slice(0, 3).join(', ')}${b.behindCount > 3 ? ' 외' : ''}) · ${when}.` }
         : { level: 'info', kind: 'build', cluster: c.key, text: `${c.name}: ESXi 업그레이드 진행 중으로 보입니다 — ${b.behindCount}대가 아직 ${buildLabel(b.groups[0])} 이 아님 · ${when}.` });
     }
-    out.push(...securityChecks(c, c.hosts, c.ntpDrift));
+    out.push(...securityChecks(c, c.hosts, c.ntpDrift), ...bootChecks(c, c.hosts, at));
     if (c.ha === false) out.push({ level: 'warn', kind: 'ha', cluster: c.key, text: `${c.name}: vSphere HA 가 꺼져 있습니다 — 호스트가 멈추면 VM 이 다른 호스트에서 다시 켜지지 않습니다.` });
     if (c.overcommit?.known && c.overcommit.high) out.push({ level: 'warn', kind: 'overcommit', cluster: c.key, text: `${c.name}: 과할당 vCPU ${c.overcommit.vcpuRatio ?? '—'}:1 · 메모리 ${c.overcommit.vramPct ?? '—'}% (참고 기준 4:1 · 100%).` });
     if (c.balance?.imbalanced) {
