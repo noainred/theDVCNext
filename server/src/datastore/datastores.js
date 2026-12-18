@@ -6,6 +6,7 @@
 //   값 = 넘은 곳 중 가장 높은 사용률(최신값). 이번 보고에 데이터스토어 목록이 없으면 판단하지 않는다.
 //   용량을 모르는 데이터스토어는 넘은 것으로도 정상으로도 세지 않는다.
 import { numOrNull } from '../numOrNull.js';
+import { linreg } from '../insight/insights.js';
 
 export const DEFAULT_DATASTORE_PCT = 85;
 export const MAX_DATASTORES = 2000;
@@ -77,11 +78,13 @@ const dsOut = (r) => ({
   // 씬 프로비저닝까지 다 쓰면 몇 % 인가 — (용량 − 남은 양 + 미할당) / 용량. 100% 를 넘으면 과할당.
   provisionedPct: r.capacity_gb > 0 && r.free_gb !== null && r.uncommitted_gb !== null ? Math.round(((r.capacity_gb - r.free_gb + r.uncommitted_gb) / r.capacity_gb) * 1000) / 10 : null,
   corpId: r.corp_id, corpCode: r.corp_code, vcenterName: r.vcenter_name, datacenterCode: r.dc_code,
+  forecast: r.days_to_full == null ? null : { daysToFull: r.days_to_full, slopePerDay: r.slope_per_day, r2: r.r2 },
 });
 
 /** 한 vCenter 의 데이터스토어(사용률 높은 순). */
 export function vcenterDatastores(db, vcenterId) {
-  return db.prepare(`SELECT s.*, v.name AS vcenter_name FROM datastores s JOIN devices v ON v.id = s.vcenter_id WHERE s.vcenter_id = ?
+  return db.prepare(`SELECT s.*, v.name AS vcenter_name, f.days_to_full, f.slope_per_day, f.r2 FROM datastores s JOIN devices v ON v.id = s.vcenter_id
+    LEFT JOIN datastore_forecasts f ON f.vcenter_id = s.vcenter_id AND f.ds_key = s.ds_key WHERE s.vcenter_id = ?
     ORDER BY s.used_pct IS NULL, s.used_pct DESC, s.name`).all(vcenterId).map(dsOut);
 }
 
@@ -95,9 +98,59 @@ export function hotDatastores(db, corpIds, pct, limit = 20) {
   if (corpIds !== null) { where.push('s.corp_id IN (SELECT value FROM json_each(?))'); args.push(JSON.stringify(corpIds)); }
   const FROM = 'FROM datastores s JOIN devices v ON v.id = s.vcenter_id JOIN corporations c ON c.id = s.corp_id LEFT JOIN datacenters d ON d.id = v.datacenter_id';
   const total = db.prepare(`SELECT COUNT(*) AS n ${FROM} WHERE ${where.join(' AND ')}`).get(...args).n;
-  const rows = db.prepare(`SELECT s.*, v.name AS vcenter_name, c.code AS corp_code, d.code AS dc_code ${FROM} WHERE ${where.join(' AND ')}
+  const rows = db.prepare(`SELECT s.*, v.name AS vcenter_name, c.code AS corp_code, d.code AS dc_code, f.days_to_full, f.slope_per_day, f.r2 ${FROM}
+    LEFT JOIN datastore_forecasts f ON f.vcenter_id = s.vcenter_id AND f.ds_key = s.ds_key WHERE ${where.join(' AND ')}
     ORDER BY s.accessible = 0 DESC, s.used_pct DESC LIMIT ?`).all(...args, limit).map(dsOut);
   const all = db.prepare(`SELECT COUNT(*) AS n FROM datastores s JOIN devices v ON v.id = s.vcenter_id WHERE v.status != 'retired'${corpIds !== null ? ' AND s.corp_id IN (SELECT value FROM json_each(?))' : ''}`)
     .get(...(corpIds !== null ? [JSON.stringify(corpIds)] : [])).n;
   return { total, all, rows, pct };
+}
+
+// ── 가득 참 예측 ─────────────────────────────────────────────
+// 장비 용량 예측과 같은 기준: 최근 30일 하루 값(그날 최고 사용률) 7개 이상 · 하루 +0.05%p 넘게 증가 · R² 0.5 이상일 때만. 직선 추정이라 실제와 다를 수 있다.
+export const FORECAST_DAYS = 30;
+const DAY = 86400000;
+const dayNum = (ymdStr) => (Date.parse(`${ymdStr}T00:00:00+09:00`) / DAY); // KST 날짜 → epoch 일(소수)
+
+/** 법인 하나의 데이터스토어 예측(DB 읽기만) — 은퇴한 vCenter·지금 목록에 없는 데이터스토어는 뺀다. */
+export function computeDatastoreForecasts(db, corpId, at = Date.now()) {
+  const since = ymd(at - FORECAST_DAYS * DAY);
+  const rows = db.prepare(`SELECT y.vcenter_id, y.ds_key, y.day, y.used_pct FROM datastore_daily y
+    JOIN datastores s ON s.vcenter_id = y.vcenter_id AND s.ds_key = y.ds_key JOIN devices v ON v.id = y.vcenter_id
+    WHERE s.corp_id = ? AND v.status != 'retired' AND y.day >= ? ORDER BY y.vcenter_id, y.ds_key, y.day`).all(corpId, since);
+  const series = new Map();
+  for (const r of rows) {
+    const k = `${r.vcenter_id}|${r.ds_key}`;
+    if (!series.has(k)) series.set(k, { vcenterId: r.vcenter_id, key: r.ds_key, pts: [] });
+    series.get(k).pts.push([dayNum(r.day), r.used_pct]);
+  }
+  const today = at / DAY;
+  const out = [];
+  for (const s of series.values()) {
+    if (s.pts.length < 7) continue;
+    const fit = linreg(s.pts);
+    if (!fit || fit.slope <= 0.05 || fit.r2 < 0.5) continue;
+    const current = fit.intercept + fit.slope * today;
+    out.push({
+      vcenterId: s.vcenterId, key: s.key, current: Math.round(current * 10) / 10, slopePerDay: Math.round(fit.slope * 100) / 100, r2: Math.round(fit.r2 * 100) / 100,
+      days: s.pts.length, daysToFull: Math.round((current >= 100 ? 0 : (100 - current) / fit.slope) * 10) / 10, lastDay: Math.max(...s.pts.map((p) => p[0])),
+    });
+  }
+  return out;
+}
+
+/** 저장 — 법인 하나의 예측을 통째 바꾼다(호출 쪽 트랜잭션 안에서). */
+export function storeDatastoreForecasts(db, corpId, list, at = Date.now()) {
+  db.prepare('DELETE FROM datastore_forecasts WHERE corp_id = ?').run(corpId);
+  const ins = db.prepare(`INSERT INTO datastore_forecasts (vcenter_id, ds_key, corp_id, current, slope_per_day, r2, days, days_to_full, last_day, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  for (const f of list) ins.run(f.vcenterId, f.key, corpId, f.current, f.slopePerDay, f.r2, f.days, f.daysToFull, f.lastDay, at);
+}
+
+/** 예고 이벤트(forecast)용 — vCenter 장비의 예측 항목으로 바꾼다. metric 'ds:<이름>' 은 내용에 '데이터스토어 <이름>' 으로 나온다. */
+export function asDeviceForecasts(db, list) {
+  if (!list.length) return [];
+  const names = new Map(db.prepare(`SELECT vcenter_id, ds_key, name FROM datastores WHERE vcenter_id IN (SELECT value FROM json_each(?))`)
+    .all(JSON.stringify([...new Set(list.map((f) => f.vcenterId))])).map((r) => [`${r.vcenter_id}|${r.ds_key}`, r.name]));
+  return list.map((f) => ({ deviceId: f.vcenterId, metric: `ds:${names.get(`${f.vcenterId}|${f.key}`) || f.key}`, current: f.current, slopePerDay: f.slopePerDay, daysToFull: f.daysToFull, lastDay: f.lastDay }));
 }

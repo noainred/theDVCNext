@@ -209,6 +209,16 @@ CREATE TABLE IF NOT EXISTS datastore_daily (
   used_pct REAL NOT NULL,
   PRIMARY KEY (vcenter_id, ds_key, day)
 ) WITHOUT ROWID;
+-- 데이터스토어 가득 참 예측 — 인사이트 주기(10분)가 datastore_daily(최근 30일)로 다시 맞춘 직선. 법인 단위로 통째 바꾼다.
+CREATE TABLE IF NOT EXISTS datastore_forecasts (
+  vcenter_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  ds_key TEXT NOT NULL,
+  corp_id INTEGER NOT NULL,
+  current REAL NOT NULL, slope_per_day REAL NOT NULL, r2 REAL NOT NULL, days INTEGER NOT NULL,
+  days_to_full REAL, last_day REAL NOT NULL, updated_at INTEGER NOT NULL,
+  PRIMARY KEY (vcenter_id, ds_key)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_datastore_forecasts_corp ON datastore_forecasts(corp_id);
 -- 가상 머신 목록 — 엣지가 vCenter 에서 읽어 보낸 VM(바뀌었을 때·1시간마다). vCenter 장비 단위로 통째 바꾼다(없어진 VM 은 지움).
 -- power_since 는 전원 상태가 바뀌는 것을 본 시각(처음 본 VM 은 NULL — '처음 본 때부터' 로 센다).
 CREATE TABLE IF NOT EXISTS vms (
