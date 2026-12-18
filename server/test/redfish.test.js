@@ -12,7 +12,7 @@ import { sanitizeHardware } from '../src/edge/agentApi.js';
 import { inletOf } from '../src/compute/compute.js';
 
 const ok = { State: 'Enabled', Health: 'OK' };
-function bmc(style, { failDisk = false, fanHealth = 'OK', hang = false, intake = false } = {}) {
+function bmc(style, { failDisk = false, fanHealth = 'OK', hang = false, intake = false, logs = null } = {}) {
   const stats = { auth: 0, req: 0 };
   const R = {
     '/redfish/v1': { Systems: { '@odata.id': '/redfish/v1/Systems' }, Chassis: { '@odata.id': '/redfish/v1/Chassis' }, Managers: { '@odata.id': '/redfish/v1/Managers' } },
@@ -50,6 +50,7 @@ function bmc(style, { failDisk = false, fanHealth = 'OK', hang = false, intake =
     R['/redfish/v1/Chassis/1/PowerSubsystem/PowerSupplies/1'] = { Name: 'PSU 1', Status: ok, PowerCapacityWatts: 1600 };
     R['/redfish/v1/Chassis/1/EnvironmentMetrics'] = { PowerWatts: { Reading: 388 } };
   }
+  addLogs(R, logs);
   const srv = http.createServer((req, res) => {
     stats.req += 1;
     if (req.headers.authorization !== `Basic ${Buffer.from('mon:pw').toString('base64')}`) { stats.auth += 1; res.writeHead(401); return res.end(); }
@@ -61,6 +62,65 @@ function bmc(style, { failDisk = false, fanHealth = 'OK', hang = false, intake =
   });
   return new Promise((r) => srv.listen(0, '127.0.0.1', () => r({ srv, stats, url: `http://127.0.0.1:${srv.address().port}` })));
 }
+
+// BMC 이벤트 로그 — inline(iDRAC 식 Managers/1 'Sel', 항목이 펼쳐져 옴) · expand(iLO 식 Systems/1 'IML', 링크뿐 → $expand=. 지원) ·
+// noexpand(링크뿐이고 펼치기 미지원 → 모름) · 모두 Lclog 같은 읽지 않는 로그와 함께 둔다.
+const ENTRIES = [
+  { Id: '1', Created: '2026-12-10T01:00:00Z', Severity: 'OK', Message: 'Log cleared' },
+  { Id: '2', Created: '2026-12-15T03:00:00Z', Severity: 'Warning', Message: 'Correctable memory error rate exceeded for DIMM A1.', MessageId: 'MEM0702' },
+  { Id: '3', Created: '2026-12-16T04:00:00Z', Severity: 'Critical', Message: 'Power supply 2 input lost.', MessageId: 'PSU0003' },
+  { Id: '4', Created: 'not-a-date', MessageSeverity: 'Caution', Message: 'Fan 3 RPM below threshold' },
+];
+function addLogs(R, mode) {
+  if (!mode) return;
+  R['/redfish/v1/Managers/1'] = { ...R['/redfish/v1/Managers/1'], LogServices: { '@odata.id': '/redfish/v1/Managers/1/LogServices' } };
+  R['/redfish/v1/Systems/1'] = { ...R['/redfish/v1/Systems/1'], LogServices: { '@odata.id': '/redfish/v1/Systems/1/LogServices' } };
+  R['/redfish/v1/Systems/1/LogServices'] = { Members: [] };
+  R['/redfish/v1/Managers/1/LogServices'] = { Members: [{ '@odata.id': '/redfish/v1/Managers/1/LogServices/Lclog' }] };
+  R['/redfish/v1/Managers/1/LogServices/Lclog'] = { Id: 'Lclog', Entries: { '@odata.id': '/redfish/v1/Managers/1/LogServices/Lclog/Entries' } };
+  R['/redfish/v1/Managers/1/LogServices/Lclog/Entries'] = { Members: [{ Id: 'x', Created: '2026-12-17T00:00:00Z', Severity: 'Critical', Message: 'USR0030 login failed' }] };
+  if (mode === 'inline') {
+    R['/redfish/v1/Managers/1/LogServices'].Members.push({ '@odata.id': '/redfish/v1/Managers/1/LogServices/Sel' });
+    R['/redfish/v1/Managers/1/LogServices/Sel'] = { Id: 'Sel', Entries: { '@odata.id': '/redfish/v1/Managers/1/LogServices/Sel/Entries' } };
+    R['/redfish/v1/Managers/1/LogServices/Sel/Entries'] = { Members: ENTRIES };
+  } else {
+    R['/redfish/v1'] = { ...R['/redfish/v1'], ProtocolFeaturesSupported: { ExpandQuery: { NoLinks: mode === 'expand' } } };
+    R['/redfish/v1/Systems/1/LogServices'].Members.push({ '@odata.id': '/redfish/v1/Systems/1/LogServices/IML/' });
+    R['/redfish/v1/Systems/1/LogServices/IML/'] = { Id: 'IML', Entries: { '@odata.id': '/redfish/v1/Systems/1/LogServices/IML/Entries/' } };
+    R['/redfish/v1/Systems/1/LogServices/IML/Entries/'] = { Members: ENTRIES.map((e) => ({ '@odata.id': `/redfish/v1/Systems/1/LogServices/IML/Entries/${e.Id}` })) };
+    R['/redfish/v1/Systems/1/LogServices/IML/Entries?$expand=.'] = { Members: ENTRIES };
+  }
+}
+
+test('하드웨어 기록 — 알려진 로그의 경고·위험만 새것부터, 펼칠 수 없으면 모름(null), 중앙 정제', async () => {
+  const want = [['critical', 'Power supply 2 input lost.', 'PSU0003'], ['warning', 'Correctable memory error rate exceeded for DIMM A1.', 'MEM0702'], ['warning', 'Fan 3 RPM below threshold', null]];
+  for (const [mode, source] of [['inline', 'Sel'], ['expand', 'IML']]) {
+    const b = await bmc('subsystem', { logs: mode });
+    try {
+      const r = await collectRedfish({ url: b.url, username: 'mon', password: 'pw' });
+      assert.deepEqual(r.logs.map((l) => [l.severity, l.message, l.msgId]), want, mode); // OK·Lclog 는 빠지고, 시각 모름은 맨 뒤
+      assert.deepEqual([r.logs[0].at, r.logs[2].at, r.logs[0].source], [Date.parse('2026-12-16T04:00:00Z'), null, source]);
+      assert.deepEqual(r.partial, []);
+    } finally { b.srv.close(); }
+  }
+  for (const mode of ['noexpand', null]) {
+    const b = await bmc('subsystem', { logs: mode });
+    try { assert.equal((await collectRedfish({ url: b.url, username: 'mon', password: 'pw' })).logs, null, String(mode)); } finally { b.srv.close(); }
+  }
+  // 중앙 정제 — 경고·위험만·상한·글 길이·제어 문자·미래 시각은 수신 시각으로·2000년 전은 null·msgId 모양
+  const now = Date.parse('2026-12-18T00:00:00Z');
+  const h = sanitizeHardware({ logs: [
+    { at: now + 86400000, severity: 'critical', message: 'a\u0000b\nc', msgId: 'PSU0003', source: 'Sel' },
+    { at: 1000, severity: 'warning', message: 'x'.repeat(500), msgId: 'bad id!' },
+    { at: now, severity: 'ok', message: 'drop' }, 'junk',
+    ...Array.from({ length: 20 }, () => ({ at: now, severity: 'warning', message: 'm' })),
+  ] }, now);
+  assert.equal(h.logs.length, 8); // 앞 10개 중 'ok'·문자열 둘을 뺀 수
+  assert.deepEqual([h.logs[0].at, h.logs[0].message, h.logs[0].msgId, h.logs[0].source], [now, 'a b c', 'PSU0003', 'Sel']);
+  assert.deepEqual([h.logs[1].at, h.logs[1].message.length, h.logs[1].msgId], [null, 200, null]);
+  assert.equal(sanitizeHardware({}).logs, null); // 옛 엣지 = 모름
+  assert.deepEqual(sanitizeHardware({ logs: [] }).logs, []);
+});
 
 test('상태 해석 — Absent·Disabled 는 판정에서 뺀다', () => {
   assert.equal(healthOf({ State: 'Absent', Health: 'Critical' }), null);

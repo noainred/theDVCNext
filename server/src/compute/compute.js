@@ -287,7 +287,7 @@ export function serversView(db, corps, at = Date.now(), { datacenterId = null } 
       try { data = JSON.parse(r.hw_data); } catch { data = null; }
       if (data) {
         hw = { health: r.hw_health, parts: partsOf(data), maxTempC: data.maxTempC ?? null, inletC: inletOf(data), powerWatts: data.powerWatts ?? null, bios: data.bios ?? null, bmcFirmware: data.bmcFirmware ?? null,
-          cpuCount: data.cpuCount ?? null, memoryGiB: data.memoryGiB ?? null, powerState: data.powerState ?? null, observedAt: r.hw_at };
+          cpuCount: data.cpuCount ?? null, memoryGiB: data.memoryGiB ?? null, powerState: data.powerState ?? null, observedAt: r.hw_at, logs7d: logs7dOf(data.logs, at) };
       }
     }
     const maint = r.maint_since != null && r.maint_seen >= at - MAINT_FRESH_MS ? { since: r.maint_since, days: Math.max(0, Math.floor((at - r.maint_since) / DAY)) } : null;
@@ -311,6 +311,14 @@ export function serversView(db, corps, at = Date.now(), { datacenterId = null } 
     dcs.get(r.datacenter_id).servers.push(s);
   }
   return { datacenters: [...dcs.values()], counts, soonDays: SOON_DAYS };
+}
+
+/** BMC 하드웨어 기록 중 최근 7일 경고·위험 수 — 기록을 모르면(옛 엣지·알려진 로그 없음) null. */
+export function logs7dOf(logs, at) {
+  if (!Array.isArray(logs)) return null;
+  const o = { critical: 0, warning: 0 };
+  for (const l of logs) if (l && typeof l.at === 'number' && l.at >= at - 7 * DAY && (l.severity === 'critical' || l.severity === 'warning')) o[l.severity] += 1;
+  return o;
 }
 
 /** 머리 요약 — 탭 수와 숫자 칸. */

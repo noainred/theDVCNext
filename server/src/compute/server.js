@@ -15,6 +15,15 @@ const HEALTH_RANK = { critical: 0, warning: 1, ok: 2 };
 const PART_OF = Object.fromEntries(Object.entries(PARTS).flatMap(([part, kinds]) => kinds.map((k) => [k, part])));
 
 /** dev = { id, corp_id, datacenter_id, type } (조회 범위 확인은 라우트가 한다). 서버 종류가 아니면 null. */
+const LOG_RECENT_MS = 7 * 86400000;
+/** 저장된 하드웨어 기록(이미 정제됨)을 한 번 더 모양만 맞춘다 — 새것부터. */
+export function hwLogsOf(list) {
+  return list.filter((l) => l && typeof l === 'object' && (l.severity === 'warning' || l.severity === 'critical')).slice(0, 20).map((l) => ({
+    at: typeof l.at === 'number' ? l.at : null, severity: l.severity, message: typeof l.message === 'string' ? l.message : '', msgId: typeof l.msgId === 'string' ? l.msgId : null,
+    source: typeof l.source === 'string' ? l.source : null,
+  })).sort((a, b) => (b.at ?? -Infinity) - (a.at ?? -Infinity));
+}
+
 export function serverDetail(db, dev, at = Date.now()) {
   const corp = db.prepare('SELECT id, code, name FROM corporations WHERE id = ?').get(dev.corp_id);
   const view = serversView(db, [corp], at, { datacenterId: dev.datacenter_id });
@@ -24,10 +33,12 @@ export function serverDetail(db, dev, at = Date.now()) {
 
   // 하드웨어 구성 요소 — 나쁜 것 먼저, 같은 부분끼리
   let comps = [];
+  let logs = null; // BMC 하드웨어 기록(엣지 0.12.0+, 정제된 값) — null = 모름(옛 엣지·알려진 로그 없음), [] = 경고 없음
   const hwRow = db.prepare('SELECT data FROM device_hardware WHERE device_id = ?').get(dev.id);
   if (hwRow?.data) {
     try {
       const data = JSON.parse(hwRow.data);
+      if (Array.isArray(data?.logs)) logs = hwLogsOf(data.logs);
       if (Array.isArray(data?.components)) {
         comps = data.components.filter((c) => c && typeof c === 'object').slice(0, 300).map((c) => ({
           kind: String(c.kind || ''), part: PART_OF[c.kind] || 'other', name: String(c.name || '').slice(0, 120), health: c.health in HEALTH_RANK ? c.health : null,
@@ -91,6 +102,8 @@ export function serverDetail(db, dev, at = Date.now()) {
   const open = events.filter((e) => !e.endedAt);
   if (open.length) add(open.some((e) => e.kind === 'down' || e.kind === 'hardware') ? 'bad' : 'warn', `열린 이벤트 ${open.length}건: ${[...new Set(open.map((e) => e.kindLabel))].join(', ')}.`);
   if (host && host.vmsOn && services.length) add('info', `이 호스트가 멈추면 영향받는 서비스: ${services.map((x) => x.name).join(', ')} (켜진 VM ${host.vmsOn}대).`);
+  const recent = (logs || []).filter((l) => l.severity === 'critical' && l.at !== null && l.at >= at - LOG_RECENT_MS);
+  if (recent.length) add('warn', `BMC 하드웨어 기록 — 최근 7일 위험 ${recent.length}건: ${recent[0].message || recent[0].msgId || '(내용 없음)'}`);
   const rank = { bad: 0, warn: 1, info: 2 };
   checks.sort((a, b) => rank[a.level] - rank[b.level]);
 
@@ -100,6 +113,6 @@ export function serverDetail(db, dev, at = Date.now()) {
   });
   return {
     server: { ...s, datacenterCode: dc.code, datacenterName: dc.name, corpName: corp.name },
-    components: comps, partSummary, baselines, services, events, host, checks, soonDays: SOON_DAYS,
+    components: comps, partSummary, baselines, services, events, host, checks, soonDays: SOON_DAYS, logs,
   };
 }

@@ -106,7 +106,22 @@ function hardwareOf(name, seed, i, at) {
     serial: `${srv ? 'SV' : 'HX'}${seed}${String(i).padStart(3, '0')}K`, bios: '1.12.3', bmcFirmware: '7.10.30.00', cpuCount: 2, memoryGiB: srv ? 256 : 512,
     // 최고 온도 = 온도 센서 중 가장 높은 값(엣지와 같은 규칙), 흡기 = Inlet 센서(엣지 0.11.0+ inletC)
     powerWatts: (srv ? 310 : 520) + Math.round(rnd(k + 9) * 60), maxTempC: Math.max(...comps.filter((c) => c.kind === 'temp').map((c) => c.reading)), inletC: inlet, components: comps,
+    logs: demoLogs({ psuDown, drivePred, hot, i, seed }, at),
   };
+}
+
+// 데모 BMC 하드웨어 기록(엣지 0.12.0 logs 모양, 합성) — 이상 있는 장비는 그 원인, 몇 대는 열흘 전 지나간 경고, 나머지는 경고 없음([]).
+// 시각은 KST 그날 0시 기준이라 하루 동안 움직이지 않는다. 문구는 데모용으로 지은 것이다(벤더 메시지 원문 아님).
+function demoLogs({ psuDown, drivePred, hot, i, seed }, at) {
+  const day0 = Math.floor((at + 9 * 3600000) / 86400000) * 86400000 - 9 * 3600000;
+  const h = (hours) => Math.min(at, day0 - hours * 3600000);
+  const out = [];
+  if (psuDown) out.push({ at: h(3), severity: 'critical', message: 'Power supply PS2: input power lost.', msgId: null, source: 'Sel' },
+    { at: h(3.1), severity: 'warning', message: 'Power supply redundancy lost.', msgId: null, source: 'Sel' });
+  if (drivePred) out.push({ at: h(30), severity: 'warning', message: 'Disk 0 in Backplane 1: predictive failure reported.', msgId: null, source: 'Sel' });
+  if (hot) for (const x of [2, 9, 26]) out.push({ at: h(x), severity: 'warning', message: 'System Board Inlet Temp above upper warning threshold.', msgId: null, source: 'Sel' });
+  if ((i + seed) % 7 === 3) out.push({ at: h(24 * 10 + 5), severity: 'warning', message: 'Correctable memory errors on DIMM A2 (logging resumed).', msgId: null, source: 'Sel' });
+  return out.sort((a, b) => b.at - a.at);
 }
 
 // 데모 유지보수 모드 호스트 — clustersOf 가 유지보수로 둔 호스트(셋째 법인 둘째 vCenter mgmt 의 둘째 호스트)와 같은 장비.

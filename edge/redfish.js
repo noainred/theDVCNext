@@ -14,6 +14,11 @@ import https from 'node:https';
 
 const MAX_RESPONSE = 8 * 1024 * 1024;
 export const MAX_DRIVES = 64;
+export const MAX_LOGS = 10;
+// 하드웨어 기록(0.12.0) — 알려진 BMC 이벤트 로그 이름만 읽는다: Dell iDRAC 'Sel' · HPE iLO 'IML' · Lenovo XCC 'PlatformLog'·'StandardLog'·'ActiveLog'
+// · OpenBMC 'EventLog'. 감사·수명 주기·설정 기록(Lclog·AuditLog·IEL 등)은 로그인·설정 변경이 섞여 하드웨어 원인을 가리므로 읽지 않는다.
+export const LOG_RE = /^(sel|iml|eventlog|platformlog|standardlog|activelog)$/i;
+const LOG_SEV = { critical: 'critical', warning: 'warning', caution: 'warning' };
 const HEALTH_RANK = { ok: 0, warning: 1, critical: 2 };
 
 export class RfError extends Error {
@@ -97,6 +102,8 @@ export class RfClient {
   }
 }
 
+/** 끝 '/' 떼기 — BMC 가 준 링크라 정규식 대신 선형으로. */
+const trimSlash = (u) => { let e = u.length; while (e > 0 && u[e - 1] === '/') e -= 1; return u.slice(0, e); };
 const link = (o, k) => (o && o[k] && typeof o[k]['@odata.id'] === 'string' ? o[k]['@odata.id'] : null);
 
 /** 서버 1대 수집 → 요약. 실패한 부분은 partial 에 이름을 남긴다. */
@@ -142,9 +149,10 @@ async function summarizeServer(c) {
   if (sys.ProcessorSummary?.Status) push('cpu', '프로세서', healthOf(sys.ProcessorSummary.Status));
   if (sys.MemorySummary?.Status) push('memory', '메모리', healthOf(sys.MemorySummary.Status));
 
+  let mgr = null;
   await soft('BMC', async () => {
     const mid = (await c.members(link(root, 'Managers') || '/redfish/v1/Managers'))[0];
-    if (mid) out.bmcFirmware = str((await c.get(mid)).FirmwareVersion);
+    if (mid) { mgr = { id: mid, body: await c.get(mid) }; out.bmcFirmware = str(mgr.body.FirmwareVersion); }
   });
 
   const chId = await soft('Chassis', async () => (await c.members(link(root, 'Chassis') || '/redfish/v1/Chassis'))[0]);
@@ -220,6 +228,8 @@ async function summarizeServer(c) {
     }
   });
 
+  out.logs = await soft('로그', () => collectLogs(c, root, sys, sysId, mgr));
+
   const temps = comps.filter((x) => x.kind === 'temp' && x.reading !== null).map((x) => x.reading);
   out.maxTempC = temps.length ? Math.max(...temps) : null;
   const named = comps.filter((x) => x.kind === 'temp' && x.reading !== null && INLET_RE.test(x.name)).map((x) => x.reading);
@@ -228,4 +238,49 @@ async function summarizeServer(c) {
   if (out.health === null) out.health = worstHealth(comps.map((x) => x.health));
   out.requests = c.requests;
   return out;
+}
+
+/**
+ * BMC 이벤트 로그(DMTF LogService · LogEntry)에서 경고·위험만 — 새것부터 MAX_LOGS 개. 알려진 로그가 없으면 null(모름), 있는데 경고가 없으면 [].
+ * 첫 쪽(Members)만 본다. 항목이 링크뿐이면 서비스가 $expand 를 지원할 때만 한 번 펼쳐 받는다(항목마다 GET 하지 않는다 — 요청 수 상한).
+ * Severity 가 없으면 새 스키마의 MessageSeverity. HPE IML 의 'Caution' 은 경고로 읽는다. 시각을 못 읽으면 at = null(맨 뒤).
+ */
+async function collectLogs(c, root, sys, sysId, mgr) {
+  const svcIds = [];
+  for (const [owner, id] of [[sys, sysId], [mgr?.body, mgr?.id]]) {
+    if (!owner || !id) continue;
+    const ls = link(owner, 'LogServices');
+    if (!ls) continue;
+    for (const m of await c.members(ls)) if (LOG_RE.test(trimSlash(m).split('/').pop() || '')) svcIds.push(m);
+  }
+  if (!svcIds.length) return null;
+  const xq = root?.ProtocolFeaturesSupported?.ExpandQuery;
+  const expand = xq?.NoLinks ? '?$expand=.' : xq?.ExpandAll ? '?$expand=*' : null;
+  const rows = [];
+  let seen = false;
+  for (const id of svcIds.slice(0, 2)) {
+    const svc = await c.get(id);
+    const entries = link(svc, 'Entries');
+    if (!entries) continue;
+    let col = await c.get(entries);
+    const inline = (m) => m && typeof m === 'object' && (m.Message !== undefined || m.Severity !== undefined || m.MessageSeverity !== undefined);
+    let list = Array.isArray(col.Members) ? col.Members : [];
+    if (list.length && !list.some(inline) && expand) {
+      col = await c.get(`${trimSlash(entries)}${expand}`);
+      list = Array.isArray(col.Members) ? col.Members : [];
+    }
+    if (list.length && !list.some(inline)) continue; // 펼칠 수 없음 — 모름으로 둔다
+    seen = true;
+    const source = str(svc.Id || id.split('/').pop(), 32);
+    for (const e of list) {
+      if (!inline(e)) continue;
+      const sev = LOG_SEV[String(e.Severity ?? e.MessageSeverity ?? '').toLowerCase()];
+      if (!sev) continue;
+      const t = typeof e.Created === 'string' ? Date.parse(e.Created) : NaN;
+      rows.push({ at: Number.isFinite(t) ? t : null, severity: sev, message: str(e.Message, 200) || '', msgId: str(e.MessageId, 64), source });
+    }
+  }
+  if (!seen) return null;
+  rows.sort((a, b) => (b.at ?? -Infinity) - (a.at ?? -Infinity));
+  return rows.slice(0, MAX_LOGS);
 }
