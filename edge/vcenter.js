@@ -126,7 +126,7 @@ export class VcClient {
     this.sc = {
       rootFolder: tag(xml, 'rootFolder'), propertyCollector: tag(xml, 'propertyCollector'),
       viewManager: tag(xml, 'viewManager'), sessionManager: tag(xml, 'sessionManager'), perfManager: tag(xml, 'perfManager'),
-      version: tag(xml, 'version'),
+      version: tag(xml, 'version'), build: tag(xml, 'build'), apiType: tag(xml, 'apiType'),
     };
     if (!this.sc.propertyCollector || !this.sc.sessionManager) throw new VcError('vCenter 서비스 정보를 읽지 못했습니다.');
     await this.call(`<Login xmlns="urn:vim25"><_this type="SessionManager">${esc(this.sc.sessionManager)}</_this>`
@@ -169,7 +169,8 @@ export class VcClient {
 }
 
 const SPECS = [
-  { type: 'HostSystem', paths: ['name', 'runtime.connectionState', 'runtime.inMaintenanceMode', 'summary.hardware.cpuMhz', 'summary.hardware.numCpuCores', 'summary.hardware.memorySize', 'summary.quickStats.overallCpuUsage', 'summary.quickStats.overallMemoryUsage'] },
+  { type: 'HostSystem', paths: ['name', 'runtime.connectionState', 'runtime.inMaintenanceMode', 'summary.hardware.cpuMhz', 'summary.hardware.numCpuCores', 'summary.hardware.memorySize', 'summary.quickStats.overallCpuUsage', 'summary.quickStats.overallMemoryUsage',
+    'summary.config.product.version', 'summary.config.product.build', 'summary.hardware.vendor', 'summary.hardware.model'] },
   { type: 'VirtualMachine', paths: ['runtime.powerState', 'summary.config.template'] },
   { type: 'Datastore', paths: ['summary.capacity', 'summary.freeSpace', 'summary.accessible'] },
 ];
@@ -200,6 +201,11 @@ export function summarize(objects) {
         ref: o.ref, cores, name: p.name || o.ref, connection: conn, maintenance: p['runtime.inMaintenanceMode'] === 'true',
         cpuUsed, cpuTotal, memUsed, memTotalMb,
         cpu: ratio(cpuUsed, cpuTotal), memory: ratio(memUsed, memTotalMb),
+        // 구성(버전·하드웨어) — 변경 추적용. 못 읽으면 null.
+        inventory: {
+          esxiVersion: p['summary.config.product.version'] || null, esxiBuild: p['summary.config.product.build'] || null,
+          hwVendor: p['summary.hardware.vendor'] || null, hwModel: p['summary.hardware.model'] || null,
+        },
       });
     } else if (o.type === 'VirtualMachine') {
       if (p['summary.config.template'] === 'true') continue;
@@ -354,7 +360,7 @@ export async function collectVcenter(conf, { deadlineMs = 120000 } = {}) {
     return await Promise.race([(async () => {
       await c.login();
       try {
-        const sum = { version: c.sc.version, ...summarize(await c.retrieve(SPECS)), perf: null, perfError: null };
+        const sum = { version: c.sc.version, build: c.sc.build, ...summarize(await c.retrieve(SPECS)), perf: null, perfError: null };
         if (conf.perf !== false) {
           try {
             const per = await queryHostPerf(c, conf.url, sum.hosts.filter((h) => h.connection === 'connected'));

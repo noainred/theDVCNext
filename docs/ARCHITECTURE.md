@@ -227,6 +227,16 @@
   점검 결과가 없거나 오류(TLS 아님·응답 없음)면 그대로 둡니다. 지속 시간은 적용하지 않고, 장애 묶음(사건)에도 넣지 않습니다(예고성 이벤트).
 - 화면: 현황(법인별 만료·임박 — 있을 때만), 법인 › 운영 › TLS 인증서(만료·임박·못 읽음 먼저), 장비 상세 인증서 카드. API `GET /api/corps/:id/certs` · `GET /api/certs/summary`.
 
+## 구성 변경 추적
+
+엣지 보고의 버전·펌웨어·하드웨어 식별 값을 장비별 마지막 구성(`device_config`)과 비교해 바뀐 항목을 `config_changes` 에 남깁니다(`inventory/inventory.js`, 1년 보관).
+
+- 출처: vCenter `about` 버전·빌드, 호스트 `summary.config.product` 버전·빌드·`summary.hardware` 제조사·모델(vSphere), Redfish BIOS·BMC 펌웨어·모델·시리얼·CPU·메모리, TLS 인증서 지문.
+- 이번 보고에 없는 값은 '모름' 이라 변경으로도 삭제로도 보지 않습니다. 처음 보는 값은 기준으로만 적습니다. 늦게 온 옛 보고(관측 시각이 마지막 반영보다 이른 것)는 무시합니다.
+- 버전 분포(`GET /api/corps/:id/versions`): BIOS·BMC 펌웨어는 모델 단위, ESXi·vCenter 버전은 장비 종류 단위로 값별 장비 수를 세고, 값이 여럿인 묶음을 앞에 둡니다.
+  가장 많은 값을 기준으로 표시할 뿐 권장 버전이라는 뜻은 아닙니다.
+- 화면: 법인 › 운영(버전 분포·구성 변경), 장비 상세(구성·변경 이력). API `GET /api/corps/:id/changes?days=`.
+
 ## 로그인 2단계 인증(OTP)
 
 사용자가 스스로 켭니다(머리글의 내 이름 → 내 계정). TOTP(RFC 6238 — HMAC-SHA1 · 30초 · 6자리)로 일반 인증 앱과 맞습니다. 외부 의존성 없이 `auth/totp.js` 가 계산합니다.

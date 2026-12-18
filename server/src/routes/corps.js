@@ -20,6 +20,7 @@ import { audit } from '../audit.js';
 import { now, tx } from '../db.js';
 import { parseCsv, toCsv, unescapeFormula } from '../csv.js';
 import { tlsOut } from '../cert/tls.js';
+import { changesFor } from '../inventory/inventory.js';
 import { normalizeTags, tagsToCol, colToTags, parseTagFilter, matchTags, tagKey } from '../tags.js';
 import {
   wrap, bad, notFound, forbidden, conflict, reqStr, optStr, oneOf, intId, mapUnique, HttpError,
@@ -246,9 +247,16 @@ export function corpsRouter(db) {
     ).all(c.id, d.name);
     res.json({
       ...out, datacenter: dcOut(dc), violations: evaluateDevice(out, policies), live: st, health: deviceHealth(st, monitoring, t),
-      monitoring, muted: mutedMap(db, c.id, t).get(d.id) || null, hardware: hardwareOf(d.id), tls: tlsOut(db.prepare('SELECT * FROM device_tls WHERE device_id = ?').get(d.id), t), insights: deviceInsights(db, d.id), history, events: deviceEvents(db, d.id), canManage: canManageDevices(req.user, c.id),
+      monitoring, muted: mutedMap(db, c.id, t).get(d.id) || null, hardware: hardwareOf(d.id), tls: tlsOut(db.prepare('SELECT * FROM device_tls WHERE device_id = ?').get(d.id), t), config: configOf(d.id), configChanges: changesFor(db, c.id, { days: 365, deviceId: d.id, limit: 50, at: t }), insights: deviceInsights(db, d.id), history, events: deviceEvents(db, d.id), canManage: canManageDevices(req.user, c.id),
     });
   }));
+
+  /** 마지막 구성(버전·펌웨어) — 없거나 깨졌으면 null. */
+  function configOf(deviceId) {
+    const g = db.prepare('SELECT data, updated_at FROM device_config WHERE device_id = ?').get(deviceId);
+    if (!g) return null;
+    try { return { values: JSON.parse(g.data), updatedAt: g.updated_at }; } catch { return null; }
+  }
 
   /** 최신 하드웨어(Redfish) — 없으면 null. 저장 JSON 이 깨졌으면 null(원문을 응답에 싣지 않는다). */
   function hardwareOf(deviceId) {

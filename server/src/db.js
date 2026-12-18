@@ -313,6 +313,25 @@ CREATE TABLE IF NOT EXISTS device_tls (
   observed_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_device_tls_corp ON device_tls(corp_id);
+CREATE TABLE IF NOT EXISTS device_config (
+  device_id INTEGER PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+  corp_id INTEGER NOT NULL,
+  data TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_device_config_corp ON device_config(corp_id);
+CREATE TABLE IF NOT EXISTS config_changes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  corp_id INTEGER NOT NULL,
+  device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  ts INTEGER NOT NULL,
+  field TEXT NOT NULL,
+  old_value TEXT,
+  new_value TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_config_changes_corp_ts ON config_changes(corp_id, ts);
+CREATE INDEX IF NOT EXISTS idx_config_changes_device ON config_changes(device_id, ts);
+CREATE INDEX IF NOT EXISTS idx_config_changes_ts ON config_changes(ts);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL,
