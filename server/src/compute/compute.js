@@ -18,6 +18,7 @@ import { hostSecurityOf, ntpDriftOf, securityChecks, securityCounts, SECURE_SINC
 import { bootOf, bootChecks, bootCounts } from './hostBoot.js';
 import { hostNicsOf, nicOf, nicChecks, nicCounts, NIC_STALE_MIN } from '../hostnet/nics.js';
 import { hostPathsOf, pathOf, pathChecks, pathCounts } from '../hoststor/paths.js';
+import { hostSensorsOf, sensorOf, sensorChecks, sensorCounts } from '../hosthw/sensors.js';
 import { pgDriftOf, pgDriftChecks, driftCounts } from '../hostnet/portgroups.js';
 import { applianceOf, applianceChecks, applianceView, applianceCondition, applianceCounts } from '../appliance/appliance.js';
 import { colToTags } from '../tags.js';
@@ -160,6 +161,12 @@ export function vcenterView(db, vc, at = Date.now()) {
     const p = id == null ? null : pathOf(pathRows.get(id), at);
     return p ? { tone: p.tone, issues: p.issues, luns: p.luns, stale: p.stale } : null;
   };
+  // vCenter 하드웨어 센서(엣지 0.21.0, hosthw/sensors.js) — 칸에는 판정만(센서 목록은 물리 서버 화면)
+  const sensorRows = hostSensorsOf(db, devIds);
+  const sensorOut = (id) => {
+    const s = id == null ? null : sensorOf(sensorRows.get(id), at);
+    return s ? { tone: s.tone, issues: s.issues, stale: s.stale } : null;
+  };
   const secOf = (id) => {
     const e = id == null ? null : esxiOf.get(id);
     if (!e) return null;
@@ -194,6 +201,7 @@ export function vcenterView(db, vc, at = Date.now()) {
       boot: bootOut(h.deviceId),
       nic: nicOut(h.deviceId), netOdd: null,
       path: pathOut(h.deviceId),
+      sensor: sensorOut(h.deviceId),
     };
   };
   // 클러스터 네트워크 일관성(엣지 0.18.0 표준 포트그룹·분산 스위치 연결, hostnet/portgroups.js) — 쓰는 켜진 VM 수는 VM 칸의 nets(엣지 0.17.0+)
@@ -298,7 +306,7 @@ function vcenterChecks(clusters, rows, sync, at, datastores = [], app = null) {
         ? { level: 'warn', kind: 'build', cluster: c.key, text: `${c.name}: ESXi 빌드가 ${b.groups.length}종 섞여 있습니다 — 최신 ${buildLabel(b.groups[0])} ${b.groups[0].count}대, 뒤처진 호스트 ${b.behindCount}대(${b.behind.slice(0, 3).join(', ')}${b.behindCount > 3 ? ' 외' : ''}) · ${when}.` }
         : { level: 'info', kind: 'build', cluster: c.key, text: `${c.name}: ESXi 업그레이드 진행 중으로 보입니다 — ${b.behindCount}대가 아직 ${buildLabel(b.groups[0])} 이 아님 · ${when}.` });
     }
-    out.push(...securityChecks(c, c.hosts, c.ntpDrift), ...bootChecks(c, c.hosts, at), ...nicChecks(c, c.hosts), ...pathChecks(c, c.hosts), ...pgDriftChecks(c, c.netDrift, c.hosts));
+    out.push(...securityChecks(c, c.hosts, c.ntpDrift), ...bootChecks(c, c.hosts, at), ...nicChecks(c, c.hosts), ...pathChecks(c, c.hosts), ...sensorChecks(c, c.hosts), ...pgDriftChecks(c, c.netDrift, c.hosts));
     if (c.ha === false) out.push({ level: 'warn', kind: 'ha', cluster: c.key, text: `${c.name}: vSphere HA 가 꺼져 있습니다 — 호스트가 멈추면 VM 이 다른 호스트에서 다시 켜지지 않습니다.` });
     if (c.overcommit?.known && c.overcommit.high) out.push({ level: 'warn', kind: 'overcommit', cluster: c.key, text: `${c.name}: 과할당 vCPU ${c.overcommit.vcpuRatio ?? '—'}:1 · 메모리 ${c.overcommit.vramPct ?? '—'}% (참고 기준 4:1 · 100%).` });
     if (c.balance?.imbalanced) {
@@ -450,7 +458,7 @@ export function logs7dOf(logs, at) {
 
 /** 머리 요약 — 탭 수와 숫자 칸. */
 export function computeSummary(db, corps, at = Date.now()) {
-  if (!corps.length) return { vcenters: 0, clusters: 0, clusterIssues: 0, clusterImbalanced: 0, hosts: 0, maintHosts: 0, vms: 0, vmsOn: 0, servers: 0, esxi: 0, hwIssues: 0, services: 0, secureWarn: 0, rebootNeeded: 0, vmOsEol: 0, vmOsEolSoon: 0, vcApplianceIssues: 0, vcBackupIssues: 0, nicIssues: 0, pathIssues: 0, netDrift: 0, vmMemReclaim: 0, vmConnBad: 0, vmConsolidate: 0 };
+  if (!corps.length) return { vcenters: 0, clusters: 0, clusterIssues: 0, clusterImbalanced: 0, hosts: 0, maintHosts: 0, vms: 0, vmsOn: 0, servers: 0, esxi: 0, hwIssues: 0, services: 0, secureWarn: 0, rebootNeeded: 0, vmOsEol: 0, vmOsEolSoon: 0, vcApplianceIssues: 0, vcBackupIssues: 0, nicIssues: 0, pathIssues: 0, sensorIssues: 0, netDrift: 0, vmMemReclaim: 0, vmConnBad: 0, vmConsolidate: 0 };
   const q = (sql) => db.prepare(sql).get(ids(corps));
   const dev = q(`SELECT SUM(type = 'vcenter') AS vc, SUM(type = 'esxi_host') AS esxi, SUM(type IN ('esxi_host', 'server')) AS servers FROM devices
     WHERE status != 'retired' AND corp_id IN (SELECT value FROM json_each(?))`);
@@ -479,6 +487,8 @@ export function computeSummary(db, corps, at = Date.now()) {
     nicIssues: (() => { const n = nicCounts(db, corps.map((c) => c.id), at); return n.bad + n.warn; })(),
     // 스토리지 경로(멀티패스)가 끊긴 ESXi 호스트(모든 경로 끊긴 LUN·이중화/일부 끊김) — hoststor/paths.js 판정 그대로(참고 '하나뿐'·'꺼 둠' 은 세지 않음)
     pathIssues: (() => { const n = pathCounts(db, corps.map((c) => c.id), at); return n.bad + n.warn; })(),
+    // vCenter 하드웨어 센서가 노랑·빨강인 ESXi 호스트(엣지 0.21.0+) — hosthw/sensors.js 판정 그대로
+    sensorIssues: (() => { const n = sensorCounts(db, corps.map((c) => c.id), at); return n.bad + n.warn; })(),
     // 같은 클러스터 호스트끼리 포트그룹·VLAN·분산 스위치 연결이 달라 VM 을 옮기지 못하거나 다른 VLAN 에 붙을 수 있는 클러스터 — hostnet/portgroups.js(주의만)
     netDrift: driftCounts(db, corps.map((c) => c.id), at).warn,
     // 메모리 회수(벌룬·스왑) 중인 켜진 VM · 관리 연결 이상(고아·접근 불가) VM · 디스크 통합 필요 VM — vms.js 점검 항목 그대로(엣지 0.19.0+)

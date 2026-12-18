@@ -42,6 +42,7 @@ function ComputeFacts({ c }) {
     lc.secureWarn > 0 && <span key="w" className="warn-fact">보안 구성 주의 호스트 {lc.secureWarn}</span>,
     lc.nicIssues > 0 && <span key="n" className="warn-fact">업링크 끊김·속도 다름 호스트 {lc.nicIssues}</span>,
     lc.pathIssues > 0 && <span key="p" className="warn-fact">스토리지 경로 끊긴 호스트 {lc.pathIssues}</span>,
+    lc.sensorIssues > 0 && <span key="h" className="warn-fact">vCenter 하드웨어 센서 경고 호스트 {lc.sensorIssues}</span>,
     lc.netDrift > 0 && <span key="d" className="warn-fact">네트워크 구성 다른 클러스터 {lc.netDrift}</span>,
     lc.rebootNeeded > 0 && `재부팅 필요 호스트 ${lc.rebootNeeded}`,
     lc.applianceIssues > 0 && <span key="a" className="warn-fact">vCenter 어플라이언스 이상 {lc.applianceIssues}</span>,

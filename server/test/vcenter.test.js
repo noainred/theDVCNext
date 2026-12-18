@@ -91,6 +91,15 @@ function fakeVcenter({ hang = false } = {}) {
           + `<propSet><name>config.storageDevice.multipathInfo</name><val xsi:type="HostMultipathInfo"><lun><key>key-vim.host.MultipathInfo.LogicalUnit-0200</key><id>0200</id><lun>key-vim.host.ScsiDisk-0200</lun>${pa('vmhba2:C0:T0:L0', 'active')}${pa('vmhba3:C0:T0:L0', 'dead')}</lun></val></propSet>`
           + '</objects></returnval></RetrievePropertiesExResponse>');
       }
+      if (body.includes('RetrievePropertiesEx') && body.includes('<pathSet>runtime.healthSystemRuntime.hardwareStatusInfo</pathSet>')) {
+        stats.hostHwReads = (stats.hostHwReads || 0) + 1;
+        // 센서 둘(정상 팬·빨강 전원) + 메모리 요소 노랑
+        const se = (n, k, ty, rd, mo, u) => `<HostNumericSensorInfo><name>${n}</name><healthState><label>${k}</label><summary>s</summary><key>${k}</key></healthState><currentReading>${rd}</currentReading><unitModifier>${mo}</unitModifier><baseUnits>${u}</baseUnits><rateUnits>none</rateUnits><sensorType>${ty}</sensorType></HostNumericSensorInfo>`;
+        return ok('<RetrievePropertiesExResponse><returnval><objects><obj type="HostSystem">host-1</obj>'
+          + `<propSet><name>runtime.healthSystemRuntime.systemHealthInfo.numericSensorInfo</name><val xsi:type="ArrayOfHostNumericSensorInfo">${se('Fan 1', 'green', 'fan', 840000, -2, 'RPM')}${se('PS2 AC lost', 'red', 'power', 0, 0, 'unspecified')}</val></propSet>`
+          + '<propSet><name>runtime.healthSystemRuntime.hardwareStatusInfo</name><val xsi:type="HostHardwareStatusInfo"><memoryStatusInfo xsi:type="HostHardwareElementInfo"><name>DIMM_A2</name><status><label>Yellow</label><summary>s</summary><key>Yellow</key></status></memoryStatusInfo></val></propSet>'
+          + '</objects></returnval></RetrievePropertiesExResponse>');
+      }
       if (body.includes('RetrievePropertiesEx') && body.includes('<type>ClusterComputeResource</type>')) {
         stats.clusterReads = (stats.clusterReads || 0) + 1;
         return ok(`<RetrievePropertiesExResponse><returnval>${obj('ClusterComputeResource', 'domain-c1', { name: 'kr-prod', 'configuration.dasConfig.enabled': 'true', 'configuration.drsConfig.enabled': 'true' })}</returnval></RetrievePropertiesExResponse>`);
@@ -128,7 +137,10 @@ test('수집 — 로그인·페이지 이어 받기·뷰 정리·로그아웃', 
   assert.equal(r.version, '8.0.2');
   assert.equal(r.hostCount, 2);
   assert.equal(r.vms, 2);
-  assert.equal(vc.stats.destroyed, 6); // 기본 뷰 + 클러스터 뷰 + 호스트 구성 뷰 + 호스트 NIC 뷰 + 호스트 스토리지 경로 뷰 + 경보 뷰
+  assert.equal(vc.stats.destroyed, 7); // 기본 뷰 + 클러스터 뷰 + 호스트 구성 뷰 + 호스트 NIC 뷰 + 호스트 스토리지 경로 뷰 + 호스트 센서 뷰 + 경보 뷰
+  // 하드웨어 센서(0.21.0) — 연결된 host-1 만
+  assert.deepEqual([r.hosts[0].sensors.total, r.hosts[0].sensors.green, r.hosts[0].sensors.red, r.hosts[0].sensors.problems.map((x) => x.name), r.hosts[0].sensors.parts, r.hosts[1].sensors, r.hostSensorsError],
+    [2, 1, 1, ['PS2 AC lost'], [{ part: 'memory', name: 'DIMM_A2', state: 'yellow' }], undefined, null]);
   // 스토리지 경로(0.20.0) — 연결된 host-1 만, LUN 하나가 경로 하나를 잃음
   assert.deepEqual([r.hosts[0].paths.luns, r.hosts[0].paths.shared, r.hosts[0].paths.degradedLuns, r.hosts[0].paths.problems.map((x) => x.downPaths), typeof r.hosts[0].paths.readAt, r.hosts[1].paths, r.hostPathsError],
     [1, 1, 1, [['vmhba3:C0:T0:L0']], 'number', undefined, null]);
