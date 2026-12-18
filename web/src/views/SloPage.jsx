@@ -49,7 +49,7 @@ export function SloResults({ rows, showSlo = false, showCorp = true }) {
 /** SLO 목록 → 법인별 결과를 한 줄씩 편 배열 */
 export const flatten = (slos) => slos.flatMap((s) => s.results.map((r) => ({ ...r, sloId: s.id, sloName: s.name, target: s.target, windowDays: s.windowDays })));
 /** 서비스 SLO(/api/services/slos) → 같은 표에 넣을 줄 */
-export const flattenServices = (list) => list.map((x) => ({ ...x, kind: 'service', sloId: `s${x.id}`, sloName: `서비스 ${x.name}`, windowDays: x.days, href: `#/compute/services?svc=${x.id}` }));
+export const flattenServices = (list) => list.map((x) => ({ ...x, kind: 'service', sloId: `s${x.id}`, sloName: `서비스 ${x.name}`, windowDays: x.days, href: `#/compute/services?svc=${x.id}&view=avail` }));
 
 /** 현황·법인 개요의 SLO 카드 — SLO 가 하나도 없으면 그리지 않는다. */
 export function SloCard({ corpId = null, title = 'SLO' }) {
