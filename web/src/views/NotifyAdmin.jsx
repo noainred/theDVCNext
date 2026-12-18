@@ -128,6 +128,7 @@ export default function NotifyAdmin({ corps, canEdit }) {
           ]}
         />
       </Card>
+      <PortalSettings canEdit={canEdit} />
       <FlapSettings canEdit={canEdit} />
       <Card title="최근 발송" actions={<button onClick={load}>새로고침</button>}>
         <Table
@@ -178,6 +179,44 @@ function FlapSettings({ canEdit }) {
         </div>
       ) : (
         <p style={{ marginBottom: 0 }}>{v.flapCount ? <>지금: <b>{v.flapWindowMin}분 안에 {v.flapCount}번</b> 열리면 플래핑으로 봅니다.</> : <b>꺼짐</b>}</p>
+      )}
+    </Card>
+  );
+}
+
+/** 포탈 주소(전사) — 알림 본문에 '포탈에서 보기' 링크를 붙인다. 비우면 링크 없음. 중앙 역할만 보이고, 바꾸기는 중앙 관리자. */
+function PortalSettings({ canEdit }) {
+  const [v, setV] = useState(null);
+  const [form, setForm] = useState(null);
+  const [error, setError] = useState(null);
+  useEffect(() => { get('/api/settings/portal').then(setV, () => setV(false)); }, []);
+  if (!v) return null; // 중앙 역할이 아니면(403) 보이지 않는다
+  const save = async () => {
+    try { setV(await put('/api/settings/portal', { baseUrl: form })); setForm(null); setError(null); } catch (e) { setError(e); }
+  };
+  let path = window.location.pathname;
+  while (path.endsWith('/')) path = path.slice(0, -1);
+  const here = `${window.location.origin}${path}`;
+  return (
+    <Card title="알림의 포탈 링크" actions={canEdit && form === null && <button onClick={() => setForm(v.baseUrl || '')}>수정</button>}>
+      <ErrorBox error={error} />
+      <p className="muted">
+        알림을 받은 사람이 채팅에서 바로 그 이벤트의 대응 가이드·사건·SLO 화면으로 가도록, 알림 끝에 ‘포탈에서 보기’ 링크를 붙입니다.
+        서버는 바깥에서 자기 주소를 알 수 없으므로 사람들이 여는 포탈 주소를 적어 주세요. 비우면 링크 없이 보냅니다.
+      </p>
+      {form !== null ? (
+        <div className="subform">
+          <div className="form">
+            <Field label="포탈 주소(http·https, ? # 없이)"><input value={form} placeholder="https://dvc.example.com" maxLength={200} onChange={(e) => setForm(e.target.value)} /></Field>
+          </div>
+          <div className="actions" style={{ marginTop: 10 }}>
+            <button className="primary" onClick={save}>저장</button>
+            {!form && <button onClick={() => setForm(here)} title="지금 이 브라우저에서 연 주소">지금 주소 넣기</button>}
+            <button onClick={() => { setForm(null); setError(null); }}>취소</button>
+          </div>
+        </div>
+      ) : (
+        <p style={{ marginBottom: 0, overflowWrap: 'anywhere' }}>{v.baseUrl ? <>지금: <b>{v.baseUrl}</b> — 예 {v.baseUrl}/#/corps/1/events/123</> : <b>정하지 않음(링크 없음)</b>}</p>
       )}
     </Card>
   );

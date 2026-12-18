@@ -9,6 +9,7 @@ import { GROWTH_MILESTONES } from '../incident/incidents.js';
 import { tx } from '../db.js';
 import { seal, open, keyFor } from '../auth/secretBox.js';
 import { parseTagFilter, matchTags, colToTags } from '../tags.js';
+import { getPortalBase, portalLink, withLink, routes } from './portalLink.js';
 
 const urlAad = (id) => `notify:${id}`;
 export const sealUrl = (db, id, url) => seal(keyFor(db), Buffer.from(url), urlAad(id));
@@ -104,8 +105,9 @@ export function buildSloPayload(format, phase, s) {
 /** SLO 상태 변화를 대기열에 넣는다(이벤트가 아니므로 event_id 없음). */
 export function enqueueSlo(db, corpId, phase, s, at = Date.now()) {
   const ins = db.prepare('INSERT INTO notify_outbox (channel_id, event_id, phase, payload, next_at, created_at) VALUES (?, NULL, ?, ?, ?, ?)');
+  const link = portalLink(getPortalBase(db), routes.slo(corpId, s.sloId));
   let n = 0;
-  for (const c of matchingChannels(db, corpId, 'slo', phase)) { ins.run(c.id, phase, JSON.stringify(buildSloPayload(c.format, phase, s)), at, at); n += 1; }
+  for (const c of matchingChannels(db, corpId, 'slo', phase)) { ins.run(c.id, phase, JSON.stringify(withLink(c.format, buildSloPayload(c.format, phase, s), link)), at, at); n += 1; }
   return n;
 }
 
@@ -121,8 +123,9 @@ export function buildPolicyPayload(format, phase, v) {
 /** 정책 위반 변화를 대기열에 넣는다(event_id 없음). */
 export function enqueuePolicy(db, corpId, phase, v, at = Date.now()) {
   const ins = db.prepare('INSERT INTO notify_outbox (channel_id, event_id, phase, payload, next_at, created_at) VALUES (?, NULL, ?, ?, ?, ?)');
+  const link = portalLink(getPortalBase(db), routes.policy(corpId));
   let n = 0;
-  for (const c of matchingChannels(db, corpId, 'policy', phase)) { ins.run(c.id, phase, JSON.stringify(buildPolicyPayload(c.format, phase, v)), at, at); n += 1; }
+  for (const c of matchingChannels(db, corpId, 'policy', phase)) { ins.run(c.id, phase, JSON.stringify(withLink(c.format, buildPolicyPayload(c.format, phase, v), link)), at, at); n += 1; }
   return n;
 }
 
@@ -138,8 +141,9 @@ export function buildAgentPayload(format, phase, a) {
 /** 엣지 연결 변화를 대기열에 넣는다(event_id 없음). */
 export function enqueueAgent(db, corpId, phase, a, at = Date.now()) {
   const ins = db.prepare('INSERT INTO notify_outbox (channel_id, event_id, phase, payload, next_at, created_at) VALUES (?, NULL, ?, ?, ?, ?)');
+  const link = portalLink(getPortalBase(db), routes.agents());
   let n = 0;
-  for (const c of matchingChannels(db, corpId, 'agent', phase)) { ins.run(c.id, phase, JSON.stringify(buildAgentPayload(c.format, phase, a)), at, at); n += 1; }
+  for (const c of matchingChannels(db, corpId, 'agent', phase)) { ins.run(c.id, phase, JSON.stringify(withLink(c.format, buildAgentPayload(c.format, phase, a), link)), at, at); n += 1; }
   return n;
 }
 
@@ -199,6 +203,7 @@ export function enqueueEvents(db, changes, at = Date.now()) {
   );
   const ins = db.prepare("INSERT INTO notify_outbox (channel_id, event_id, phase, payload, next_at, created_at) VALUES (?, ?, ?, ?, ?, ?)");
   const incRow = db.prepare('SELECT * FROM incidents WHERE id = ?');
+  const base = getPortalBase(db);
   let n = 0;
   for (const ch of changes) {
     // 플래핑 — 첫 판정(open, first)만 이벤트 단위로 한 번 알리고, 그 뒤 열림·닫힘은 보내지 않는다(기록·사건은 그대로).
@@ -214,7 +219,7 @@ export function enqueueEvents(db, changes, at = Date.now()) {
     if (ch.flap) {
       ev.flap = { count: ch.flap.count, windowMin: ch.flap.windowMin };
       for (const c of matchingChannels(db, e.corp_id, e.kind, 'open', colToTags(e.device_tags))) {
-        ins.run(c.id, e.id, 'open', JSON.stringify(buildPayload(c.format, 'open', ev)), at, at);
+        ins.run(c.id, e.id, 'open', JSON.stringify(withLink(c.format, buildPayload(c.format, 'open', ev), portalLink(base, routes.event(e.corp_id, e.id)))), at, at);
         n += 1;
       }
       continue;
@@ -239,6 +244,7 @@ export function enqueueEvents(db, changes, at = Date.now()) {
     const tags = colToTags(e.device_tags);
     for (const c of matchingChannels(db, e.corp_id, inc && (grow || incClose) ? Object.keys(incidentInfo().byKind) : e.kind, ch.phase, tags)) {
       let payload = null;
+      let incidentLevel = false; // 사건 단위 알림(확대·여러 건 복구) — 링크는 사건 화면으로
       // 태그 범위 채널은 사건으로 묶지 않고 이벤트마다 보낸다 — 사건의 첫 이벤트가 그 채널 범위 밖일 수 있어서(넘치면 속도 제한이 묶음으로 바꾼다).
       if (!c.group_incidents || !inc || c.tag_filter) {
         if (c.tag_filter && inc && (grow || incClose) && kindsMismatch(c, e.kind)) continue;
@@ -246,12 +252,15 @@ export function enqueueEvents(db, changes, at = Date.now()) {
       }
       else if (ch.phase === 'open') {
         if (incFirst) payload = buildPayload(c.format, 'open', ev);
-        else if (grow) payload = buildIncidentPayload(c.format, 'grow', incidentInfo());
+        else if (grow) { payload = buildIncidentPayload(c.format, 'grow', incidentInfo()); incidentLevel = true; }
       } else if (incClose) {
-        payload = incidentInfo().eventCount === 1 ? buildPayload(c.format, 'close', ev) : buildIncidentPayload(c.format, 'close', incidentInfo());
+        incidentLevel = incidentInfo().eventCount !== 1;
+        payload = incidentLevel ? buildIncidentPayload(c.format, 'close', incidentInfo()) : buildPayload(c.format, 'close', ev);
       }
       if (!payload) continue;
-      ins.run(c.id, e.id, ch.phase, JSON.stringify(payload), at, at);
+      // 사건 단위 알림은 사건 화면으로, 나머지는 그 이벤트의 대응 가이드로.
+      const link = portalLink(base, incidentLevel ? routes.incident(e.corp_id, inc.id) : routes.event(e.corp_id, e.id));
+      ins.run(c.id, e.id, ch.phase, JSON.stringify(withLink(c.format, payload, link)), at, at);
       n += 1;
     }
   }
@@ -281,7 +290,8 @@ export const RATE_WINDOW_MS = 60000;
 
 /** 묶음 알림 본문 — 넘친 알림의 첫 줄들을 모은다. */
 export function buildDigestPayload(format, rows) {
-  const heads = rows.map((r) => { try { return String(JSON.parse(r.payload).text || ''); } catch { return ''; } }).filter(Boolean);
+  // 첫 줄만 — 링크 줄(포탈에서 보기)은 묶음에 옮기지 않는다.
+  const heads = rows.map((r) => { try { return String(JSON.parse(r.payload).text || '').split('\n')[0]; } catch { return ''; } }).filter(Boolean);
   const open = rows.filter((r) => r.phase === 'open' || r.phase === 'grow').length;
   const close = rows.filter((r) => r.phase === 'close').length;
   const sample = heads.slice(0, 5).map((h) => `- ${h.slice(0, 200)}`).join('\n');
@@ -297,6 +307,7 @@ export function buildDigestPayload(format, rows) {
  */
 export function collapseOverflow(db, at = Date.now()) {
   let merged = 0;
+  let link;
   for (const c of db.prepare('SELECT id, format, rate_per_min FROM notify_channels WHERE rate_per_min > 0').all()) {
     const recent = db.prepare("SELECT COUNT(*) AS n FROM notify_outbox WHERE channel_id = ? AND status = 'sent' AND sent_at >= ?").get(c.id, at - RATE_WINDOW_MS).n;
     const due = db.prepare("SELECT id, phase, payload FROM notify_outbox WHERE channel_id = ? AND status = 'pending' AND attempts = 0 AND next_at <= ? ORDER BY next_at, id").all(c.id, at);
@@ -309,7 +320,7 @@ export function collapseOverflow(db, at = Date.now()) {
     const upd = db.prepare("UPDATE notify_outbox SET status = 'merged', last_error = '묶음 알림으로 보냄' WHERE id = ?");
     for (const r of rest) upd.run(r.id);
     db.prepare("INSERT INTO notify_outbox (channel_id, event_id, phase, payload, next_at, created_at) VALUES (?, NULL, 'digest', ?, ?, ?)")
-      .run(c.id, JSON.stringify(buildDigestPayload(c.format, rest)), at, at);
+      .run(c.id, JSON.stringify(withLink(c.format, buildDigestPayload(c.format, rest), link ??= portalLink(getPortalBase(db), routes.events()))), at, at);
     merged += rest.length;
   }
   return merged;
@@ -377,6 +388,7 @@ export function escalateUnacked(db, at = Date.now()) {
   if (!chans.length) return 0;
   const ins = db.prepare("INSERT INTO notify_outbox (channel_id, event_id, phase, payload, next_at, created_at) VALUES (?, ?, 'escalate', ?, ?, ?)");
   const mark = db.prepare('INSERT OR IGNORE INTO event_escalations (event_id, channel_id, sent_at) VALUES (?, ?, ?)');
+  const base = getPortalBase(db);
   return tx(db, () => {
     let n = 0;
     for (const c of chans) {
@@ -407,7 +419,7 @@ export function escalateUnacked(db, at = Date.now()) {
           id: e.id, kind: e.kind, corpCode: e.corp_code, deviceName: e.device_name, deviceType: e.device_type, startedAt: e.started_at, endedAt: null,
           value: e.value, threshold: e.threshold, detail: e.detail, unackedMin: Math.floor((at - e.started_at) / 60000), assignee: assigneeOf(db, e.incident_id),
         };
-        ins.run(c.id, e.id, JSON.stringify(buildPayload(c.format, 'escalate', ev)), at, at);
+        ins.run(c.id, e.id, JSON.stringify(withLink(c.format, buildPayload(c.format, 'escalate', ev), portalLink(base, routes.event(e.corp_id, e.id)))), at, at);
         n += 1;
       }
     }

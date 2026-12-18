@@ -7,6 +7,7 @@ import { audit } from '../audit.js';
 import { tx, now } from '../db.js';
 import { wrap, bad, notFound, reqStr, optStr, oneOf, intId, mapUnique } from '../validate.js';
 import { FORMATS, EVENT_KINDS, urlProblem, channelOut, buildPayload, postWebhook, errorText, sealUrl, openUrl } from './notify.js';
+import { getPortalBase, portalLink, withLink, routes } from './portalLink.js';
 
 function targetsOf(db, id) {
   return db.prepare('SELECT corp_id FROM notify_targets WHERE channel_id = ? ORDER BY corp_id').all(id).map((r) => r.corp_id);
@@ -133,7 +134,7 @@ export function notifyRouter(db) {
     try {
       const url = openUrl(db, row.id, row.url);
       if (url == null) throw new Error('웹훅 주소를 풀 수 없음(서버 키 확인)');
-      await postWebhook(url, buildPayload(row.format, 'test', {}));
+      await postWebhook(url, withLink(row.format, buildPayload(row.format, 'test', {}), portalLink(getPortalBase(db), routes.home())));
       audit(db, req.user, 'notify.test', { target: row.name, detail: { ok: true } });
       res.json({ ok: true });
     } catch (e) {
