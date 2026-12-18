@@ -13,6 +13,7 @@ import EventGuide from './views/corp/EventGuide.jsx';
 import ReportPage from './views/ReportPage.jsx';
 import AskPage, { AskBox } from './views/AskPage.jsx';
 import AccountPage from './views/AccountPage.jsx';
+import SloPage, { SloDetail } from './views/SloPage.jsx';
 
 const useHash = () => {
   const read = () => window.location.hash.replace(/^#/, '') || '/';
@@ -89,6 +90,9 @@ export default function App() {
   } else if (seg[0] === 'reports') {
     section = 'home';
     view = <ReportPage week={query.get('week') || ''} corpId={query.get('corpId') || ''} />;
+  } else if (seg[0] === 'slos') {
+    section = 'home';
+    view = seg[1] ? <SloDetail key={full} id={Number(seg[1])} corpId={query.get('corpId') || ''} /> : <SloPage me={me} />;
   } else if (seg[0] === 'account') {
     section = 'account';
     view = <AccountPage me={me} onLoggedOut={() => setMe(null)} />;

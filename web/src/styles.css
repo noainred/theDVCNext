@@ -170,3 +170,12 @@ a.badge-link { text-decoration: none; }
 .secret-box { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
 .secret-box .secret { font-size: 16px; letter-spacing: 1px; background: #f8fafc; border: 1px solid #e3e8ef; border-radius: 6px; padding: 6px 10px; word-break: break-all; min-width: 0; }
 .warn-box { background: #fffaeb; border: 1px solid #fedf89; color: #93370d; padding: 8px 12px; border-radius: 6px; margin-bottom: 12px; }
+.budget { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.budget-bar { display: inline-block; width: 56px; height: 6px; border-radius: 3px; background: #eef2f6; overflow: hidden; }
+.budget-bar i { display: block; height: 100%; background: #12b76a; }
+.budget-bar.warn i { background: #f79009; }
+.budget-bar.bad { background: #fecdca; }
+.daystrip { display: flex; flex-wrap: wrap; gap: 3px; margin: 4px 0 8px; }
+.daystrip .day { width: 16px; height: 22px; border-radius: 3px; background: #e3e8ef; }
+.daystrip .day.good { background: #32d583; }
+.daystrip .day.bad { background: #f04438; }

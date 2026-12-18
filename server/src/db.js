@@ -332,6 +332,17 @@ CREATE TABLE IF NOT EXISTS config_changes (
 CREATE INDEX IF NOT EXISTS idx_config_changes_corp_ts ON config_changes(corp_id, ts);
 CREATE INDEX IF NOT EXISTS idx_config_changes_device ON config_changes(device_id, ts);
 CREATE INDEX IF NOT EXISTS idx_config_changes_ts ON config_changes(ts);
+CREATE TABLE IF NOT EXISTS slos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  corp_id INTEGER REFERENCES corporations(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  target REAL NOT NULL,
+  window_days INTEGER NOT NULL,
+  device_types TEXT NOT NULL DEFAULT '[]',
+  tag_filter TEXT NOT NULL DEFAULT '',
+  updated_by TEXT NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL,

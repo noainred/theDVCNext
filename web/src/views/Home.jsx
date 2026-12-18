@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { get, fmtTime } from '../api.js';
 import Table from '../components/Table.jsx';
 import { CertSummary } from '../components/Certs.jsx';
+import { SloCard } from './SloPage.jsx';
 import { ErrorBox, Card, Stat } from '../components/ui.jsx';
 import { HealthBar, ago } from '../components/health.jsx';
 import EventsTable from '../components/EventsTable.jsx';
@@ -30,7 +31,7 @@ export default function Home({ me }) {
           <h2>{central ? '글로벌 현황' : '내 법인 현황'}</h2>
           <p className="sub">기준 {fmtTime(data.generatedAt)} · 상태는 각 법인 엣지가 보낸 최신 보고입니다.</p>
         </div>
-        <div className="actions"><a className="btn" href="#/reports">주간 리포트</a><button onClick={load}>새로고침</button></div>
+        <div className="actions"><a className="btn" href="#/slos">SLO</a><a className="btn" href="#/reports">주간 리포트</a><button onClick={load}>새로고침</button></div>
       </div>
       <div className="stats">
         <Stat label="법인" value={t.corporations} />
@@ -54,6 +55,7 @@ export default function Home({ me }) {
           <EventsTable rows={events} showCorp limit={20} canAck={(e) => me.memberships.some((m) => m.corpId === e.corpId && m.role !== 'corp_viewer')} onChange={load} />
         </Card>
       )}
+      <SloCard />
       <CertSummary />
       <Card title="인사이트 — 이상 탐지 · 용량 예측">
         <Insights url="/api/insights" showCorp />
