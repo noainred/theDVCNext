@@ -249,9 +249,16 @@ export function corpsRouter(db) {
     ).all(c.id, d.name);
     res.json({
       ...out, datacenter: dcOut(dc), violations: evaluateDevice(out, policies), live: st, health: deviceHealth(st, monitoring, t),
-      monitoring, muted: mutedMap(db, c.id, t).get(d.id) || null, hardware: hardwareOf(d.id), tls: tlsOut(db.prepare('SELECT * FROM device_tls WHERE device_id = ?').get(d.id), t), storage: storageOut(db.prepare('SELECT * FROM device_storage WHERE device_id = ?').get(d.id), t), network: networkOut(db.prepare('SELECT * FROM device_network WHERE device_id = ?').get(d.id), t), config: configOf(d.id), configChanges: changesFor(db, c.id, { days: 365, deviceId: d.id, limit: 50, at: t }), insights: deviceInsights(db, d.id), history, events: deviceEvents(db, d.id), canManage: canManageDevices(req.user, c.id),
+      monitoring, muted: mutedMap(db, c.id, t).get(d.id) || null, hardware: hardwareOf(d.id), tls: tlsOut(db.prepare('SELECT * FROM device_tls WHERE device_id = ?').get(d.id), t), storage: storageOut(db.prepare('SELECT * FROM device_storage WHERE device_id = ?').get(d.id), t), network: networkOut(db.prepare('SELECT * FROM device_network WHERE device_id = ?').get(d.id), t), transfer: pendingTransfer(d.id), config: configOf(d.id), configChanges: changesFor(db, c.id, { days: 365, deviceId: d.id, limit: 50, at: t }), insights: deviceInsights(db, d.id), history, events: deviceEvents(db, d.id), canManage: canManageDevices(req.user, c.id),
     });
   }));
+
+  /** 대기 중인 이관 요청(보내는 쪽에서 보는 장비라 받는 법인 코드만) — 없으면 null. */
+  function pendingTransfer(deviceId) {
+    const x = db.prepare(`SELECT t.id, t.requested_at, c.code FROM device_transfers t JOIN corporations c ON c.id = t.to_corp_id
+      WHERE t.device_id = ? AND t.status = 'pending'`).get(deviceId);
+    return x ? { id: x.id, toCode: x.code, requestedAt: x.requested_at } : null;
+  }
 
   /** 마지막 구성(버전·펌웨어) — 없거나 깨졌으면 null. */
   function configOf(deviceId) {

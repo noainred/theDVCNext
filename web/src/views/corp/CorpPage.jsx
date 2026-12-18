@@ -13,6 +13,7 @@ import { CorpConfig } from '../../components/Config.jsx';
 import { SloCard } from '../SloPage.jsx';
 import { CorpStorage } from '../../components/Storage.jsx';
 import { CorpNetwork } from '../../components/Network.jsx';
+import { CorpTransfers } from '../../components/Transfer.jsx';
 import EventsTable from '../../components/EventsTable.jsx';
 import { CorpMetrics } from '../../components/MetricsPanel.jsx';
 import IncidentsTable from '../../components/IncidentsTable.jsx';
@@ -48,6 +49,7 @@ export default function CorpPage({ corpId, tab, me, tags = '' }) {
       {tab === 'policies' && <CorpPolicies corp={corp} />}
       {tab === 'ops' && (
         <>
+          <CorpTransfers corp={corp} />
           <CorpCerts corp={corp} />
           <CorpConfig corp={corp} />
           <Downtimes corp={corp} />

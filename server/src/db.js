@@ -327,6 +327,22 @@ CREATE TABLE IF NOT EXISTS device_network (
   observed_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_device_network_corp ON device_network(corp_id);
+CREATE TABLE IF NOT EXISTS device_transfers (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  from_corp_id INTEGER NOT NULL REFERENCES corporations(id) ON DELETE CASCADE,
+  to_corp_id INTEGER NOT NULL REFERENCES corporations(id) ON DELETE CASCADE,
+  to_datacenter_id INTEGER,
+  status TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  requested_by INTEGER,
+  requested_at INTEGER NOT NULL,
+  decided_by INTEGER,
+  decided_at INTEGER
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_transfer_pending ON device_transfers(device_id) WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS idx_transfer_from ON device_transfers(from_corp_id, requested_at);
+CREATE INDEX IF NOT EXISTS idx_transfer_to ON device_transfers(to_corp_id, requested_at);
 CREATE TABLE IF NOT EXISTS device_config (
   device_id INTEGER PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
   corp_id INTEGER NOT NULL,

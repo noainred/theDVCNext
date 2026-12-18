@@ -13,6 +13,7 @@ import { CertCard } from '../../components/Certs.jsx';
 import { StorageCard } from '../../components/Storage.jsx';
 import { SwitchCard } from '../../components/Network.jsx';
 import { DeviceConfig } from '../../components/Config.jsx';
+import { TransferBox } from '../../components/Transfer.jsx';
 import { AnomalyTable, ForecastTable } from '../../components/Insights.jsx';
 
 const METRICS = [['cpu', 'CPU'], ['memory', '메모리'], ['disk', '디스크']];
@@ -34,6 +35,7 @@ export default function DevicePage({ corpId, deviceId }) {
   const [d, setD] = useState(null);
   const [dcs, setDcs] = useState([]);
   const [form, setForm] = useState(null);
+  const [moving, setMoving] = useState(false);
   const [error, setError] = useState(null);
   const load = useCallback(() => Promise.all([get(`/api/corps/${corpId}`), get(`/api/corps/${corpId}/devices/${deviceId}`), get(`/api/corps/${corpId}/datacenters`)])
     .then(([c, dev, dc]) => { setCorp(c); setD(dev); setDcs(dc); }, setError), [corpId, deviceId]);
@@ -74,6 +76,7 @@ export default function DevicePage({ corpId, deviceId }) {
         {d.canManage && !form && (
           <div className="actions">
             <button onClick={() => setForm({ ...d, datacenterId: d.datacenterId })}>수정</button>
+            {!d.transfer && !moving && <button onClick={() => setMoving(true)}>다른 법인으로 이관</button>}
             <button className="danger" onClick={remove}>삭제</button>
           </div>
         )}
@@ -85,6 +88,7 @@ export default function DevicePage({ corpId, deviceId }) {
         </div>
       )}
       {form && <DeviceForm form={form} setForm={setForm} dcs={dcs} onSave={save} onCancel={() => setForm(null)} />}
+      {!form && <TransferBox corp={corp} device={d} onChange={load} open={moving} setOpen={setMoving} />}
       <div className="grid2">
         <Card title="최신 상태">
           <dl className="kv">
