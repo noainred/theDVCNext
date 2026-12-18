@@ -62,6 +62,15 @@
 - Excel(.xlsx)도 가져옵니다(`xlsx.js`, 의존성 없음): 본문 `{ xlsx: base64 }`(파일 약 6MB 까지). 첫 시트만 읽고, 수식 칸은 저장된 결과값(`<v>`)을 씁니다(계산하지 않음 —
   결과값을 저장하지 않는 도구로 만든 파일은 빈 칸). 오류 줄 번호는 Excel 행 번호. ZIP 항목 2,000개·압축 해제 32MB 상한(압축 폭탄), 시트 경로는 `xl/worksheets/` 안만.
 
+## 장비 활동 타임라인
+
+장비 상세 아래쪽 카드. `GET /api/corps/:id/devices/:id/timeline?days=7|30|90(1~365)&types=event,config,note,change`, 조회 권한이면 누구나(범위 밖 404).
+
+- 합치는 것: 이벤트 발생·확인·복구(복구는 걸린 시간, 사건 링크) · 구성 변경(`config_changes`) · 조치 기록(`event_notes`) · 사람의 변경(감사 로그 `device.*`·`check.*`·`downtime.*`·`transfer.*`).
+- 감사 로그는 장비 id 가 아니라 이름(`target`)으로 남아 있어 **이 법인 · 지금 이름** 기준으로 찾습니다(`idx_audit_corp_target`). 이름을 바꾸기 전 기록, 이관 전 다른 법인 기록은 보이지 않습니다.
+  일괄 수정만 detail 의 id 목록으로 찾습니다(감사 detail 2,000자 한도 때문에 아주 큰 일괄 수정은 앞쪽 장비만).
+- 최신순 최대 500건(`truncated`). 감사 detail 은 알려진 모양만 짧게 요약하고 원문 JSON 은 내보내지 않습니다.
+
 ## 장비 일괄 수정
 
 법인 › 장비 목록에서 장비를 고르면(머리글 상자 = 지금 필터에 보이는 장비 전부) 일괄 수정 막대가 나옵니다. `POST /api/corps/:id/devices/bulk`.

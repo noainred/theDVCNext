@@ -3,7 +3,6 @@ import { get, patch, del, label, fmtTime } from '../../api.js';
 import { ErrorBox, Card } from '../../components/ui.jsx';
 import { Crumbs } from '../../components/nav.jsx';
 import { HealthBadge, pct, ago } from '../../components/health.jsx';
-import Table from '../../components/Table.jsx';
 import { DeviceForm } from './parts.jsx';
 import EventsTable from '../../components/EventsTable.jsx';
 import { DeviceMetrics } from '../../components/MetricsPanel.jsx';
@@ -16,10 +15,11 @@ import { DeviceConfig } from '../../components/Config.jsx';
 import { TransferBox } from '../../components/Transfer.jsx';
 import { AnomalyTable, ForecastTable } from '../../components/Insights.jsx';
 import { DeviceChecks } from '../../components/Checks.jsx';
+import { DeviceTimeline } from '../../components/Timeline.jsx';
 
 const METRICS = [['cpu', 'CPU'], ['memory', '메모리'], ['disk', '디스크']];
 
-/** 장비 상세 — 등록 정보 · 최신 상태(엣지 보고) · 정책 위반 · 변경 기록. */
+/** 장비 상세 — 등록 정보 · 최신 상태(엣지 보고) · 정책 위반 · 활동 타임라인. */
 // vCenter 성능 카운터(실시간 20초 최신 표본) — 값이 있는 것만 보인다.
 const PERF = [
   ['cpuReadyPct', 'CPU 준비율', '%', '호스트 준비 시간 합을 코어 수로 나눈 근사(추정) — 높으면 vCPU 가 CPU 를 기다리는 시간이 길다', 'ready'],
@@ -162,17 +162,7 @@ export default function DevicePage({ corpId, deviceId }) {
           <ul>{d.violations.map((v) => <li key={v.policyId}><b>{v.policyName}</b> ({label(v.enforcement)}) — {v.message}</li>)}</ul>
         )}
       </Card>
-      <Card title="변경 기록">
-        <Table
-          rowKey={(r) => `${r.ts}-${r.action}`}
-          rows={d.history}
-          columns={[
-            { key: 'ts', title: '시각', render: (r) => fmtTime(r.ts) },
-            { key: 'username', title: '사용자' },
-            { key: 'action', title: '동작', render: (r) => `${{ 'device.create': '등록', 'device.update': '수정' }[r.action] || r.action}${r.detail.includes('"via":"csv"') ? '(CSV)' : ''}` },
-          ]}
-        />
-      </Card>
+      <DeviceTimeline corpId={corp.id} deviceId={d.id} reloadKey={d} />
     </>
   );
 }
