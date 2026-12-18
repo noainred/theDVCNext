@@ -525,6 +525,27 @@ CREATE TABLE IF NOT EXISTS saved_views (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_saved_views_user ON saved_views(user_id, position);
+-- syslog 요약(엣지가 패턴·수만 보냄).
+CREATE TABLE IF NOT EXISTS log_hourly (
+  device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  corp_id INTEGER NOT NULL,
+  hour INTEGER NOT NULL,
+  crit INTEGER NOT NULL DEFAULT 0, err INTEGER NOT NULL DEFAULT 0, warn INTEGER NOT NULL DEFAULT 0, other INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (device_id, hour)
+);
+CREATE INDEX IF NOT EXISTS idx_log_hourly_hour ON log_hourly(hour);
+CREATE TABLE IF NOT EXISTS log_patterns (
+  device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  corp_id INTEGER NOT NULL,
+  hash TEXT NOT NULL,
+  pattern TEXT NOT NULL,
+  severity INTEGER NOT NULL,
+  count INTEGER NOT NULL,
+  first_at INTEGER NOT NULL,
+  last_at INTEGER NOT NULL,
+  PRIMARY KEY (device_id, hash)
+);
+CREATE INDEX IF NOT EXISTS idx_log_patterns_last ON log_patterns(last_at);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL,
