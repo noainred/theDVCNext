@@ -813,6 +813,17 @@ CREATE TABLE IF NOT EXISTS service_status_seg (
 );
 CREATE INDEX IF NOT EXISTS idx_service_seg_service ON service_status_seg(service_id, start_at);
 CREATE INDEX IF NOT EXISTS idx_service_seg_end ON service_status_seg(end_at);
+-- 서비스 크기 일별(KST 날짜) — 5분 판정 때 그날 줄을 마지막 값으로 덮어쓴다. 400일 보관.
+CREATE TABLE IF NOT EXISTS service_daily (
+  service_id INTEGER NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+  day TEXT NOT NULL,
+  corp_id INTEGER NOT NULL,
+  vms INTEGER NOT NULL, vms_on INTEGER NOT NULL, vcpu_on INTEGER NOT NULL, mem_gb_on INTEGER NOT NULL,
+  devices INTEGER NOT NULL, hosts INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (service_id, day)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_service_daily_day ON service_daily(day);
 `;
 
 export function openDb(file = ':memory:') {

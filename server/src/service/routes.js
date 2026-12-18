@@ -2,6 +2,7 @@
 //   GET    /api/services?corpId=     목록(나쁜 순) + 서비스 미지정 VM 묶음 후보 + 쓸 수 있는 법인
 //   GET    /api/services/:id         상세(역할 · 실행 위치 · 저장소 · 살펴볼 것 · 직접 지정 · 몰림 풀기 제안 spread)
 //   GET    /api/services/:id/history?days=1|7|30  상태 기록(구간 · 상태별 시간 · 바뀐 때)
+//   GET    /api/services/:id/trend?days=30|90|365  크기 추이(VM 수·켜진 vCPU·메모리·장비·호스트, KST 일별)
 //   GET    /api/services/names?corpId=  그 법인 서비스 이름만(쓰는 서비스 고르기용)
 //   GET    /api/services/slos?corpId=   가용성 목표를 정한 서비스만 — SLO 결과(SLO 화면용, 구성원 판정 없이 가볍게)
 //   POST   /api/services/preview     저장 전 미리보기 { corpId, id?, key?, vmPatterns } — 조회 권한만 있으면 된다(저장하지 않음)
@@ -21,6 +22,7 @@ import {
 import { stripsFor, serviceHistory, ALERT_LEVELS } from './history.js';
 import { serviceSlos, sloTargetOf, sloDaysInput } from './slo.js';
 import { spreadPlans } from './spread.js';
+import { serviceTrend, TREND_DAYS } from './trend.js';
 
 /** 이름 → 키 후보(영문 소문자·숫자·_ . -). 한글뿐이면 빈 문자열. 정규식 반복 없이 한 글자씩. */
 export function slugOf(name) {
@@ -206,6 +208,12 @@ export function serviceRouter(db) {
     const row = serviceOr404(db, req.user, req.params.id);
     const days = [1, 7, 30].includes(Number(req.query.days)) ? Number(req.query.days) : 7;
     res.json(serviceHistory(db, row.id, Date.now(), days));
+  }));
+
+  r.get('/services/:id(\\d+)/trend', wrap((req, res) => {
+    const row = serviceOr404(db, req.user, req.params.id);
+    const days = TREND_DAYS.includes(Number(req.query.days)) ? Number(req.query.days) : 90;
+    res.json(serviceTrend(db, row.id, Date.now(), days));
   }));
 
   r.post('/services/preview', wrap((req, res) => {

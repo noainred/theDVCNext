@@ -77,7 +77,7 @@ function nearest(points, key, i, gap) {
 // 겹쳐 보이는 표시 — 이벤트는 위쪽 띠(발생~복구) + 발생 세로선, 구성 변경·조치 기록은 세로 점선. 색만으로 구분하지 않게 모양도 다르다.
 export const MARK_COLOR = { event: '#d92d20', muted: '#98a2b3', config: '#7a5af8', note: '#475467' };
 
-export default function TrendChart({ title, points, valueKey, maxKey, threshold, unit = '%', yMax = 100, resolutionSec, hover, onHover, summary, gap = 1, loKey, hiKey, marks = [] }) {
+export default function TrendChart({ title, points, valueKey, maxKey, threshold, unit = '%', yMax = 100, resolutionSec, hover, onHover, summary, gap = 1, loKey, hiKey, marks = [], valueLabel = '평균' }) {
   const [ref, w] = useWidth();
   const n = points.length;
   const iw = Math.max(w - PAD.l - PAD.r, 10);
@@ -104,7 +104,7 @@ export default function TrendChart({ title, points, valueKey, maxKey, threshold,
     <div className="trend">
       <div className="trend-h">
         <span className="trend-t">{title}</span>
-        <span className="trend-v">{hp ? <>{fmtFull(hp.t)} · 평균 <b>{fmtVal(hp[valueKey], unit)}</b>{maxKey && <> · 최대 {fmtVal(hp[maxKey], unit)}</>}{loKey && hp[loKey] !== null && <> · 평소 {hp[loKey]}~{hp[hiKey]}{unit}</>}</> : summary}</span>
+        <span className="trend-v">{hp ? <>{resolutionSec >= 86400 ? fmtTick(hp.t, resolutionSec) : fmtFull(hp.t)} · {valueLabel} <b>{fmtVal(hp[valueKey], unit)}</b>{maxKey && <> · 최대 {fmtVal(hp[maxKey], unit)}</>}{loKey && hp[loKey] !== null && <> · 평소 {hp[loKey]}~{hp[hiKey]}{unit}</>}</> : summary}</span>
       </div>
       <div ref={ref} className="trend-plot">
         {w > 0 && (

@@ -142,6 +142,23 @@ db.prepare('UPDATE host_maintenance SET since = ?').run(end - 5 * 86400000);
     }
   }
 }
+// 서비스 크기 지난 90일(합성) — 크기 추이 그래프를 바로 볼 수 있게. 지금 크기의 약 75% 에서 계단식으로 늘어 온 것으로(오늘 줄은 서버가 5분마다 적는다).
+{
+  const ins = db.prepare(`INSERT OR REPLACE INTO service_daily (service_id, day, corp_id, vms, vms_on, vcpu_on, mem_gb_on, devices, hosts, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const corps = db.prepare('SELECT id, code, name FROM corporations ORDER BY id').all();
+  for (const c of corps) {
+    for (const [k, sv] of buildServices(db, [c], end).services.entries()) {
+      for (let d = 89; d >= 1; d -= 1) {
+        const at = end - d * DAY;
+        const f = 0.75 + 0.25 * Math.floor(((89 - d) / 89) * (4 + (k % 3))) / (4 + (k % 3)); // 계단(서비스마다 4~6번 늘어남)
+        const on = Math.max(1, Math.round(sv.counts.vmsOn * f));
+        const ratio = sv.counts.vmsOn ? on / sv.counts.vmsOn : 1;
+        ins.run(sv.id, new Date(at + 9 * 3600000).toISOString().slice(0, 10), c.id, Math.max(on, Math.round(sv.counts.vms * f)), on,
+          Math.round(sv.resources.vcpuOn * ratio), Math.round(sv.resources.memGbOn * ratio), sv.counts.devices, sv.counts.hosts, at);
+      }
+    }
+  }
+}
 // 실시간 보고(npm run demo:live)가 쓸 엣지 토큰 — DB 옆, 소유자만 읽기
 fs.writeFileSync(`${dbFile}.demo-agents.json`, JSON.stringify(agents), { mode: 0o600 });
 await refreshInsights(db);

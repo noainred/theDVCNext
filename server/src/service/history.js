@@ -6,6 +6,7 @@ import { tx } from '../db.js';
 import { buildServices } from './services.js';
 import { enqueueService } from '../notify/notify.js';
 import { corpWideDowntime } from '../groupmon/groupMonitors.js';
+import { writeDaily, pruneServiceDaily } from './trend.js';
 
 export const STEP_MS = 5 * 60000;
 export const GAP_MS = 12 * 60000; // 판정을 두 번 넘게 놓치면 끊긴 것으로
@@ -77,7 +78,7 @@ export async function refreshServiceStates(db, at = Date.now()) {
     const list = db.prepare('SELECT c.id, c.code, c.name FROM corporations c WHERE EXISTS (SELECT 1 FROM services s WHERE s.corp_id = c.id) ORDER BY c.id').all();
     for (const c of list) {
       const { services } = buildServices(db, [c], at);
-      tx(db, () => { writeSegments(db, c.id, services, at); alertStates(db, c.id, c.code, services, at); });
+      tx(db, () => { writeSegments(db, c.id, services, at); alertStates(db, c.id, c.code, services, at); writeDaily(db, c.id, services, at); });
       corps += 1;
       await new Promise((r) => setImmediate(r));
     }
@@ -86,6 +87,7 @@ export async function refreshServiceStates(db, at = Date.now()) {
 }
 
 export function pruneServiceHistory(db, at = Date.now()) {
+  pruneServiceDaily(db, at);
   return db.prepare('DELETE FROM service_status_seg WHERE end_at < ?').run(at - KEEP_DAYS * DAY).changes;
 }
 
