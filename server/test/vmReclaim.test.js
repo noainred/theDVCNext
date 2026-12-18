@@ -100,6 +100,23 @@ test('중앙 — 목록 필터·요약 수, 가상화 볼 것(호스트 줄·연
     const d4 = (await t.call(tok.krview, 'GET', `/api/compute/vcenters/${vc}/vms/u-4`)).body;
     assert.ok(d4.checks.some((c) => c.level === 'bad' && c.text.includes('고아(호스트에 없음)')));
 
+    // 요약 수 — 컴퓨팅 요약·아침 요약·주간 리포트
+    const sum = (await t.call(tok.krview, 'GET', '/api/compute/summary')).body;
+    assert.deepEqual([sum.vmMemReclaim, sum.vmConnBad, sum.vmConsolidate], [2, 1, 1]);
+    assert.deepEqual((({ vmMemReclaim, vmConnBad }) => [vmMemReclaim, vmConnBad])((await t.call(tok.usadmin, 'GET', '/api/compute/summary')).body), [0, 0]);
+    const { vmSignalCounts } = await import('../src/vms/vms.js');
+    assert.deepEqual(vmSignalCounts(t.db, [kr.id]), { known: 4, memReclaim: 2, conn: 1, consolidate: 1 }); // erp-web-01 은 모름
+    const { dailyBriefing, buildDailyPayload } = await import('../src/notify/daily.js');
+    const krCorp = t.db.prepare('SELECT * FROM corporations WHERE id = ?').get(kr.id);
+    const b = dailyBriefing(t.db, [krCorp]);
+    assert.match(buildDailyPayload('text', b, '2026-12-19').text, /관리 연결 이상 VM 1\(고아·접근 불가\) · 메모리 회수 중인 VM 2\(벌룬·스왑\) · 디스크 통합 필요 VM 1/);
+    const { buildWeekly, weekStart } = await import('../src/report/weekly.js');
+    const w = buildWeekly(t.db, [krCorp], weekStart(Date.now()));
+    const lc = w.corporations[0].compute.lifecycle;
+    assert.deepEqual([lc.vmSignalKnown, lc.vmMemReclaim, lc.vmConnBad, lc.vmConsolidate, w.totals.vmMemReclaim, w.totals.vmConnBad], [4, 2, 1, 1, 2, 1]);
+    assert.ok(w.corporations[0].highlights.some((h) => h.tone === 'bad' && /고아·접근 불가인 VM 1대/.test(h.text)));
+    assert.ok(w.corporations[0].highlights.some((h) => /메모리를 회수 중인\(벌룬·스왑\) VM 2대.*디스크 통합이 필요한 VM 도 1대/.test(h.text)));
+
     // 서비스 — 연결 이상은 문제, 메모리 회수는 주의
     const svc = (await t.call(tok.kradmin, 'POST', '/api/services', { corpId: kr.id, name: 'ERP', key: 'erp', vmPatterns: ['erp-*'] })).body;
     const sd = (await t.call(tok.krview, 'GET', `/api/services/${svc.id}`)).body;

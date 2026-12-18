@@ -87,6 +87,8 @@ export default function ComputePage({ tab, corps, query }) {
             {sum.nicIssues > 0 && <small className="warn-text-inline" title="물리 NIC 업링크가 끊겼거나(모두·이중화·일부) 속도가 다른 호스트 — 가상화 탭 '볼 것'"> 업링크 {sum.nicIssues}</small>}
             {sum.rebootNeeded > 0 && <small title="설치한 패치·구성이 재부팅 뒤에 적용되는 호스트 — 가상화 탭 '볼 것'"> 재부팅 필요 {sum.rebootNeeded}</small>}</div></div>
           <div className="stat"><div className="l">VM</div><div className="v">{n0(sum.vms)}<small> 켜짐 {n0(sum.vmsOn)}</small>
+            {sum.vmConnBad > 0 && <small> <a className="bad-text" href={`#/compute/vms${q({ corpId, flag: 'conn' })}`} title="vCenter 관리 연결이 고아·접근 불가·잘못됨인 VM(엣지 0.19.0+)">연결 이상 {sum.vmConnBad}</a></small>}
+            {sum.vmMemReclaim > 0 && <small> <a className="warn-text-inline" href={`#/compute/vms${q({ corpId, flag: 'memReclaim' })}`} title="호스트가 메모리를 회수 중(벌룬·호스트 스왑)인 켜진 VM(엣지 0.19.0+)">메모리 회수 {sum.vmMemReclaim}</a></small>}
             {sum.vmOsEol > 0 && <small> <a className="warn-text-inline" href={`#/compute/vms${q({ corpId, flag: 'osEol' })}`} title="벤더 무상 보안 업데이트가 끝난 게스트 OS(VM 설정 이름 기준)">지원 끝난 OS {sum.vmOsEol}</a></small>}</div></div>
           <div className={`stat ${sum.hwIssues ? 'warn' : ''}`}><div className="l">물리 서버</div><div className="v">{n0(sum.servers)}{sum.hwIssues > 0 && <small> 하드웨어 {sum.hwIssues}</small>}</div></div>
         </div>
