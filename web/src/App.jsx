@@ -109,7 +109,7 @@ export default function App() {
     view = <EventExplorer corps={corps} me={me} query={query} />;
   } else if (seg[0] === 'compute') {
     section = 'compute';
-    view = <ComputePage key={seg[1] === 'vm' ? full : 'compute'} tab={['services', 'virtual', 'servers', 'vms', 'vm'].includes(seg[1]) ? seg[1] : 'services'} corps={corps} query={query} />;
+    view = <ComputePage key={seg[1] === 'vm' || seg[1] === 'server' ? full : 'compute'} tab={['services', 'virtual', 'servers', 'vms', 'vm', 'server'].includes(seg[1]) ? seg[1] : 'services'} corps={corps} query={query} />;
   } else if (seg[0] === 'vms') {
     section = 'compute';
     view = <VmsPage corps={corps} query={query} />;

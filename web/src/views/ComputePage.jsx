@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { fmtTime } from '../api.js';
+import { fmtTime, eventValueText } from '../api.js';
 import { TONE_LABEL, STATE_LABEL, n0, pctText, gb, useLoad, q, useReveal } from './computeShared.js';
 import ServicesTab from './ServicesTab.jsx';
 import { ErrorBox } from '../components/ui.jsx';
@@ -67,7 +67,7 @@ export default function ComputePage({ tab, corps, query }) {
         </div>
       </div>
       <div className="tabs" role="tablist">
-        {TABS.map(([k, t, n]) => { const on = tab === k || (tab === 'vm' && k === 'vms'); return <button key={k} type="button" role="tab" aria-selected={on} className={on ? 'on' : ''} onClick={() => go(k)}>{t}{n && <span className="count">{n}</span>}</button>; })}
+        {TABS.map(([k, t, n]) => { const on = tab === k || (tab === 'vm' && k === 'vms') || (tab === 'server' && k === 'servers'); return <button key={k} type="button" role="tab" aria-selected={on} className={on ? 'on' : ''} onClick={() => go(k)}>{t}{n && <span className="count">{n}</span>}</button>; })}
       </div>
       {sum && (
         <div className="stats cmp-stats">
@@ -79,6 +79,7 @@ export default function ComputePage({ tab, corps, query }) {
         </div>
       )}
       {tab === 'vm' ? <VmPage vcId={query.get('vc') || ''} vmKey={query.get('key') || ''} />
+        : tab === 'server' ? <ServerPage id={query.get('id') || ''} />
         : tab === 'servers' ? <ServersTab key={corpId} corpId={corpId} filter={query.get('f') || 'all'} onFilter={(f) => go('servers', { f: f === 'all' ? '' : f })} />
         : tab === 'vms' ? (
           <>
@@ -474,6 +475,133 @@ function VmPage({ vcId, vmKey }) {
 
 /* ───────────── 물리 서버 ───────────── */
 
+/* ───────────── 물리 서버 한 대 ───────────── */
+
+const HEALTH_TEXT = { ok: ['정상', 'good'], warning: ['경고', 'warn'], critical: ['위험', 'bad'] };
+const PART_TONE_TEXT = { ok: '정상', warn: '경고', bad: '위험' };
+const durText = (a, b) => { const m = Math.max(1, Math.round(((b || Date.now()) - a) / 60000)); return m < 60 ? `${m}분` : m < 1440 ? `${Math.round(m / 6) / 10}시간` : `${Math.round(m / 144) / 10}일`; };
+const daysText = (days, ymd) => (ymd ? `${ymd}${days !== null ? ` (${days < 0 ? `${-days}일 지남` : `${days}일 남음`})` : ''}` : '—');
+
+function ServerPage({ id }) {
+  const [d, err] = useLoad(id ? `/api/compute/servers/${encodeURIComponent(id)}` : null);
+  const [allEv, setAllEv] = useState(false);
+  if (!id) return <div className="card muted">서버를 고르지 않았습니다 — 물리 서버 탭에서 서버를 누르세요.</div>;
+  if (err) return <ErrorBox error={err} />;
+  if (!d) return <div className="muted">불러오는 중…</div>;
+  const { server: s, host } = d;
+  const hw = s.hw;
+  return (
+    <>
+      <nav className="cmp-crumbs small" aria-label="경로">
+        <a href={`#/compute/servers${q({ corpId: s.corpId })}`}>물리 서버</a><span>›</span>
+        <span>{s.corpCode} · {s.datacenterCode}</span><span>›</span>
+        <b>{s.name}</b>
+      </nav>
+      <section className="card vm-head">
+        <div className="vm-title">
+          <span className={`cmp-sq big t-${toneOf(s)}`} aria-hidden="true" />
+          <h3>{s.name}</h3>
+          <span className="badge">{s.type === 'esxi_host' ? 'ESXi 호스트' : '서버'}</span>
+          {s.state !== 'up' && <span className={`badge ${s.state === 'down' ? 'bad' : 'warn'}`}>{STATE_LABEL[s.state] || s.state}</span>}
+          {s.maint && <span className="badge warn">유지보수 {s.maint.days}일째</span>}
+          {d.services.map((x) => <a key={x.id} className="svc-relchip" href={`#/compute/services${q({ svc: x.id })}`}>서비스 <b>{x.name}</b>{x.via ? ' (간접)' : ''}</a>)}
+        </div>
+        <p className="muted small" style={{ margin: '4px 0 0' }}>{s.corpCode} › {s.datacenterCode} · {[s.vendor, s.model].filter(Boolean).join(' ') || '모델 모름'}{s.modelFrom === 'bmc' ? ' (BMC 보고)' : ''} · 시리얼 {s.serial || '—'}{hw?.observedAt ? ` · 하드웨어 보고 ${fmtTime(hw.observedAt)}` : ''}</p>
+      </section>
+      {d.checks.length ? d.checks.map((x, i) => <div key={i} className={`svc-insight l-${x.level}`}><span className="svc-ins-tag">{LEVEL_TAG[x.level]}</span><span>{x.text}</span></div>)
+        : <div className="svc-insight l-ok"><span className="svc-ins-tag">정상</span><span>하드웨어·수명·버전 기준·이벤트 모두 이상 없습니다.</span></div>}
+      <div className="vm-grid">
+        <section className="card">
+          <h3 style={{ marginTop: 0 }}>하드웨어 <span className="muted small">— Redfish</span></h3>
+          {hw ? (
+            <>
+              <div className="cmp-parts big">
+                {d.partSummary.map((p) => <span key={p.part} className={`cmp-part p-${p.tone || 'none'}`} title={`${p.label} ${p.count}개${p.bad ? ` · 위험 ${p.bad}` : ''}${p.warn ? ` · 경고 ${p.warn}` : ''}`}><span>{p.label}</span><b>{PART_TONE_TEXT[p.tone] || '—'}</b></span>)}
+              </div>
+              <dl className="cmp-dl" style={{ marginTop: 8 }}>
+                <dt>CPU·메모리</dt><dd>{hw.cpuCount ? `CPU ${hw.cpuCount}개` : 'CPU —'} · {hw.memoryGiB ? `${n0(hw.memoryGiB)}GiB` : '메모리 —'}</dd>
+                <dt>온도·전력</dt><dd>{hw.maxTempC !== null ? `최고 ${hw.maxTempC}°C` : '—'}{hw.powerWatts !== null ? ` · ${hw.powerWatts}W` : ''}{hw.powerState ? ` · 전원 ${hw.powerState}` : ''}</dd>
+              </dl>
+            </>
+          ) : <p className="muted small" style={{ margin: 0 }}>하드웨어(Redfish) 보고가 없습니다 — 엣지 REDFISH 설정에 BMC 를 넣으면 채워집니다.</p>}
+        </section>
+        <section className="card">
+          <h3 style={{ marginTop: 0 }}>구성·수명</h3>
+          <dl className="cmp-dl">
+            <dt>BIOS·BMC</dt><dd>{[hw?.bios, hw?.bmcFirmware].filter(Boolean).join(' · ') || '—'}</dd>
+            <dt>보증</dt><dd className={s.warrantyDays !== null && s.warrantyDays <= d.soonDays ? 'warn-text-inline' : ''}>{daysText(s.warrantyDays, s.warrantyUntil)}</dd>
+            <dt>EOL</dt><dd className={s.eolDays !== null && s.eolDays <= d.soonDays ? 'warn-text-inline' : ''}>{daysText(s.eolDays, s.eolDate)}</dd>
+            {d.baselines.map((b) => (
+              <React.Fragment key={b.id}><dt>{b.name}</dt><dd className={b.status === 'below' ? 'warn-text-inline' : ''}>{b.fieldLabel} {b.value ?? '—'} · 기준 {b.minimum}{b.status === 'below' ? ' — 미달' : b.status === 'unknown' ? ' — 확인 필요' : ''}</dd></React.Fragment>
+            ))}
+          </dl>
+          {!d.baselines.length && <p className="muted small" style={{ margin: '6px 0 0' }}>이 장비에 걸리는 버전 기준이 없습니다(정책 › 버전 기준).</p>}
+        </section>
+        <section className="card">
+          <h3 style={{ marginTop: 0 }}>{host ? '놓인 곳·할당' : '상태'}</h3>
+          {(s.cpu !== null || s.memory !== null) && <div className="cmp-bars"><Bar label="CPU" v={s.cpu === null ? null : Math.round(s.cpu)} /><Bar label="메모리" v={s.memory === null ? null : Math.round(s.memory)} /></div>}
+          {host ? (
+            <dl className="cmp-dl" style={{ marginTop: 8 }}>
+              <dt>클러스터</dt><dd>{host.cluster ? <a href={`#/compute/virtual${q({ vc: host.vcenterId })}`}>{host.cluster}</a> : '모름'}{host.vcenter ? <span className="muted"> · {host.vcenter}</span> : ''}</dd>
+              <dt>물리</dt><dd>{host.cores ? `${host.cores}코어` : '코어 —'} · {host.memTotalMb ? gb(host.memTotalMb) : '메모리 —'}</dd>
+              <dt>켜진 VM</dt><dd>{host.vmsOn}대 · vCPU {host.vcpuOn} · 메모리 {host.memGbOn}GB</dd>
+              <dt>할당</dt><dd>{host.vcpuRatio !== null ? `vCPU ${host.vcpuRatio}:1` : 'vCPU —'} · {host.memAllocPct !== null ? `메모리 ${host.memAllocPct}%` : '메모리 —'}</dd>
+            </dl>
+          ) : <p className="muted small">보고 상태 {STATE_LABEL[s.state] || s.state}</p>}
+          <div className="actions" style={{ marginTop: 10 }}>
+            {host?.vcenterId && <a className="btn" href={`#/compute/virtual${q({ vc: host.vcenterId, out: s.name })}`}>이 호스트를 빼면?</a>}
+            <a className="btn" href={`#/corps/${s.corpId}/devices/${s.id}`}>장비 상세(지표·변경)</a>
+          </div>
+        </section>
+      </div>
+      {host && (
+        <section className="card">
+          <h3 style={{ marginTop: 0 }}>이 호스트의 VM <span className="muted small">— {host.vms.length}대 · 사용률은 마지막 표본(엣지 0.10.0+)</span></h3>
+          {host.vms.length ? (
+            <Table rows={host.vms} rowKey={(v) => `${v.vcenterId}|${v.key}`} limit={10} columns={[
+              { key: 'name', title: 'VM', render: (v) => <span className="vm-name-cell"><span className={`cmp-sq t-${v.tone}`} aria-hidden="true" /><a href={`#/compute/vm${q({ vc: v.vcenterId, key: v.key })}`}>{v.name}</a></span> },
+              { key: 'service', title: '서비스', sort: (v) => v.service?.name || '', render: (v) => (v.service ? <a href={`#/compute/services${q({ svc: v.service.id })}`}>{v.service.name}</a> : <span className="muted">—</span>) },
+              { key: 'power', title: '전원', render: (v) => (v.power ? <span className={`badge ${POWER_TEXT[v.power]?.[1] || ''}`}>{POWER_TEXT[v.power]?.[0] || v.power}</span> : '—') },
+              { key: 'size', title: 'vCPU · 메모리', sort: (v) => v.cpu, render: (v) => `${v.cpu ?? '—'} · ${gb(v.memMb)}` },
+              { key: 'cpuPct', title: 'CPU', render: (v) => pctText(v.cpuPct) },
+              { key: 'memPct', title: '활성 메모리', render: (v) => pctText(v.memPct) },
+              { key: 'flags', title: '점검', sort: (v) => v.flags.length, render: (v) => (v.flags.length ? <span className="chips">{v.flags.map((f) => <span key={f} className="badge warn">{FLAG_LABEL[f] || f}</span>)}</span> : <span className="muted">—</span>) },
+            ]} />
+          ) : <p className="muted small" style={{ margin: 0 }}>이 호스트에 놓인 VM 이 없습니다{host.vcenterId ? '' : '(VM 목록이 이 장비와 맞지 않았거나 아직 오지 않음)'}.</p>}
+        </section>
+      )}
+      <section className="card">
+        <h3 style={{ marginTop: 0 }}>최근 이벤트 <span className="muted small">— 열린 것과 최근 14일</span></h3>
+        {d.events.length ? (
+          <ul className="srv-events">
+            {(allEv ? d.events : d.events.slice(0, 6)).map((e) => (
+              <li key={e.id}>
+                <span className={`badge ${!e.endedAt ? (e.kind === 'down' || e.kind === 'hardware' ? 'bad' : 'warn') : ''}`}>{e.endedAt ? '복구' : '열림'}</span>
+                <a href={`#/corps/${s.corpId}/events/${e.id}/guide`}>{e.kindLabel}</a>
+                {e.value !== null && <span className="muted small">{eventValueText(e)}</span>}
+                <span className="muted small">{fmtTime(e.startedAt)} · {e.endedAt ? `${durText(e.startedAt, e.endedAt)} 동안` : `${durText(e.startedAt)}째`}{e.acked ? ' · 확인됨' : ''}{e.muted ? ' · 무음' : ''}</span>
+                {e.detail && <span className="muted small">{e.detail}</span>}
+              </li>
+            ))}
+          </ul>
+        ) : <p className="muted small" style={{ margin: 0 }}>열린 이벤트도, 최근 14일 이벤트도 없습니다.</p>}
+        {d.events.length > 6 && <button type="button" className="link-btn small" onClick={() => setAllEv(!allEv)}>{allEv ? '접기' : `${d.events.length}건 모두 보기`}</button>}
+      </section>
+      {d.components.length > 0 && (
+        <section className="card">
+          <h3 style={{ marginTop: 0 }}>하드웨어 구성 요소 <span className="muted small">— {d.components.length}개, 나쁜 것 먼저</span></h3>
+          <Table rows={d.components} rowKey={(c) => `${c.kind}|${c.name}`} limit={12} columns={[
+            { key: 'part', title: '부분', sort: (c) => c.part, render: (c) => PART_LABEL.find(([k]) => k === c.part)?.[1] || c.kind },
+            { key: 'name', title: '이름' },
+            { key: 'health', title: '상태', sort: (c) => ({ critical: 0, warning: 1, ok: 2 }[c.health] ?? 3), render: (c) => (c.health ? <span className={`badge ${HEALTH_TEXT[c.health][1]}`}>{HEALTH_TEXT[c.health][0]}</span> : <span className="muted">—</span>) },
+            { key: 'reading', title: '값', render: (c) => (c.reading === null ? '—' : `${c.reading}${c.unit ? ` ${c.unit}` : ''}${c.threshold !== null ? ` / 기준 ${c.threshold}` : ''}`) },
+          ]} />
+        </section>
+      )}
+    </>
+  );
+}
+
 const SERVER_FILTERS = [['all', '전체'], ['hw', '하드웨어 이상'], ['down', '장애·보고 끊김'], ['soon', '보증·EOL 임박'], ['esxi', 'ESXi 호스트'], ['server', '서버']];
 const matchFilter = (s, f) => f === 'all' || (f === 'hw' && s.hwIssue) || (f === 'down' && (s.state === 'down' || s.state === 'stale')) || (f === 'soon' && s.soon)
   || (f === 'esxi' && s.type === 'esxi_host') || (f === 'server' && s.type === 'server');
@@ -520,7 +648,7 @@ function ServerDetail({ s }) {
         <dt>보증</dt><dd className={s.warrantyDays !== null && s.warrantyDays <= 90 ? 'warn-text-inline' : ''}>{s.warrantyUntil ? `${s.warrantyUntil}${s.warrantyDays !== null ? ` (${s.warrantyDays < 0 ? `${-s.warrantyDays}일 지남` : `${s.warrantyDays}일 남음`})` : ''}` : '—'}</dd>
         <dt>EOL</dt><dd className={s.eolDays !== null && s.eolDays <= 90 ? 'warn-text-inline' : ''}>{s.eolDate ? `${s.eolDate}${s.eolDays !== null ? ` (${s.eolDays < 0 ? `${-s.eolDays}일 지남` : `${s.eolDays}일 남음`})` : ''}` : '—'}</dd>
       </dl>
-      <div className="actions" style={{ marginTop: 10 }}><a className="btn" href={`#/corps/${s.corpId}/devices/${s.id}`}>장비 상세</a></div>
+      <div className="actions" style={{ marginTop: 10 }}><a className="btn primary" href={`#/compute/server${q({ id: s.id })}`}>자세히</a><a className="btn" href={`#/corps/${s.corpId}/devices/${s.id}`}>장비 상세</a></div>
     </>
   );
 }

@@ -735,6 +735,11 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
 - 호스트를 빼면?(`compute/whatif.js`, `GET /api/compute/vcenters/:id/whatif?hosts=a,b` — 최대 32대, 조회만): 가상화 탭 호스트 칸의 '빼 보기' 로 고른 호스트가 장애·유지보수로 빠질 때
   옮겨야 할 켜진 VM(vCPU·메모리) · 클러스터별 남는 일하는 호스트로 지금 사용량을 받을 때 사용률(추정, N+1 과 같은 기준 — HA 예약·DRS 규칙 미반영, 남는 호스트 없으면 '옮길 곳 없음') ·
   서비스 역할별 멈춤(켜진 VM 이 모두 고른 호스트 위)/줄어듦 · 서비스 없는 켜진 VM 수 · HA 꺼짐 메모. 소속 판정은 services.js membership 하나.
+- 물리 서버 한 대(`compute/server.js`, `GET /api/compute/servers/:id` — ESXi 호스트·서버 장비만, 은퇴·다른 종류·범위 밖은 404, 화면 `#/compute/server?id=`): 서버 줄은 `serversView` 그대로(같은 DC 만 다시 읽음).
+  하드웨어 구성 요소(Redfish `components` 300개까지, 위험 → 경고 → 정상, 부분·이름 순)와 다섯 부분 요약 · 구성·수명(BIOS·BMC·보증·EOL·버전 기준선 `deviceBaselines`) · 걸린 서비스(`servicesForDevices`) ·
+  최근 이벤트(열린 것 + 14일, 30건, 대응 가이드 링크) · 살펴볼 것(장애·보고 끊김·위험/경고 부품 이름·유지보수 중 켜진 VM·보증/EOL 지남·90일 안·기준 미달·열린 이벤트·멈추면 영향받는 서비스).
+  ESXi 호스트면 클러스터 보고의 코어·메모리와 이 호스트의 VM(`vms.host_id`, 켜진 것 먼저, 서비스·마지막 사용률 표본·점검), 호스트 할당(켜진 VM vCPU ÷ 코어 · 메모리 설정 합 ÷ 물리 — 못 읽은 VM 이 있으면 '—'), '이 호스트를 빼면?' 링크.
+  물리 서버 탭 옆 패널의 '자세히' 로 옵니다.
 
 ## 서비스 (`server/src/service/`, 컴퓨팅 › 서비스 `#/compute/services`)
 
