@@ -40,6 +40,7 @@ import { oncallRouter } from './oncall/oncall.js';
 import { calendarRouter } from './calendar/calendar.js';
 import { searchRouter } from './search/search.js';
 import { backupRouter, bindBackupDir } from './backup/backup.js';
+import { fleetRouter } from './edge/fleet.js';
 
 export function createApp(db, { webDist = null, secureCookie = false, secretKey = null, backupDir = null } = {}) {
   // 키를 주지 않으면(테스트) 실행 동안만 쓰는 키 — 재시작하면 OTP 비밀을 풀 수 없으므로 운영(index.js)은 반드시 넘긴다.
@@ -111,6 +112,7 @@ export function createApp(db, { webDist = null, secureCookie = false, secretKey 
   app.use('/api', calendarRouter(db));
   app.use('/api', searchRouter(db));
   app.use('/api', backupRouter(db));
+  app.use('/api', fleetRouter(db));
   app.use('/api', sloRouter(db));
   app.use('/api', overviewRouter(db));
   app.use('/api', (_req, res) => res.status(404).json({ error: 'not_found' }));
