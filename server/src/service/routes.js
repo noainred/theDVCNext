@@ -1,6 +1,7 @@
 // 서비스 API — 컴퓨팅 › 서비스.
 //   GET    /api/services?corpId=     목록(나쁜 순) + 서비스 미지정 VM 묶음 후보 + 쓸 수 있는 법인
 //   GET    /api/services/:id         상세(역할 · 실행 위치 · 저장소 · 살펴볼 것 · 직접 지정)
+//   GET    /api/services/:id/history?days=1|7|30  상태 기록(구간 · 상태별 시간 · 바뀐 때)
 //   POST   /api/services/preview     저장 전 미리보기 { corpId, id?, key?, vmPatterns } — 조회 권한만 있으면 된다(저장하지 않음)
 //   POST   /api/services · PATCH/DELETE /api/services/:id
 //   쓰기는 그 법인 관리자·운영자(canManageDevices — 장비 쓰기와 같은 범위, 중앙 역할만으로는 쓰기 없음). 볼 수 없는 법인 것은 404, 보기만 되면 403.
@@ -15,6 +16,7 @@ import {
   buildServices, summarize, byBadness, suggestGroups, previewPatterns, cleanPattern, parsePatterns,
   TIERS, KEY_RE, MAX_PATTERNS, MAX_PINS, MAX_SERVICES_PER_CORP,
 } from './services.js';
+import { stripsFor, serviceHistory } from './history.js';
 
 /** 이름 → 키 후보(영문 소문자·숫자·_ . -). 한글뿐이면 빈 문자열. 정규식 반복 없이 한 글자씩. */
 export function slugOf(name) {
@@ -114,8 +116,9 @@ export function serviceRouter(db) {
     const corpCode = new Map(corps.map((c) => [c.id, c.code]));
     const deviceIds = new Set();
     for (const s of services) for (const role of s.roles) for (const d of role.devices) deviceIds.add(d.id);
+    const strips = stripsFor(db, services.map((x) => x.id));
     res.json({
-      services: services.map(summarize).sort(byBadness),
+      services: services.map((x) => ({ ...summarize(x), strip: strips.get(x.id) })).sort(byBadness),
       unassigned: suggestGroups(unassigned, corpCode),
       totals: { services: services.length, vms: totalVms, vmsAssigned: totalVms - unassigned.length, devices: deviceIds.size, bad: services.filter((s) => s.status === 'bad').length, warn: services.filter((s) => s.status === 'warn').length },
       writableCorps: corps.filter((c) => canManageDevices(req.user, c.id)).map((c) => ({ id: c.id, code: c.code })),
@@ -128,6 +131,12 @@ export function serviceRouter(db) {
     const corp = db.prepare('SELECT id, code, name FROM corporations WHERE id = ?').get(row.corp_id);
     const svc = buildServices(db, [corp], Date.now(), { onlyId: row.id }).services[0];
     res.json({ service: svc, pins: pinsOf(db, row.id), canWrite: canManageDevices(req.user, row.corp_id), tiers: TIERS });
+  }));
+
+  r.get('/services/:id(\\d+)/history', wrap((req, res) => {
+    const row = serviceOr404(db, req.user, req.params.id);
+    const days = [1, 7, 30].includes(Number(req.query.days)) ? Number(req.query.days) : 7;
+    res.json(serviceHistory(db, row.id, Date.now(), days));
   }));
 
   r.post('/services/preview', wrap((req, res) => {

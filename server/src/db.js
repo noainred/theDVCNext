@@ -792,6 +792,18 @@ CREATE TABLE IF NOT EXISTS service_pins (
   PRIMARY KEY (vcenter_id, vm_key)
 );
 CREATE INDEX IF NOT EXISTS idx_service_pins_service ON service_pins(service_id);
+-- 서비스 상태 기록 — 같은 상태가 이어지면 end_at 만 늘린다(5분 판정). 구간 사이 빈 틈 = 기록 없음. 30일 보관.
+CREATE TABLE IF NOT EXISTS service_status_seg (
+  id INTEGER PRIMARY KEY,
+  service_id INTEGER NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+  corp_id INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  start_at INTEGER NOT NULL,
+  end_at INTEGER NOT NULL,
+  reason TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_service_seg_service ON service_status_seg(service_id, start_at);
+CREATE INDEX IF NOT EXISTS idx_service_seg_end ON service_status_seg(end_at);
 `;
 
 export function openDb(file = ':memory:') {
