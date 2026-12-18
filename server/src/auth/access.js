@@ -45,6 +45,15 @@ export function canManageCorp(u, corpId) {
   return corpRole(u, corpId) === 'corp_admin';
 }
 
+/** OTP 의무화 대상으로 고를 수 있는 역할. */
+export const OTP_ROLES = Object.freeze(['central_admin', 'central_viewer', 'corp_admin', 'corp_operator', 'corp_viewer']);
+
+/** 의무 역할(중앙 또는 어느 법인에서든)을 가졌는데 아직 OTP 를 켜지 않았으면 true — 등록 화면 말고는 막는다. */
+export function needsOtpEnrollment(u, requiredRoles) {
+  if (!u || u.otpEnabled || !requiredRoles?.length) return false;
+  return requiredRoles.includes(u.globalRole) || (u.memberships || []).some((m) => requiredRoles.includes(m.role));
+}
+
 /** 조회 가능한 법인 id 목록(null = 전체). */
 export function readableCorpIds(u) {
   if (isCentral(u)) return null;

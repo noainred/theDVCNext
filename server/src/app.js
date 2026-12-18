@@ -21,11 +21,17 @@ import { askRouter } from './ask/routes.js';
 import { suggestRouter } from './policy/suggestRoutes.js';
 import { insightsRouter } from './insight/routes.js';
 import { notifyRouter } from './notify/routes.js';
+import { settingsRouter, getSecurity } from './settings.js';
+import { bindKey } from './auth/secretBox.js';
+import { needsOtpEnrollment } from './auth/access.js';
+import { sealLegacyUrls } from './notify/notify.js';
 import { HttpError } from './validate.js';
 
 export function createApp(db, { webDist = null, secureCookie = false, secretKey = null } = {}) {
   // 키를 주지 않으면(테스트) 실행 동안만 쓰는 키 — 재시작하면 OTP 비밀을 풀 수 없으므로 운영(index.js)은 반드시 넘긴다.
   const key = secretKey || crypto.randomBytes(32);
+  bindKey(db, key);
+  sealLegacyUrls(db); // 예전 판이 평문으로 둔 웹훅 주소를 암호화한다(한 번, 한 트랜잭션)
   const app = express();
   app.disable('x-powered-by');
   app.use((_req, res, next) => {
@@ -39,6 +45,16 @@ export function createApp(db, { webDist = null, secureCookie = false, secretKey 
   const smallJson = express.json({ limit: '256kb' });
   app.use((req, res, next) => (/^\/api\/corps\/\d+\/devices\/import$|^\/api\/agent\/v1\/report$/.test(req.path) ? bigJson : smallJson)(req, res, next));
   app.use(sessionMiddleware(db));
+  // OTP 의무 역할인데 아직 등록하지 않은 사용자 — 내 정보·로그아웃·비밀번호·OTP 등록 말고는 403.
+  const OTP_ENROLL_OK = /^\/api\/(health|auth\/(me|logout|password|otp|otp\/setup|otp\/enable))$/;
+  app.use((req, res, next) => {
+    if (!req.user) return next();
+    req.user.otpEnrollmentRequired = needsOtpEnrollment(req.user, getSecurity(db).otpRequiredRoles);
+    if (req.user.otpEnrollmentRequired && req.path.startsWith('/api/') && !OTP_ENROLL_OK.test(req.path)) {
+      return res.status(403).json({ error: 'otp_enrollment_required', message: '이 계정은 2단계 인증(OTP) 등록이 필요합니다. 내 계정에서 먼저 등록하세요.' });
+    }
+    next();
+  });
 
   // 상태를 바꾸는 요청은 JSON 만 받는다(폼 POST 를 이용한 교차 사이트 요청 차단 — SameSite 쿠키와 이중 방어).
   app.use('/api', (req, res, next) => {
@@ -66,6 +82,7 @@ export function createApp(db, { webDist = null, secureCookie = false, secretKey 
   app.use('/api', guideRouter(db));
   app.use('/api', reportRouter(db));
   app.use('/api/notify', notifyRouter(db));
+  app.use('/api', settingsRouter(db));
   app.use('/api', overviewRouter(db));
   app.use('/api', (_req, res) => res.status(404).json({ error: 'not_found' }));
 

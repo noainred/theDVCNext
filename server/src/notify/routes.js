@@ -4,14 +4,14 @@ import { requireCentral, requireCentralAdmin } from '../auth/access.js';
 import { audit } from '../audit.js';
 import { tx, now } from '../db.js';
 import { wrap, bad, notFound, reqStr, oneOf, intId, mapUnique } from '../validate.js';
-import { FORMATS, EVENT_KINDS, urlProblem, channelOut, buildPayload, postWebhook, errorText } from './notify.js';
+import { FORMATS, EVENT_KINDS, urlProblem, channelOut, buildPayload, postWebhook, errorText, sealUrl, openUrl } from './notify.js';
 
 function targetsOf(db, id) {
   return db.prepare('SELECT corp_id FROM notify_targets WHERE channel_id = ? ORDER BY corp_id').all(id).map((r) => r.corp_id);
 }
 const getChannel = (db, id) => {
   const row = db.prepare('SELECT * FROM notify_channels WHERE id = ?').get(id);
-  return row ? channelOut(row, targetsOf(db, id)) : null;
+  return row ? channelOut(row, targetsOf(db, id), openUrl(db, row.id, row.url)) : null;
 };
 
 function input(db, b, cur) {
@@ -62,8 +62,9 @@ export function notifyRouter(db) {
         const info = db.prepare(
           `INSERT INTO notify_channels (name, format, url, target_all, kinds, on_open, on_close, group_incidents, enabled, created_at, updated_at)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).run(v.name, v.format, v.url, v.targetAll ? 1 : 0, JSON.stringify(v.kinds), v.onOpen ? 1 : 0, v.onClose ? 1 : 0, v.groupIncidents ? 1 : 0, v.enabled ? 1 : 0, t, t);
+        ).run(v.name, v.format, '', v.targetAll ? 1 : 0, JSON.stringify(v.kinds), v.onOpen ? 1 : 0, v.onClose ? 1 : 0, v.groupIncidents ? 1 : 0, v.enabled ? 1 : 0, t, t);
         const cid = Number(info.lastInsertRowid);
+        db.prepare('UPDATE notify_channels SET url = ? WHERE id = ?').run(sealUrl(db, cid, v.url), cid); // id 가 정해진 뒤 그 id 로 묶어 암호화
         for (const c of v.corpIds) db.prepare('INSERT INTO notify_targets (channel_id, corp_id) VALUES (?, ?)').run(cid, c);
         return cid;
       });
@@ -81,7 +82,7 @@ export function notifyRouter(db) {
         db.prepare(
           `UPDATE notify_channels SET name = ?, format = ?, url = COALESCE(?, url), target_all = ?, kinds = ?, on_open = ?, on_close = ?, group_incidents = ?, enabled = ?, updated_at = ?
             WHERE id = ?`,
-        ).run(v.name, v.format, v.url, v.targetAll ? 1 : 0, JSON.stringify(v.kinds), v.onOpen ? 1 : 0, v.onClose ? 1 : 0, v.groupIncidents ? 1 : 0, v.enabled ? 1 : 0, now(), cur.id);
+        ).run(v.name, v.format, v.url ? sealUrl(db, cur.id, v.url) : null, v.targetAll ? 1 : 0, JSON.stringify(v.kinds), v.onOpen ? 1 : 0, v.onClose ? 1 : 0, v.groupIncidents ? 1 : 0, v.enabled ? 1 : 0, now(), cur.id);
         db.prepare('DELETE FROM notify_targets WHERE channel_id = ?').run(cur.id);
         for (const c of v.corpIds) db.prepare('INSERT INTO notify_targets (channel_id, corp_id) VALUES (?, ?)').run(cur.id, c);
       });
@@ -103,7 +104,9 @@ export function notifyRouter(db) {
     const row = db.prepare('SELECT * FROM notify_channels WHERE id = ?').get(intId(req.params.id));
     if (!row) throw notFound('channel');
     try {
-      await postWebhook(row.url, buildPayload(row.format, 'test', {}));
+      const url = openUrl(db, row.id, row.url);
+      if (url == null) throw new Error('웹훅 주소를 풀 수 없음(서버 키 확인)');
+      await postWebhook(url, buildPayload(row.format, 'test', {}));
       audit(db, req.user, 'notify.test', { target: row.name, detail: { ok: true } });
       res.json({ ok: true });
     } catch (e) {

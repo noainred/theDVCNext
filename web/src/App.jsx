@@ -37,15 +37,30 @@ export default function App() {
   const query = new URLSearchParams(queryStr);
 
   const loadMe = useCallback(async () => {
-    try {
-      setMe(await get('/api/auth/me'));
-      setCorps(await get('/api/corps'));
-    } catch { setMe(null); }
+    let m;
+    try { m = await get('/api/auth/me'); } catch { setMe(null); return; }
+    // OTP 등록 전에는 법인 목록이 403 이므로 부르지 않는다
+    if (!m.otpEnrollmentRequired) { try { setCorps(await get('/api/corps')); } catch { setCorps([]); } }
+    setMe(m);
   }, []);
   useEffect(() => { loadMe(); }, [loadMe]);
 
   if (me === undefined) return <div className="page muted">불러오는 중…</div>;
   if (!me) return <Login onLogin={loadMe} />;
+
+  // OTP 의무 대상인데 아직 등록하지 않았으면 등록 화면만 보여 준다(서버도 다른 API 를 403 으로 막는다).
+  if (me.otpEnrollmentRequired) {
+    return (
+      <div className="shell">
+        <header className="top">
+          <span className="brand">The DVC Next</span>
+          <span className="grow" />
+          <span className="me"><span>{me.username}</span><a href="#/" onClick={(e) => { e.preventDefault(); post('/api/auth/logout').then(() => setMe(null)); }}>로그아웃</a></span>
+        </header>
+        <main className="page"><AccountPage me={me} onLoggedOut={() => setMe(null)} onChanged={loadMe} /></main>
+      </div>
+    );
+  }
 
   const central = me.globalRole === 'central_admin' || me.globalRole === 'central_viewer';
   const centralAdmin = me.globalRole === 'central_admin';

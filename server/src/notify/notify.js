@@ -3,8 +3,30 @@
 //   대기열(notify_outbox)에 넣는 일은 이벤트를 쓰는 트랜잭션 안에서 하고, 실제 발송은 별도 주기 작업이 한다
 //   — 엣지 보고 처리가 외부 웹훅 응답을 기다리지 않게. 발송은 건당 10초 시한, 실패하면 1·5·15·60분 뒤 다시(최대 5회).
 //   웹훅 URL 은 비밀(토큰 포함)로 보고 API 응답에서는 가린다. 리다이렉트는 따라가지 않는다.
+//   저장할 때는 AES-GCM 으로 암호화한다(문맥 notify:<채널 id> — 다른 채널 행으로 옮겨 쓸 수 없다).
 import { KIND_LABEL } from '../edge/events.js';
 import { GROWTH_MILESTONES } from '../incident/incidents.js';
+import { seal, open, keyFor } from '../auth/secretBox.js';
+
+const urlAad = (id) => `notify:${id}`;
+export const sealUrl = (db, id, url) => seal(keyFor(db), Buffer.from(url), urlAad(id));
+/** 풀 수 없으면 null(서버 키가 바뀜·변조). */
+export function openUrl(db, id, stored) {
+  const b = open(keyFor(db), stored, urlAad(id));
+  return b ? b.toString('utf8') : null;
+}
+/** 평문으로 남은 주소(이전 판)를 암호화한다. 이미 암호문(v1:)이면 그대로. */
+export function sealLegacyUrls(db) {
+  const rows = db.prepare("SELECT id, url FROM notify_channels WHERE url NOT LIKE 'v1:%'").all();
+  if (!rows.length) return 0;
+  db.exec('BEGIN');
+  try {
+    const up = db.prepare('UPDATE notify_channels SET url = ? WHERE id = ?');
+    for (const r of rows) up.run(sealUrl(db, r.id, r.url), r.id);
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  return rows.length;
+}
 
 export const FORMATS = Object.freeze(['generic', 'slack', 'teams']);
 export const EVENT_KINDS = Object.freeze(['down', 'stale', 'breach:cpu', 'breach:memory', 'breach:disk', 'breach:ready', 'breach:latency', 'hardware']);
@@ -28,11 +50,12 @@ export function maskUrl(raw) {
   try { const u = new URL(raw); return `${u.protocol}//${u.host}/…`; } catch { return '…'; }
 }
 
-export function channelOut(row, targets) {
+/** plainUrl: 풀어 둔 주소(풀지 못했으면 null — 화면에 '읽을 수 없음'). */
+export function channelOut(row, targets, plainUrl) {
   let kinds = [];
   try { kinds = JSON.parse(row.kinds); } catch { kinds = []; }
   return {
-    id: row.id, name: row.name, format: row.format, url: maskUrl(row.url), targetAll: !!row.target_all, targetCorpIds: targets,
+    id: row.id, name: row.name, format: row.format, url: plainUrl == null ? '(읽을 수 없음 — 서버 키 확인)' : maskUrl(plainUrl), urlReadable: plainUrl != null, targetAll: !!row.target_all, targetCorpIds: targets,
     kinds, onOpen: !!row.on_open, onClose: !!row.on_close, groupIncidents: row.group_incidents !== 0, enabled: !!row.enabled, createdAt: row.created_at, updatedAt: row.updated_at,
   };
 }
@@ -166,7 +189,9 @@ export async function deliverDue(db, { at = Date.now(), batch = 20, fetchImpl = 
       // 이번 회차에 이미 실패한 채널의 나머지 건은 건너뛴다(죽은 웹훅 하나가 회차를 시한 × N 만큼 붙잡지 않게).
       if (downChannels.has(o.channel_id)) continue;
       try {
-        await postWebhook(o.url, JSON.parse(o.payload), fetchImpl);
+        const url = openUrl(db, o.channel_id, o.url);
+        if (url == null) throw new Error('웹훅 주소를 풀 수 없음(서버 키 확인)');
+        await postWebhook(url, JSON.parse(o.payload), fetchImpl);
         db.prepare("UPDATE notify_outbox SET status = 'sent', attempts = attempts + 1, sent_at = ?, last_error = '' WHERE id = ?").run(Date.now(), o.id);
         sent += 1;
       } catch (e) {

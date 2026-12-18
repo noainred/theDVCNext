@@ -2,7 +2,8 @@
 import express from 'express';
 import { verifyPassword, hashPassword, passwordProblem } from '../auth/password.js';
 import { createSession, destroySession, revokeUserSessions, COOKIE, SESSION_TTL_MS } from '../auth/session.js';
-import { requireAuth } from '../auth/access.js';
+import { requireAuth, needsOtpEnrollment } from '../auth/access.js';
+import { getSecurity } from '../settings.js';
 import { audit } from '../audit.js';
 import { wrap, bad, HttpError } from '../validate.js';
 import { now } from '../db.js';
@@ -137,6 +138,9 @@ export function authRouter(db, { secureCookie = false, secretKey } = {}) {
     const { key, f } = guard(req);
     const row = myRow(req.user.id);
     if (!row.totp_enabled) throw bad('OTP 를 쓰고 있지 않습니다.');
+    if (needsOtpEnrollment({ ...req.user, otpEnabled: false }, getSecurity(db).otpRequiredRoles)) {
+      throw new HttpError(409, 'otp_mandatory', '이 계정의 역할은 OTP 가 의무라 끌 수 없습니다. 인증 앱을 바꾸려면 중앙 관리자에게 초기화를 요청하세요.');
+    }
     try { needPassword(row, req.body?.password); } catch (e) { recordFail(key, f, req.user.username, 'auth.otp_failed'); throw e; }
     if (!checkOtp(req.user.id, row.totp_secret_enc, row.totp_last_step, req.body?.code)) {
       recordFail(key, f, req.user.username, 'auth.otp_failed');
