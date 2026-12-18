@@ -29,7 +29,7 @@ export function sealLegacyUrls(db) {
 }
 
 export const FORMATS = Object.freeze(['generic', 'slack', 'teams']);
-export const EVENT_KINDS = Object.freeze(['down', 'stale', 'breach:cpu', 'breach:memory', 'breach:disk', 'breach:ready', 'breach:latency', 'hardware', 'cert', 'slo']);
+export const EVENT_KINDS = Object.freeze(['down', 'stale', 'breach:cpu', 'breach:memory', 'breach:disk', 'breach:ready', 'breach:latency', 'hardware', 'cert', 'port', 'port_errors', 'slo']);
 const BACKOFF_MIN = [1, 5, 15, 60];
 export const MAX_ATTEMPTS = 5;
 export const SEND_TIMEOUT_MS = 10000;
@@ -61,7 +61,7 @@ export function channelOut(row, targets, plainUrl) {
 }
 
 /** 이벤트 값의 단위 — 디스크 지연은 ms, 인증서는 남은 일, 나머지는 %. */
-export const valueUnit = (kind) => (kind === 'breach:latency' ? 'ms' : kind === 'cert' ? '일' : '%');
+export const valueUnit = (kind) => (kind === 'breach:latency' ? 'ms' : kind === 'cert' ? '일' : kind === 'port' ? '개' : kind === 'port_errors' ? '건' : '%');
 
 /** 알림 본문 — 형식별. 사람이 읽는 한 줄(text)은 모든 형식에 들어간다. */
 export function buildPayload(format, phase, ev) {

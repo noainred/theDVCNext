@@ -9,6 +9,8 @@ import { startServer, seed } from './_helpers.js';
 import { collectSwitch, portClass, errorDeltas, summarizeSwitch, isPhysical } from '../../edge/network.js';
 import { runOnce, _resetNetCounters } from '../../edge/agent.js';
 import { sanitizeNetwork } from '../src/network/network.js';
+import { diffConditions, falseKinds } from '../src/edge/events.js';
+import { normalizeRules } from '../src/policy/engine.js';
 
 const BASIC = `Basic ${Buffer.from('mon:pw').toString('base64')}`;
 const readBody = (req) => new Promise((r) => { let s = ''; req.on('data', (c) => { s += c; }); req.on('end', () => r(JSON.parse(s))); });
@@ -148,6 +150,63 @@ test('엣지 → 중앙: 포트·오류 증가분이 법인 현황·장비 상�
     assert.equal((await t.call(s.tok.usadmin, 'GET', `/api/corps/${s.kr.id}/network`)).status, 404);
   } finally {
     a.srv.close(); n.srv.close(); await t.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('포트 이벤트 판정 — err-disabled 는 0 이면 닫힘·모르면 그대로, 오류 증가는 임계치가 있을 때만', () => {
+  const rep = (ports, errorsDelta) => ({ state: 'up', network: ports === undefined ? null : { ports, errDisabled: ['Et4'], errorsDelta, topErrors: [{ name: 'Et1', delta: errorsDelta }] } });
+  let d = diffConditions(rep({ errDisabled: 2 }, 50), {}, new Set());
+  assert.deepEqual(d.open.map((o) => o.kind), ['port']); // portErrors 없으면 오류 증가로는 열지 않는다
+  assert.equal(d.open[0].value, 2); assert.match(d.open[0].detail, /Et4/);
+  d = diffConditions(rep({ errDisabled: 2 }, 50), { portErrors: 10 }, new Set());
+  assert.deepEqual(d.open.map((o) => o.kind).sort(), ['port', 'port_errors']);
+  assert.match(d.open.find((o) => o.kind === 'port_errors').detail, /Et1 \+50/);
+  d = diffConditions(rep({ errDisabled: 0 }, 3), { portErrors: 10 }, new Set(['port', 'port_errors']));
+  assert.deepEqual(d.close.sort(), ['port', 'port_errors']);
+  d = diffConditions(rep(undefined), { portErrors: 10 }, new Set(['port', 'port_errors'])); // 스위치 정보 없음 → 그대로
+  assert.deepEqual(d.close, []);
+  d = diffConditions(rep({ errDisabled: null }, null), { portErrors: 10 }, new Set(['port', 'port_errors']));
+  assert.deepEqual(d.close, []);
+  d = diffConditions(rep({ errDisabled: 1 }, null), {}, new Set(['port_errors'])); // 임계치를 지우면 닫힘
+  assert.deepEqual(d.close, ['port_errors']);
+  assert.ok(!falseKinds(rep({ errDisabled: null }, null), { portErrors: 10 }).includes('port'));
+  assert.ok(!falseKinds(rep({ errDisabled: null }, null), { portErrors: 10 }).includes('port_errors'));
+  assert.ok(falseKinds(rep({ errDisabled: 0 }, 1), { portErrors: 10 }).includes('port_errors'));
+});
+
+test('감시 정책 portErrors 검증 — 1 이상 정수', () => {
+  assert.equal(normalizeRules('monitoring', { thresholds: { portErrors: 100 } }).rules.thresholds.portErrors, 100);
+  assert.match(normalizeRules('monitoring', { thresholds: { portErrors: 0 } }).error, /portErrors/);
+  assert.match(normalizeRules('monitoring', { thresholds: { portErrors: 1.5 } }).error, /portErrors/);
+});
+
+test('엣지 → 중앙: err-disabled 와 오류 증가가 이벤트로 열리고 고쳐지면 닫힌다', async () => {
+  _resetNetCounters();
+  const t = await startServer(); const s = await seed(t);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'netev-'));
+  const a = await fakeArista({ errs: 0 });
+  try {
+    await t.call(s.tok.kradmin, 'POST', `/api/corps/${s.kr.id}/devices`, { datacenterId: s.krDc1.id, type: 'network', name: 'kr-leaf-01' });
+    assert.equal((await t.call(s.tok.admin, 'POST', '/api/policies', { name: '포트', type: 'monitoring', rules: { thresholds: { portErrors: 100 } } })).status, 201);
+    const token = (await t.call(s.tok.admin, 'POST', `/api/corps/${s.kr.id}/agents`, { name: 'e' })).body.token;
+    const file = path.join(dir, 'net.json');
+    fs.writeFileSync(file, JSON.stringify([{ device: 'kr-leaf-01', kind: 'arista', url: a.url, username: 'mon', password: 'pw' }]));
+    const env = { CENTRAL_URL: t.base, AGENT_TOKEN: token, NETWORK_FILE: file, PROBE_TIMEOUT_MS: '300', TLS_CHECK: '0' };
+    await runOnce(env);
+    a.state.errs = 500;
+    await runOnce(env);
+    const kinds = async () => (await t.call(s.tok.krview, 'GET', `/api/corps/${s.kr.id}/events?open=1`)).body;
+    let ev = await kinds();
+    const list = Array.isArray(ev) ? ev : ev.items;
+    const pe = list.find((e) => e.kind === 'port_errors');
+    assert.ok(list.some((e) => e.kind === 'port'));
+    assert.equal(pe.value, 500); assert.equal(pe.threshold, 100); assert.match(pe.detail, /Ethernet1 \+500/);
+    await runOnce(env); // 더 늘지 않음 → 증가분 0 → 닫힘
+    ev = await kinds();
+    assert.ok(!(Array.isArray(ev) ? ev : ev.items).some((e) => e.kind === 'port_errors'));
+  } finally {
+    a.srv.close(); await t.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

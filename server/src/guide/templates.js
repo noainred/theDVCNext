@@ -166,6 +166,28 @@ const T = {
       ],
     },
   },
+  port: {
+    _: {
+      title: '스위치 포트 err-disabled',
+      steps: [
+        '장비 상세 › 스위치 포트 카드에서 어느 포트인지 본다. 스위치에서 원인을 확인한다 — Arista: show interfaces status errdisabled, Cisco: show interface status err-disabled.',
+        '원인별로 다르다: BPDU guard(포트에 스위치가 연결됨) · port-security(허용 MAC 초과) · link-flap(케이블·광모듈 불량) · UDLD(단방향 링크) · storm-control.',
+        '원인을 없앤 뒤 포트를 다시 연다(shutdown → no shutdown). errdisable recovery 를 켜 두었다면 설정된 시간 뒤 자동으로 열린다.',
+        '서버 이중화 링크라면 반대쪽 링크가 살아 있는지 먼저 확인한다 — 둘 다 막히면 장애로 번진다.',
+      ],
+    },
+  },
+  port_errors: {
+    _: {
+      title: '스위치 포트 오류 증가',
+      steps: [
+        '이벤트 내용에 오류가 많이 늘어난 포트가 나온다. 입력(수신) 오류인지 출력 오류인지, FCS·CRC 오류인지 스위치에서 본다(show interfaces counters errors).',
+        'FCS·CRC 오류가 늘면 물리 계층 문제가 많다 — 케이블·광모듈(SFP)·패치 패널을 바꿔 보고, 광 레벨(show interfaces transceiver)을 확인한다.',
+        '속도·듀플렉스가 맞는지(자동 협상 실패) 확인한다. 반대쪽 장비(서버 NIC·다른 스위치)의 오류 카운터도 함께 본다.',
+        '오류가 멈추면 다음 수집에서 증가분이 임계치 아래로 내려가 이벤트가 자동으로 닫힌다.',
+      ],
+    },
+  },
   hardware: {
     psu: { title: '전원공급장치(PSU) 이상', steps: ['BMC 에서 어느 PSU 인지, 입력 전원이 없는 것인지(케이블·PDU) PSU 고장인지 본다.', '이중화가 깨진 상태다 — 다른 PSU 하나로만 돌고 있으면 우선 교체한다.', '같은 랙 다른 장비도 같은 쪽 PDU 경고가 있는지 본다.'] },
     fan: { title: '팬 이상', steps: ['BMC 에서 어느 팬인지와 회전 수를 본다.', '온도 센서가 함께 오르는지 본다 — 오르면 우선 조치.', '벤더 지원으로 교체 부품을 요청한다(서비스 태그·시리얼 필요).'] },
