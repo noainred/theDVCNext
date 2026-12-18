@@ -87,3 +87,32 @@ test('API — 요약 · vCenter 목록·상세 · 물리 서버 · 범위', asyn
     assert.equal((await t.call(tok.cview, 'GET', '/api/compute/summary')).body.vcenters, 1);
   } finally { await t.close(); }
 });
+
+test('가상화 호스트 칸 — 장비 상태·Redfish 하드웨어(물리 서버와 같은 판정)', async () => {
+  const t = await startServer(); const s = await seed(t);
+  try {
+    const { kr, tok, krDc1 } = s;
+    const mk = async (type, name) => (await t.call(tok.kradmin, 'POST', `/api/corps/${kr.id}/devices`, { datacenterId: krDc1.id, type, name })).body.id;
+    const vc = await mk('vcenter', 'kr-vc-01');
+    const esxA = await mk('esxi_host', 'esx-a'); await mk('esxi_host', 'esx-b'); await mk('esxi_host', 'esx-c');
+    const token = (await t.call(tok.admin, 'POST', `/api/corps/${kr.id}/agents`, { name: 'e1' })).body.token;
+    const post = (path, body) => fetch(`${t.base}/api/agent/v1/${path}`, { method: 'POST', headers: { authorization: `Agent ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.status);
+    const host = (name) => ({ name, connection: 'connected', maintenance: false, cores: 16, cpuTotal: 40000, cpuUsed: 10000, memTotalMb: 131072, memUsedMb: 65536 });
+    assert.equal(await post('report', { collectedAt: Date.now(), devices: [
+      { name: 'kr-vc-01', state: 'up', clusters: [{ key: 'domain-c1', name: 'prod', ha: true, hosts: [host('esx-a'), host('esx-b'), host('esx-c'), host('esx-x')] }] },
+      { name: 'esx-a', state: 'up', hardware: { health: 'warning', components: [{ kind: 'fan', name: 'Fan2', health: 'warning' }, { kind: 'psu', name: 'PSU1', health: 'ok' }] } },
+      { name: 'esx-b', state: 'down', detail: 'TCP 443 연결 거부' },
+      { name: 'esx-c', state: 'up', hardware: { health: 'ok', components: [{ kind: 'fan', name: 'Fan1', health: 'ok' }] } },
+    ] }), 200);
+    assert.equal(await post('vms', { vcenter: 'kr-vc-01', vms: [{ key: 'vm-1', name: 'vm1', power: 'on', host: 'esx-a', cpu: 2, memMb: 4096 }] }), 200);
+    const d = (await t.call(tok.krview, 'GET', `/api/compute/vcenters/${vc}`)).body;
+    const by = Object.fromEntries(d.clusters[0].hosts.map((h) => [h.name, h]));
+    assert.deepEqual([by['esx-a'].deviceId, by['esx-a'].state, by['esx-a'].hw], [esxA, 'up', { tone: 'warn', issues: [{ part: 'fan', label: '팬', tone: 'warn' }] }]);
+    assert.equal(by['esx-b'].state, 'down');
+    assert.deepEqual(by['esx-c'].hw, { tone: 'ok', issues: [] });
+    assert.deepEqual([by['esx-x'].state, by['esx-x'].hw], [null, null]); // 등록 안 된 호스트
+    assert.ok(d.checks.some((c) => c.level === 'warn' && c.text === 'esx-a: 하드웨어 경고(팬) — 켜진 VM 1대, 미리 옮겨 둘지 확인하세요.'));
+    assert.ok(d.checks.some((c) => c.level === 'bad' && c.text === 'esx-b: 장비 장애.'));
+    assert.ok(!d.checks.some((c) => /esx-c/.test(c.text)));
+  } finally { await t.close(); }
+});

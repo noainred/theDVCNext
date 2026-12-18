@@ -2,7 +2,7 @@
 //   하드웨어 구성 요소(Redfish) · 구성(모델·시리얼·BIOS·BMC·버전 기준선) · 수명(보증·EOL) · 걸린 서비스 · 최근 이벤트를 한 곳에,
 //   ESXi 호스트면 소속 클러스터와 이 호스트의 VM(사용률 마지막 표본·서비스)까지. 판정은 각 모듈의 것을 그대로 쓴다
 //   (서버 줄 = serversView, 부품 = partsOf, 기준선 = deviceBaselines, 서비스 = servicesForDevices, VM 점검 = vmCell).
-import { serversView, vmCell, PARTS, SOON_DAYS } from './compute.js';
+import { serversView, vmCell, PARTS, PART_TEXT, SOON_DAYS } from './compute.js';
 import { deviceBaselines } from '../baseline/baselines.js';
 import { servicesForDevices } from '../service/impact.js';
 import { vmServiceMatcher } from '../service/services.js';
@@ -13,7 +13,6 @@ const EVENT_DAYS = 14;
 const MAX_EVENTS = 30;
 const HEALTH_RANK = { critical: 0, warning: 1, ok: 2 };
 const PART_OF = Object.fromEntries(Object.entries(PARTS).flatMap(([part, kinds]) => kinds.map((k) => [k, part])));
-const PART_TEXT = { psu: '전원', temp: '온도', fan: '팬', disk: '디스크', memory: 'DIMM' };
 
 /** dev = { id, corp_id, datacenter_id, type } (조회 범위 확인은 라우트가 한다). 서버 종류가 아니면 null. */
 export function serverDetail(db, dev, at = Date.now()) {

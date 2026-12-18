@@ -363,6 +363,9 @@ button.chip.on { background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; }
 .cmp-hosts { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
 .cmp-host { border: 1px solid #e3e8ef; border-radius: 8px; padding: 10px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .cmp-host.maint { border-color: #fedf89; background: #fffcf5; }
+.cmp-host.hw-bad { border-color: #fda29b; box-shadow: inset 3px 0 0 #d92d20; }
+.cmp-host-hw { gap: 4px; }
+.cmp-host-hw a.badge { text-decoration: none; }
 .cmp-host-h { display: flex; align-items: center; gap: 6px; justify-content: space-between; min-width: 0; }
 .cmp-host-h a, .cmp-host-h b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .cmp-bars { display: grid; grid-template-columns: 40px 1fr 44px; gap: 3px 6px; align-items: center; font-size: 11px; color: #6b7280; }

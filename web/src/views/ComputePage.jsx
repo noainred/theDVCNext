@@ -139,18 +139,27 @@ function ClusterChips({ c, onBalance, balanceOn }) {
   );
 }
 
-function HostCard({ h, corpId, focus, picked, onPick, mode, services, isOut, onOut }) {
+function HostCard({ h, focus, picked, onPick, mode, services, isOut, onOut }) {
   const dimOf = (m) => (focus === null ? false : mode === 'svc' ? (focus === 'none' ? m.svc !== null : m.svc !== focus) : isUse(mode) ? bucketOf(useOf(m, mode)) !== focus : focus !== m.tone);
   // 사용률 모드 — 이 호스트에서 가장 바쁜 VM(마지막 표본)
   const top = isUse(mode) ? h.vms.reduce((a, m) => (useOf(m, mode) !== null && useOf(m, mode) !== undefined && (!a || useOf(m, mode) > useOf(a, mode)) ? m : a), null) : null;
   const tag = h.maintenance ? <span className="badge warn">유지보수</span> : h.connection && h.connection !== 'connected' ? <span className="badge bad">{h.connection}</span>
     : h.cores ? <span className="muted small">{h.cores}코어 · {gb(h.memTotalMb)}</span> : null;
+  // 장비 상태(보고 끊김·장애)·Redfish 하드웨어 — 물리 서버 화면과 같은 판정. 누르면 그 서버 화면으로.
+  const down = h.state === 'down' || h.state === 'stale';
+  const hwBad = h.hw && h.hw.tone !== 'ok';
   return (
-    <div className={`cmp-host ${h.maintenance ? 'maint' : ''} ${isOut ? 'out' : ''}`}>
+    <div className={`cmp-host ${h.maintenance ? 'maint' : ''} ${isOut ? 'out' : ''} ${down || h.hw?.tone === 'bad' ? 'hw-bad' : ''}`}>
       <div className="cmp-host-h">
-        {h.deviceId ? <a href={`#/corps/${corpId}/devices/${h.deviceId}`} title="장비 상세"><b>{h.name}</b></a> : <b>{h.name}</b>}
+        {h.deviceId ? <a href={`#/compute/server${q({ id: h.deviceId })}`} title="물리 서버 화면(하드웨어·이벤트·VM)"><b>{h.name}</b></a> : <b>{h.name}</b>}
         {tag}
       </div>
+      {(down || hwBad) && (
+        <div className="chips cmp-host-hw">
+          {down && <span className="badge bad">{STATE_LABEL[h.state]}</span>}
+          {hwBad && <a className={`badge ${h.hw.tone}`} href={`#/compute/server${q({ id: h.deviceId })}`} title="Redfish 하드웨어 — 누르면 구성 요소">하드웨어 {h.hw.tone === 'bad' ? '위험' : '경고'}{h.hw.issues.length > 0 && ` · ${h.hw.issues.map((x) => x.label).join('·')}`}</a>}
+        </div>
+      )}
       {(h.cpuPct !== null || h.memPct !== null) && <div className="cmp-bars"><Bar label="CPU" v={h.cpuPct} /><Bar label="메모리" v={h.memPct} /></div>}
       <div className="cmp-sq-row">
         {h.vms.map((m) => (
@@ -414,7 +423,7 @@ function VirtualTab({ corpId, vcId, initialOut, initialBal, onPick }) {
                   <ClusterChips c={c} onBalance={setBalKey} balanceOn={balKey === c.key} />
                 </header>
                 <div className="cmp-hosts">
-                  {c.hosts.map((h) => <HostCard key={h.name} h={h} corpId={d.vcenter.corpId} focus={focus} picked={picked} onPick={setPicked} mode={mode} services={services} isOut={outHosts.includes(h.name)} onOut={toggleOut} />)}
+                  {c.hosts.map((h) => <HostCard key={h.name} h={h} focus={focus} picked={picked} onPick={setPicked} mode={mode} services={services} isOut={outHosts.includes(h.name)} onOut={toggleOut} />)}
                 </div>
               </div>
             ))}
@@ -426,7 +435,7 @@ function VirtualTab({ corpId, vcId, initialOut, initialBal, onPick }) {
               {sel ? <VmDetail {...sel} services={services} vcId={cur} /> : (
                 <>
                   <h3 style={{ marginTop: 0 }}>VM 칸을 눌러 보세요</h3>
-                  <p className="muted small" style={{ marginBottom: 0 }}>색 칩을 누르면 그 색 VM 만 밝아져 어느 호스트에 몰려 있는지 바로 보입니다. 호스트 이름을 누르면 장비 상세로, '빼 보기' 를 누르면 그 호스트가 빠질 때 영향을 미리 봅니다. 클러스터의 '쏠림' 표시를 누르면 어느 VM 을 옮기면 되는지(추정) 봅니다.</p>
+                  <p className="muted small" style={{ marginBottom: 0 }}>색 칩을 누르면 그 색 VM 만 밝아져 어느 호스트에 몰려 있는지 바로 보입니다. 호스트 이름을 누르면 물리 서버 화면(하드웨어·이벤트)으로, '빼 보기' 를 누르면 그 호스트가 빠질 때 영향을 미리 봅니다. 클러스터의 '쏠림' 표시를 누르면 어느 VM 을 옮기면 되는지(추정) 봅니다.</p>
                 </>
               )}
             </div>
@@ -464,7 +473,7 @@ function VmPage({ vcId, vmKey }) {
         <a href={`#/compute/virtual${q({ vc: vcenter.id })}`}>가상화</a><span>›</span>
         <a href={`#/compute/virtual${q({ vc: vcenter.id })}`}>{vcenter.corpCode} · {vcenter.name}</a><span>›</span>
         <span>{cluster?.name || '클러스터 모름'}</span><span>›</span>
-        {host?.deviceId ? <a href={`#/corps/${vcenter.corpId}/devices/${host.deviceId}`}>{host.name}</a> : <span>{host?.name || '호스트 모름'}</span>}<span>›</span>
+        {host?.deviceId ? <a href={`#/compute/server${q({ id: host.deviceId })}`}>{host.name}</a> : <span>{host?.name || '호스트 모름'}</span>}<span>›</span>
         <b>{vm.name}</b>
       </nav>
       <section className="card vm-head">
@@ -498,7 +507,7 @@ function VmPage({ vcId, vmKey }) {
           {host ? (
             <>
               <div className="vm-host-h">
-                {host.deviceId ? <a href={`#/corps/${vcenter.corpId}/devices/${host.deviceId}`}><b>{host.name}</b></a> : <b>{host.name}</b>}
+                {host.deviceId ? <a href={`#/compute/server${q({ id: host.deviceId })}`}><b>{host.name}</b></a> : <b>{host.name}</b>}
                 {host.state && host.state !== 'up' && <span className={`badge ${host.state === 'down' ? 'bad' : 'warn'}`}>{STATE_LABEL[host.state] || host.state}</span>}
                 {host.maint && <span className="badge warn">유지보수</span>}
                 {(host.hwHealth === 'warning' || host.hwHealth === 'critical') && <span className={`badge ${host.hwHealth === 'critical' ? 'bad' : 'warn'}`}>하드웨어 {host.hwHealth === 'critical' ? '위험' : '경고'}</span>}
