@@ -498,6 +498,9 @@ export function openDb(file = ':memory:') {
 function migrate(db) {
   const has = (table, col) => db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col);
   if (!has('devices', 'tags')) db.exec("ALTER TABLE devices ADD COLUMN tags TEXT NOT NULL DEFAULT ''");
+  // 수명 주기 — 보증 만료일·EOL(단종·지원 종료)일, 'YYYY-MM-DD' 또는 ''(모름).
+  if (!has('devices', 'warranty_until')) db.exec("ALTER TABLE devices ADD COLUMN warranty_until TEXT NOT NULL DEFAULT ''");
+  if (!has('devices', 'eol_date')) db.exec("ALTER TABLE devices ADD COLUMN eol_date TEXT NOT NULL DEFAULT ''");
   if (!has('device_status', 'perf')) db.exec('ALTER TABLE device_status ADD COLUMN perf TEXT');
   if (!has('metrics_rollup', 'rdy_sum')) {
     for (const p of ['rdy', 'lat', 'net']) {

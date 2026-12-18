@@ -215,3 +215,4 @@ a.badge-link { text-decoration: none; }
 .cal-downtime::before { background: #f79009; } .cal-schedule::before { background: #fdb022; } .cal-oncall::before { background: #2e90fa; }
 .cal-cert::before { background: #f04438; } .cal-forecast::before { background: #7a5af8; }
 .pm-text { width: 100%; min-height: 420px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.5; box-sizing: border-box; }
+.cal-lifecycle::before { background: #b42318; }

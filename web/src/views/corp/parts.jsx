@@ -10,7 +10,7 @@ import BulkEdit from './BulkEdit.jsx';
 
 const DEVICE_TYPES = ['vcenter', 'esxi_host', 'server', 'storage', 'network', 'san_switch', 'other'];
 const HEALTH_ORDER = { down: 0, stale: 1, unknown: 2, unreported: 3, up: 4 };
-const EMPTY_DEV = { datacenterId: '', type: 'server', name: '', mgmtAddress: '', vendor: '', model: '', serial: '', owner: '', status: 'active', notes: '', tags: '' };
+const EMPTY_DEV = { datacenterId: '', type: 'server', name: '', mgmtAddress: '', vendor: '', model: '', serial: '', owner: '', status: 'active', notes: '', tags: '', warrantyUntil: '', eolDate: '' };
 
 export const DEVICE_TYPES_ALL = DEVICE_TYPES;
 
@@ -36,6 +36,8 @@ export function DeviceForm({ form, setForm, dcs, onSave, onCancel }) {
             <Field label="모델"><input value={form.model} onChange={set('model')} /></Field>
             <Field label="시리얼"><input value={form.serial} onChange={set('serial')} /></Field>
             <Field label="담당자"><input value={form.owner} onChange={set('owner')} /></Field>
+            <Field label="보증 만료일"><input type="date" value={form.warrantyUntil || ''} onChange={set('warrantyUntil')} /></Field>
+            <Field label="EOL(지원 종료)일"><input type="date" value={form.eolDate || ''} onChange={set('eolDate')} /></Field>
             <Field label="상태">
               <select value={form.status} onChange={set('status')}>{['active', 'maintenance', 'retired'].map((s) => <option key={s} value={s}>{label(s)}</option>)}</select>
             </Field>
