@@ -6,6 +6,7 @@ import EventsTable from '../../components/EventsTable.jsx';
 import Table from '../../components/Table.jsx';
 import { CONF } from '../../components/IncidentsTable.jsx';
 import Postmortem from '../../components/Postmortem.jsx';
+import IncidentMetrics from '../../components/IncidentMetrics.jsx';
 
 /** 사건 첫 이벤트 기준 상대 시각 — '35분 전' · '3분 뒤' */
 const rel = (ms) => { const m = Math.round(Math.abs(ms) / 60000); return m === 0 ? '거의 같은 때' : ms < 0 ? `${m}분 전` : `${m}분 뒤`; };
@@ -86,6 +87,7 @@ export default function IncidentPage({ corpId, incidentId }) {
           ]}
         />
       </Card>
+      <IncidentMetrics corpId={d.corpId} incidentId={d.id} />
       {d.recentChanges?.length > 0 && (
         <Card title={`사건 직전 변경 ${d.recentChanges.length}건`}>
           <p className="muted">사건의 첫 이벤트 2시간 전부터 10분 뒤까지, 영향 장비와 같은 데이터센터 장비에서 관측된 구성 변경과 포탈에서 한 변경입니다. 원인을 단정하지는 않습니다.</p>
