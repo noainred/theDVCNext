@@ -360,6 +360,13 @@ CREATE TABLE IF NOT EXISTS vcenter_appliance (
   data TEXT NOT NULL,
   observed_at INTEGER NOT NULL
 );
+-- 분산 포트그룹(엣지 0.23.0+, DistributedVirtualPortgroup 이름·분산 스위치·VLAN·보안 정책) — vCenter 장비마다 마지막으로 읽은 목록(hostnet/dvpg.js).
+CREATE TABLE IF NOT EXISTS vcenter_dvpg (
+  device_id INTEGER PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+  corp_id INTEGER NOT NULL,
+  data TEXT NOT NULL,
+  read_at INTEGER NOT NULL
+);
 -- ESXi 물리 NIC 링크·업링크(엣지 0.16.0+, config.network.pnic·vswitch·proxySwitch) — 호스트 장비마다 마지막 보고 한 줄(hostnet/nics.js).
 CREATE TABLE IF NOT EXISTS host_nics (
   device_id INTEGER PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,

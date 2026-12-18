@@ -893,7 +893,13 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
   `hostnet/portgroups.js` `pgDriftOf` — 같은 클러스터에서 받은 지 60분 안인 호스트 2대 이상끼리 비교: 분산 스위치에 일부 호스트만 연결 = 주의, 표준 포트그룹이 일부 호스트에만 있음·
   같은 이름 VLAN 다름 = 그 이름을 쓰는 켜진 VM(VM nets)이 있으면 주의·없으면 참고(VLAN 은 많은 쪽이 하나일 때만 어긋난 호스트를 짚음). 볼 것 kind `pgdrift`(주의 5줄+요약, 참고는 한 줄),
   클러스터 칩 '네트워크 구성 다름', 호스트 배지 '포트그룹 빠짐'·'VLAN 다름'·'분산 스위치 빠짐', 물리 서버 `clusterDrift`·`driftForHost` — NIC 카드 표준 포트그룹·살펴볼 것.
-  네트워크 칸에 표준 포트그룹 VLAN(`networkSummary` vlans — 분산 포트그룹 VLAN 은 아직 안 읽음). 이벤트는 만들지 않습니다. 실제 vCenter 미검증.
+  네트워크 칸에 표준 포트그룹 VLAN(`networkSummary` vlans — 분산 포트그룹 VLAN 은 #187). 이벤트는 만들지 않습니다. 실제 vCenter 미검증.
+- 분산 포트그룹(#187, 엣지 0.23.0 — `DistributedVirtualPortgroup` 이름·스위치·`config.defaultPortConfig` 의 VLAN·보안 정책, 30분마다 읽은 회차에만 보고): 중앙 `hostnet/dvpg.js`
+  `sanitizeDvPortgroups`(이름 80자·중복 제거·2,000개, VLAN 0~4095, 트렁크 범위 16개) → `vcenter_dvpg`(vCenter 장비 한 줄, 읽은 시각이 더 새로울 때만 씀) · `dvpgMap`(읽은 지 `DVPG_STALE_MIN`(120분) 넘으면 모름) ·
+  `vlanText`('VLAN 20' · '태그 없음' · '트렁크 0-4094' · 'PVLAN 101') · `dvpgChecks` — 보안 정책(무차별 모드·위조 전송·MAC 주소 변경)을 허용한 포트그룹: 켜진 VM 이 붙었으면 주의(5줄 + 요약), 없으면 참고 한 줄
+  (kind `dvpgsec`, `net` → 그 네트워크 패널). 보안 구성 가이드는 셋 다 거부를 권하지만 중첩 ESXi·네트워크 장비 VM 은 일부러 허용하므로 이벤트·알림은 없습니다.
+  `networkSummary(rows, vlans, dvpg)` 칸마다 `dvpg {dvs, vlanText, vlan, secOpen, secKnown}`·`dvpgKnown` · VM 화면 networks 에 `dvpg`·`std`(이 VM 호스트의 표준 포트그룹 스위치·VLAN)·허용 포트그룹 참고 줄.
+  웹: 네트워크 칩 VLAN·'보안 허용', 네트워크 패널 종류·VLAN·보안 정책, VM 화면 네트워크 줄. 실제 vCenter 미검증(macManagementPolicy 상속 값 표현 포함).
 - 네트워크 질문(#170): 주제 `netdrift`('네트워크 구성 다른 클러스터'·'포트그룹 빠진 호스트'·'VLAN 다른 호스트'·'분산 스위치 빠진 호스트' — 업링크 주제 앞, VM 낱말이 있으면 제외)
   = `portgroups.js` `driftList`(법인 범위 클러스터를 한 번에 읽어 비교, 주의 먼저·이름 조각은 클러스터·포트그룹·어긋난 호스트). VM 주제의 '포트그룹·네트워크·VLAN' 은 이름 조각을
   네트워크 이름으로만 찾고(`listVms` `netLike`, VM 낱말 없이 '포트그룹 X' 도), '네트워크 없는 VM' 은 켜졌는데 nets 가 빈 VM(`noNet`), '네트워크 바뀐 VM' 은 변경 kind `network`.

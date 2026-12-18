@@ -11,6 +11,8 @@ import { vmUsageDays } from '../vms/usage.js';
 import { sizeVerdict, RS_DAYS, THRESHOLDS } from '../capacity/rightsize.js';
 import { guestOsLife } from '../vms/guestOs.js';
 import { networkPeers } from '../vms/networks.js';
+import { dvpgMap, dvpgInfo } from '../hostnet/dvpg.js';
+import { hostNicsOf, NIC_STALE_MIN } from '../hostnet/nics.js';
 
 const DAY = 86400000;
 const r1 = (v) => Math.round(v * 10) / 10;
@@ -66,9 +68,19 @@ export function vmDetail(db, vc, key, at = Date.now()) {
   }
 
   // 네트워크(포트그룹, 엣지 0.17.0+) — 같은 vCenter 에서 같은 네트워크를 쓰는 VM 수(가상화 화면 네트워크 칸으로 이어진다)
+  //   분산 포트그룹이면 스위치·VLAN·보안 정책(엣지 0.23.0+, hostnet/dvpg.js), 표준 포트그룹이면 이 VM 의 호스트에 있는 그 포트그룹의 VLAN(엣지 0.18.0+).
   const peers = networkPeers(db, vc.id, vm.nets);
-  const networks = vm.nets === null ? null : vm.nets.map((n) => ({ name: n, vms: peers.get(n)?.vms ?? null, vmsOn: peers.get(n)?.vmsOn ?? null }));
+  const dvpg = vm.nets?.length ? dvpgMap(db, vc.id, at) : null;
+  const nicRow = vm.nets?.length && hostDev ? hostNicsOf(db, [hostDev.id]).get(hostDev.id) : null;
+  const stdPgs = nicRow && at - nicRow.observedAt <= NIC_STALE_MIN * 60000 && Array.isArray(nicRow.data.portgroups) ? new Map(nicRow.data.portgroups.map((g) => [g.name, g])) : null;
+  const networks = vm.nets === null ? null : vm.nets.map((n) => {
+    const dv = dvpgInfo(dvpg?.get(n));
+    const std = !dv && stdPgs?.get(n);
+    return { name: n, vms: peers.get(n)?.vms ?? null, vmsOn: peers.get(n)?.vmsOn ?? null, dvpg: dv,
+      std: std ? { vswitch: std.vswitch ?? null, vlan: typeof std.vlan === 'number' ? std.vlan : null } : null };
+  });
   if (vm.nets !== null && !vm.nets.length && r.power === 'on') add('info', '켜져 있는데 붙은 네트워크가 없습니다(vNIC 이 없거나 연결되지 않음) — 일부러 떼어 둔 VM 이 아니면 확인하세요.');
+  for (const x of networks || []) if (x.dvpg?.secOpen.length && r.power === 'on') add('info', `분산 포트그룹 ${x.name}: ${x.dvpg.secOpen.join('·')} 허용 — 이 VM 이 중첩 ESXi·네트워크 장비가 아니면 거부로 바꾸기를 권합니다(보안 구성 가이드).`);
 
   // 서비스 · 같은 역할 VM(끝 번호만 다른 VM — 같은 법인 모든 vCenter)
   const m = membership(db, [vc.corp_id]);

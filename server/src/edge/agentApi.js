@@ -26,6 +26,7 @@ import { sanitizeDatastores, datastoreWriter } from '../datastore/datastores.js'
 import { sanitizeClusters, clusterWriter } from '../cluster/clusters.js';
 import { sanitizeAlarms, alarmWriter } from '../vcalarm/alarms.js';
 import { sanitizeAppliance, applianceWriter } from '../appliance/appliance.js';
+import { sanitizeDvPortgroups, dvpgWriter } from '../hostnet/dvpg.js';
 import { sanitizeHostNics, hostNicsWriter } from '../hostnet/nics.js';
 import { sanitizeHostPaths, hostPathsWriter } from '../hoststor/paths.js';
 import { sanitizeHostSensors, hostSensorsWriter } from '../hosthw/sensors.js';
@@ -157,6 +158,7 @@ export function sanitizeReport(body, knownNames, receivedAt) {
       clusters: sanitizeClusters(d.clusters),
       alarms: sanitizeAlarms(d.alarms, receivedAt),
       appliance: sanitizeAppliance(d.appliance, receivedAt),
+      dvPortgroups: sanitizeDvPortgroups(d.dvPortgroups, receivedAt),
       nics: sanitizeHostNics(d.nics, receivedAt),
       paths: sanitizeHostPaths(d.paths, receivedAt),
       sensors: sanitizeHostSensors(d.sensors, receivedAt),
@@ -250,6 +252,7 @@ export function agentApiRouter(db) {
     const writeClusters = clusterWriter(db, c.id);
     const writeAlarms = alarmWriter(db, c.id);
     const writeAppliance = applianceWriter(db, c.id);
+    const writeDvpg = dvpgWriter(db, c.id);
     const writeNics = hostNicsWriter(db, c.id);
     const writePaths = hostPathsWriter(db, c.id);
     const writeSensors = hostSensorsWriter(db, c.id);
@@ -303,6 +306,9 @@ export function agentApiRouter(db) {
         // 어플라이언스 상태도 vCenter 장비 것만(이벤트 판단 전에 걸러 둔다).
         if (s.appliance && !isVcenter.has(id)) s.appliance = null;
         if (s.appliance) writeAppliance(id, s.appliance, rep.observedAt);
+        // 분산 포트그룹도 vCenter 장비 것만
+        if (s.dvPortgroups && !isVcenter.has(id)) s.dvPortgroups = null;
+        if (s.dvPortgroups) writeDvpg(id, s.dvPortgroups);
         // 유지보수 모드는 ESXi 호스트 장비 것만 — 이벤트 판단(무음) 전에 써 둔다(같은 보고의 꺼짐도 무음이 되게).
         if (isEsxi.has(id)) writeMaint(id, s.vcMaintenance, rep.observedAt);
         if (s.tls) tlsUp.run(id, c.id, s.tls.notAfter, JSON.stringify(s.tls), s.tls.checkedAt);

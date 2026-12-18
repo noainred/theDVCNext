@@ -484,6 +484,98 @@ export function parseHostNet(xml) {
   return out;
 }
 
+// 분산 포트그룹(0.23.0, conf.dvPortgroups !== false, ESXi 직접 연결(HostAgent)이 아닐 때) — DistributedVirtualPortgroup 의 이름·분산 스위치·
+//   기본 포트 설정(VLAN·보안 정책). VLAN(defaultPortConfig.vlan)은 하위 형 VMwareDVSPortSetting 의 속성이라 경로로 바로 집으면 InvalidProperty 가
+//   날 수 있어 config.defaultPortConfig 를 통째로 읽는다. VLAN 형: VlanIdSpec(vlanId — 0 은 태그 없음) · TrunkVlanSpec(범위 NumericRange 들) ·
+//   PvlanSpec(pvlanId). 보안 정책(무차별 모드·MAC 주소 변경·위조 전송)은 macManagementPolicy(6.7+, 값이 바로 boolean) 먼저,
+//   없으면 securityPolicy(BoolPolicy — 6.7 부터 사용 중단 표시). 업링크 포트그룹(tag SYSTEM/DVS.UPLINKPG)은 VM 이 붙지 않아 뺀다.
+//   설정은 자주 바뀌지 않아 30분에 한 번 읽는다. 표준 포트그룹 VLAN 은 호스트 NIC 수집(0.18.0)이 읽는다.
+const DVPG_PATHS = ['name', 'config.distributedVirtualSwitch', 'config.defaultPortConfig', 'tag'];
+const DVPG_REFRESH_MS = 30 * 60000;
+const dvpgCache = new Map(); // vCenter url → { at } — 읽은 시각만(목록은 읽은 회차에 바로 보낸다)
+export const _resetDvpgCache = () => dvpgCache.clear();
+export const MAX_DVPG = 2000;
+const MAX_TRUNK_RANGES = 16;
+const vlanNum = (v) => { if (v === null || v === '') return null; const n = Number(v); return Number.isInteger(n) && n >= 0 && n <= 4095 ? n : null; };
+const blockOf = (s, name) => { const a = openAt(s, name, 0); if (a < 0) return null; const b = s.indexOf(`</${name}>`, a); return s.slice(a, b < 0 ? s.length : b); };
+
+/** defaultPortConfig 원문 → { type: 'vlan', id } | { type: 'trunk', ranges: [[시작, 끝]] } | { type: 'pvlan', id } | null(모름) */
+export function parseDvVlan(cfg) {
+  const v = blockOf(cfg, 'vlan');
+  if (!v) return null;
+  const type = /^<vlan [^>]{0,200}?type="([A-Za-z0-9:]{1,96})"/.exec(v)?.[1] || '';
+  if (type.endsWith('TrunkVlanSpec')) {
+    const ranges = [];
+    eachElement(v, 'vlanId', MAX_TRUNK_RANGES, (r) => {
+      const s = vlanNum(first(r, 'start', 8)); const e = vlanNum(first(r, 'end', 8));
+      if (s !== null && e !== null && s <= e) ranges.push([s, e]);
+    });
+    return ranges.length ? { type: 'trunk', ranges } : null;
+  }
+  if (type.endsWith('PvlanSpec')) { const id = vlanNum(first(v, 'pvlanId', 8)); return id === null ? null : { type: 'pvlan', id }; }
+  if (type.endsWith('VlanIdSpec')) { const id = vlanNum(first(v, 'vlanId', 8)); return id === null ? null : { type: 'vlan', id }; }
+  return null;
+}
+
+/** defaultPortConfig 원문 → { promiscuous, macChanges, forged }(허용 true · 거부 false · 모름 null) | null */
+export function parseDvSecurity(cfg) {
+  const read = (blk, k) => {
+    const s = blockOf(blk, k);
+    if (s === null) return null;
+    const val = s.includes('<value') ? first(s, 'value', 8) : (/>([a-z]{4,5})$/.exec(s)?.[1] ?? null);
+    return val === 'true' ? true : val === 'false' ? false : null;
+  };
+  const pick = (blk) => (blk ? { promiscuous: read(blk, 'allowPromiscuous'), macChanges: read(blk, 'macChanges'), forged: read(blk, 'forgedTransmits') } : null);
+  const isKnown = (x) => x && Object.values(x).some((v) => v !== null);
+  const mm = pick(blockOf(cfg, 'macManagementPolicy'));
+  if (isKnown(mm)) return mm;
+  const sp = pick(blockOf(cfg, 'securityPolicy'));
+  return isKnown(sp) ? sp : null;
+}
+
+/** 분산 포트그룹·분산 스위치 응답(한 쪽) → { pgs:[{ name, dvsRef, vlan, sec, uplink }], switches:{ ref: 이름 } } */
+export function parseDvPortgroups(xml) {
+  const pgs = [];
+  const switches = {};
+  const objRe = /<objects>([\s\S]*?)<\/objects>/g;
+  let m;
+  while ((m = objRe.exec(xml))) {
+    const body = m[1];
+    const obj = /<obj type="([A-Za-z]{1,64})">([^<]{1,80})<\/obj>/.exec(body);
+    if (!obj) continue;
+    const seg = (name) => {
+      const i = body.indexOf(`<propSet><name>${name}</name>`);
+      if (i < 0) return null;
+      const e = body.indexOf('</propSet>', i);
+      return body.slice(i + name.length + 22, e < 0 ? body.length : e);
+    };
+    const nameSeg = seg('name');
+    const name = nameSeg === null ? null : first(nameSeg, 'val');
+    if (obj[1] !== 'DistributedVirtualPortgroup') {
+      if (/DistributedVirtualSwitch$/.test(obj[1]) && name) switches[obj[2]] = name.slice(0, 128);
+      continue;
+    }
+    if (!name) continue;
+    const dvsSeg = seg('config.distributedVirtualSwitch');
+    const cfg = seg('config.defaultPortConfig');
+    const tagSeg = seg('tag');
+    pgs.push({
+      name: name.slice(0, 128), dvsRef: dvsSeg === null ? null : first(dvsSeg, 'val', 80),
+      vlan: cfg ? parseDvVlan(cfg) : null, sec: cfg ? parseDvSecurity(cfg) : null,
+      uplink: !!tagSeg && tagSeg.includes('SYSTEM/DVS.UPLINKPG'),
+    });
+  }
+  return { pgs, switches };
+}
+
+/** 보고용 목록 — 업링크 포트그룹 빼고 이름순, 스위치 참조는 이름으로. */
+export function dvPortgroupsOf(pgs, switches) {
+  return pgs.filter((p) => !p.uplink)
+    .map((p) => ({ name: p.name, dvs: (p.dvsRef && switches[p.dvsRef]) || null, vlan: p.vlan, sec: p.sec }))
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    .slice(0, MAX_DVPG);
+}
+
 // 스토리지 경로(멀티패스, 0.20.0, conf.hostStorage !== false) — HostSystem config.storageDevice.multipathInfo 의 LUN 마다 경로 상태
 //   (HostMultipathInfoPath.state: active·standby·disabled·dead·unknown — 4.0 전 pathState 는 대신 씀).
 //   10분에 한 번(연결된 호스트가 바뀌면 바로) 읽는다. LUN 이 많으면 호스트마다 수백 KB 가 될 수 있어 LUN 은 MAX_HOST_LUNS 개까지만 센다.
@@ -1002,7 +1094,7 @@ export async function collectVcenter(conf, { deadlineMs = 120000 } = {}) {
     return await Promise.race([(async () => {
       await c.login();
       try {
-        const sum = { version: c.sc.version, build: c.sc.build, ...summarize(await c.retrieve(specsFor({ vms: conf.vms !== false }))), perf: null, perfError: null, clusterList: null, clusterError: null, alarmList: null, alarmError: null, hostConfigError: null, hostAdvError: null, hostNetError: null, hostPathsError: null, hostSensorsError: null, appliance: null };
+        const sum = { version: c.sc.version, build: c.sc.build, ...summarize(await c.retrieve(specsFor({ vms: conf.vms !== false }))), perf: null, perfError: null, clusterList: null, clusterError: null, alarmList: null, alarmError: null, hostConfigError: null, hostAdvError: null, hostNetError: null, hostPathsError: null, hostSensorsError: null, appliance: null, dvPortgroups: null, dvpgError: null };
         if (conf.clusters !== false) {
           try {
             const parents = [...new Set(sum.hosts.map((h) => h.parent).filter(Boolean))].sort().join(',');
@@ -1103,6 +1195,28 @@ export async function collectVcenter(conf, { deadlineMs = 120000 } = {}) {
             if (c.aborted) throw e;
             hostHwCache.delete(conf.url);
             sum.hostSensorsError = String(e.message).slice(0, 120);
+          }
+        }
+        // 분산 포트그룹(0.23.0) — ESXi 에 직접 붙은 설정(HostAgent)에는 분산 스위치 설정이 없다. 30분마다 읽고 읽은 회차에만 싣는다
+        //   (목록이 수백 KB 일 수 있어 매 보고에 되풀이하지 않는다 — 중앙은 읽은 시각이 더 새로울 때만 쓰고 120분 넘으면 '모름'). 실패는 dvpgError 로.
+        if (conf.dvPortgroups !== false && c.sc.apiType !== 'HostAgent') {
+          try {
+            const cached = dvpgCache.get(conf.url);
+            if (!cached || Date.now() - cached.at > DVPG_REFRESH_MS) {
+              const pgs = []; const switches = {};
+              await c.retrieveXml([{ type: 'DistributedVirtualPortgroup', paths: DVPG_PATHS }, { type: 'DistributedVirtualSwitch', paths: ['name'] }], (xml) => {
+                const p = parseDvPortgroups(xml);
+                for (const x of p.pgs) if (pgs.length < MAX_DVPG * 2) pgs.push(x);
+                Object.assign(switches, p.switches);
+              });
+              const at = Date.now();
+              dvpgCache.set(conf.url, { at });
+              sum.dvPortgroups = { readAt: at, list: dvPortgroupsOf(pgs, switches) };
+            }
+          } catch (e) {
+            if (c.aborted) throw e;
+            dvpgCache.delete(conf.url);
+            sum.dvpgError = String(e.message).slice(0, 120);
           }
         }
         if (conf.alarms !== false) {
