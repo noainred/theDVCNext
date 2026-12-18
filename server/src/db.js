@@ -367,6 +367,26 @@ CREATE TABLE IF NOT EXISTS host_nics (
   data TEXT NOT NULL,
   observed_at INTEGER NOT NULL
 );
+-- BMC 하드웨어 기록에서 본 항목(엣지 0.12.0+ logs) — 장비·서명(BMC 시각|MessageId|글)마다 처음·마지막으로 본 때. 새 위험 기록 알림(hwlog/bmcNew.js)의 근거.
+-- alert = 처음 볼 때 알림 대상이었는지(기준선·시각 모름·7일 넘은 기록은 0). 마지막으로 본 지 7일 지나면 지운다.
+CREATE TABLE IF NOT EXISTS bmc_log_seen (
+  device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  sig TEXT NOT NULL,
+  severity TEXT NOT NULL,
+  at INTEGER,
+  message TEXT NOT NULL,
+  first_seen_at INTEGER NOT NULL,
+  last_seen_at INTEGER NOT NULL,
+  alert INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (device_id, sig)
+);
+CREATE INDEX IF NOT EXISTS idx_bmc_log_seen_last ON bmc_log_seen(last_seen_at);
+-- BMC 기록 서명을 적기 시작한 장비 — 줄이 없으면 기준선(처음 받는 장비·이 기능이 생기기 전부터 기록을 받던 장비 모두). 7일 못 받으면 지우고 다시 기준선.
+CREATE TABLE IF NOT EXISTS bmc_log_track (
+  device_id INTEGER PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+  since INTEGER NOT NULL,
+  last_at INTEGER NOT NULL
+);
 -- vCenter 유지보수 모드 호스트 — 엣지가 ESXi 호스트 보고에 싣는 vcMaintenance. 참인 동안 처음 본 시각(since)을 지키고, 거짓이 오면 지운다.
 CREATE TABLE IF NOT EXISTS host_maintenance (
   device_id INTEGER PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,

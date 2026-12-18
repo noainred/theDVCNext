@@ -146,6 +146,8 @@ function hardwareOf(name, seed, i, at) {
   const psuDown = seed === 0 && firstDc && name.endsWith('-srv-02');
   const drivePred = seed === 1 && firstDc && name.endsWith('-esx-05');
   const hot = seed === 2 && firstDc && name.endsWith('-srv-01');
+  // 첫 법인 둘째 데이터센터 ESXi 03 — 상태는 정상인데 BMC 에 '전원 입력 잠깐 끊김' 위험 기록이 매일 KST 03시에 남는다(BMC 새 위험 기록 이벤트 데모)
+  const blip = seed === 0 && !firstDc && name.endsWith('-esx-03');
   const k = seed * 1000 + i * 31 + Math.floor(at / STEP);
   // 흡기는 열(랙) 끝으로 갈수록 조금 더 따뜻하게(데이터센터 안 12대 순서) — 흡기 온도 보기에서 차이가 보이게
   const inlet = hot ? 41 + Math.round(rnd(k + 5) * 2) : 20 + Math.round((i % 12) * 0.6 + rnd(k + 5) * 2);
@@ -166,13 +168,13 @@ function hardwareOf(name, seed, i, at) {
     serial: `${srv ? 'SV' : 'HX'}${seed}${String(i).padStart(3, '0')}K`, bios: '1.12.3', bmcFirmware: '7.10.30.00', cpuCount: 2, memoryGiB: srv ? 256 : 512,
     // 최고 온도 = 온도 센서 중 가장 높은 값(엣지와 같은 규칙), 흡기 = Inlet 센서(엣지 0.11.0+ inletC)
     powerWatts: (srv ? 310 : 520) + Math.round(rnd(k + 9) * 60), maxTempC: Math.max(...comps.filter((c) => c.kind === 'temp').map((c) => c.reading)), inletC: inlet, components: comps,
-    logs: demoLogs({ psuDown, drivePred, hot, i, seed }, at),
+    logs: demoLogs({ psuDown, drivePred, hot, blip, i, seed }, at),
   };
 }
 
 // 데모 BMC 하드웨어 기록(엣지 0.12.0 logs 모양, 합성) — 이상 있는 장비는 그 원인, 몇 대는 열흘 전 지나간 경고, 나머지는 경고 없음([]).
 // 시각은 KST 그날 0시 기준이라 하루 동안 움직이지 않는다. 문구는 데모용으로 지은 것이다(벤더 메시지 원문 아님).
-function demoLogs({ psuDown, drivePred, hot, i, seed }, at) {
+function demoLogs({ psuDown, drivePred, hot, blip, i, seed }, at) {
   const day0 = Math.floor((at + 9 * 3600000) / 86400000) * 86400000 - 9 * 3600000;
   const h = (hours) => Math.min(at, day0 - hours * 3600000);
   const out = [];
@@ -180,6 +182,11 @@ function demoLogs({ psuDown, drivePred, hot, i, seed }, at) {
     { at: h(3.1), severity: 'warning', message: 'Power supply redundancy lost.', msgId: null, source: 'Sel' });
   if (drivePred) out.push({ at: h(30), severity: 'warning', message: 'Disk 0 in Backplane 1: predictive failure reported.', msgId: null, source: 'Sel' });
   if (hot) for (const x of [2, 9, 26]) out.push({ at: h(x), severity: 'warning', message: 'System Board Inlet Temp above upper warning threshold.', msgId: null, source: 'Sel' });
+  if (blip) {
+    for (const t of [day0 + 3 * 3600000, day0 - 21 * 3600000]) {
+      if (t <= at) out.push({ at: t, severity: 'critical', message: 'Power supply PS1: input power lost (restored after 40 seconds).', msgId: null, source: 'Sel' });
+    }
+  }
   if ((i + seed) % 7 === 3) out.push({ at: h(24 * 10 + 5), severity: 'warning', message: 'Correctable memory errors on DIMM A2 (logging resumed).', msgId: null, source: 'Sel' });
   return out.sort((a, b) => b.at - a.at);
 }

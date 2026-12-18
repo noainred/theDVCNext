@@ -1114,7 +1114,7 @@ function ServerPage({ id }) {
               {(allLog ? d.logs : d.logs.slice(0, 5)).map((l, i) => (
                 <li key={`${l.at}|${i}`}>
                   <span className={`badge ${HEALTH_TEXT[l.severity][1]}`}>{HEALTH_TEXT[l.severity][0]}</span>
-                  <span>{l.message || <span className="muted">(내용 없음)</span>}</span>
+                  <span>{l.isNew && <span className="badge bad" title="처음 본 지 24시간 안의 위험 기록 — ‘BMC 새 위험 기록’ 이벤트의 근거" style={{ marginRight: 6 }}>새 기록</span>}{l.message || <span className="muted">(내용 없음)</span>}</span>
                   <span className="muted small">{l.at !== null ? fmtTime(l.at) : '시각 모름'}{l.msgId ? ` · ${l.msgId}` : ''}{l.source ? ` · ${l.source}` : ''}</span>
                 </li>
               ))}

@@ -11,6 +11,7 @@ import { effectiveMonitoring, monitoringFor } from '../policy/engine.js';
 import { pctOrNull, numOrNull } from '../numOrNull.js';
 import { tx, now } from '../db.js';
 import { applyEvents } from './events.js';
+import { bmcSeenWriter, bmcNewJudge } from '../hwlog/bmcNew.js';
 import { rollupWriter } from '../metrics/rollup.js';
 import { inletOf } from '../util/inlet.js';
 import { colToTags } from '../tags.js';
@@ -247,6 +248,7 @@ export function agentApiRouter(db) {
     const writeAppliance = applianceWriter(db, c.id);
     const writeNics = hostNicsWriter(db, c.id);
     const writeMaint = maintWriter(db, c.id);
+    const writeBmc = bmcSeenWriter(db);
     let rolled = 0;
     // 서비스 점검 — 이 법인의 사용 중인 점검 id 만 받는다. 판정은 중앙(judge).
     const checkRows = db.prepare(`SELECT c.* FROM http_checks c JOIN devices d ON d.id = c.device_id WHERE d.corp_id = ? AND c.enabled = 1`).all(c.id);
@@ -267,7 +269,11 @@ export function agentApiRouter(db) {
         // 더 새 관측일 때만 추이에 누적(같은 보고 재전송·늦게 온 옛 보고를 두 번 세지 않는다).
         // 같은 시각 재전송은 device_status 갱신은 되지만(>=) 추이에는 한 번만 — 이전 관측 시각과 비교한다.
         if (changed && (prevObs.get(id) ?? -1) < rep.observedAt) { addRollup(id, c.id, s, rep.observedAt, metaOf.get(id)); rolled += 1; }
-        if (s.hardware) hwUp.run(id, c.id, s.hardware.health, JSON.stringify(s.hardware), rep.observedAt);
+        if (s.hardware) {
+          // BMC 기록 서명은 하드웨어 최신값을 바꾸기 전에 — 직전 보고에 기록 목록이 있었는지(기준선)를 본다.
+          writeBmc(id, s.hardware.logs, rep.observedAt, receivedAt);
+          hwUp.run(id, c.id, s.hardware.health, JSON.stringify(s.hardware), rep.observedAt);
+        }
         // 물리 NIC 링크는 ESXi 호스트 장비 것만 — 구성 변경 추적(nicLinks)보다 먼저 거른다.
         if (s.nics && !isEsxi.has(id)) s.nics = null;
         if (s.nics) writeNics(id, s.nics, rep.observedAt);
@@ -291,6 +297,9 @@ export function agentApiRouter(db) {
         counts[s.state] += 1;
       }
       addRollup.flush();
+      // BMC 새 위험 기록 — 하드웨어가 온 장비와 이벤트가 열린 장비만(나머지는 판단하지 않는다).
+      const bmcNew = bmcNewJudge(db, c.id, rep.observedAt);
+      for (const [name, s] of rep.items) s.bmcNew = bmcNew(ids.get(name), s.hardware);
       ev = applyEvents(db, c.id, rep.items, devices, resolve, rep.observedAt);
     });
     const summary = { accepted: rep.items.size, ...counts, sampled: rolled, eventsOpened: ev.opened, eventsClosed: ev.closed, eventsPending: ev.held, checks: checkSummary, configChanges: writeConfig.count(), unknownNames: rep.unknownNames, invalid: rep.invalid, observedAt: rep.observedAt };

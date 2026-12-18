@@ -34,7 +34,7 @@ export function sealLegacyUrls(db) {
 }
 
 export const FORMATS = Object.freeze(['generic', 'slack', 'teams']);
-export const EVENT_KINDS = Object.freeze(['down', 'stale', 'breach:cpu', 'breach:memory', 'breach:disk', 'breach:ready', 'breach:latency', 'hardware', 'cert', 'forecast', 'port', 'port_errors', 'check', 'slo', 'policy', 'agent', 'log', 'datastore', 'cluster', 'vcalarm', 'appliance', 'group', 'service']);
+export const EVENT_KINDS = Object.freeze(['down', 'stale', 'breach:cpu', 'breach:memory', 'breach:disk', 'breach:ready', 'breach:latency', 'hardware', 'cert', 'forecast', 'port', 'port_errors', 'check', 'slo', 'policy', 'agent', 'log', 'datastore', 'cluster', 'vcalarm', 'appliance', 'bmclog', 'group', 'service']);
 const BACKOFF_MIN = [1, 5, 15, 60];
 export const MAX_ATTEMPTS = 5;
 export const SEND_TIMEOUT_MS = 10000;
@@ -69,7 +69,7 @@ export function channelOut(row, targets, plainUrl) {
 }
 
 /** 이벤트 값의 단위 — 디스크 지연은 ms, 인증서는 남은 일, 나머지는 %. */
-export const valueUnit = (kind) => (kind === 'breach:latency' ? 'ms' : kind === 'cert' || kind === 'forecast' ? '일' : kind === 'port' || kind === 'check' || kind === 'appliance' ? '개' : kind === 'port_errors' || kind === 'log' || kind === 'vcalarm' ? '건' : '%');
+export const valueUnit = (kind) => (kind === 'breach:latency' ? 'ms' : kind === 'cert' || kind === 'forecast' ? '일' : kind === 'port' || kind === 'check' || kind === 'appliance' ? '개' : kind === 'port_errors' || kind === 'log' || kind === 'vcalarm' || kind === 'bmclog' ? '건' : '%');
 
 /** 사건 담당자 이름(없으면 null) — 알림 본문에 '담당 X' 로 붙인다(당번 자동 지정 포함). */
 /** 영향 서비스(이 장비에 걸린 서비스 — ESXi 위 VM · vCenter 의 VM · service 태그) — 본문 한 줄과 json 필드. */

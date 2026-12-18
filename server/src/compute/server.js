@@ -11,6 +11,7 @@ import { hostSecurityOf, SECURE_SINCE_FIELDS } from './hostSecurity.js';
 import { bootOf, REBOOT_RECENT_HOURS } from './hostBoot.js';
 import { hostNicsOf, nicOf, NIC_STALE_MIN } from '../hostnet/nics.js';
 import { clusterDrift, driftForHost } from '../hostnet/portgroups.js';
+import { bmcNewSigs, logSig } from '../hwlog/bmcNew.js';
 
 const DAY = 86400000;
 const EVENT_DAYS = 14;
@@ -42,7 +43,11 @@ export function serverDetail(db, dev, at = Date.now()) {
   if (hwRow?.data) {
     try {
       const data = JSON.parse(hwRow.data);
-      if (Array.isArray(data?.logs)) logs = hwLogsOf(data.logs);
+      if (Array.isArray(data?.logs)) {
+        // 새 위험 기록(처음 본 지 24시간 안, 알림 대상 — hwlog/bmcNew.js)은 isNew
+        const fresh = bmcNewSigs(db, dev.id, at);
+        logs = hwLogsOf(data.logs).map((l) => ({ ...l, isNew: fresh.has(logSig(l)) }));
+      }
       if (Array.isArray(data?.components)) {
         comps = data.components.filter((c) => c && typeof c === 'object').slice(0, 300).map((c) => ({
           kind: String(c.kind || ''), part: PART_OF[c.kind] || 'other', name: String(c.name || '').slice(0, 120), health: c.health in HEALTH_RANK ? c.health : null,
