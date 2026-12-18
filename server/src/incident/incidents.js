@@ -1,6 +1,8 @@
 // 사건(incident) — 이벤트를 '같은 법인 · 같은 데이터센터 · 짧은 간격(CORRELATION_WINDOW)' 으로 묶는다.
 //   알림은 사건 단위로 보낼 수 있고(첫 이벤트 · 확대 · 전부 복구), 화면은 사건마다 요약과 원인 후보를 보여 준다.
 //   원인 후보는 외부 전송 없이 규칙·통계로 만든 '추정' 이다(근거를 함께 싣는다).
+import { autoAssignee } from '../oncall/rotation.js';
+
 export const CORRELATION_WINDOW_MS = 10 * 60000;
 export const GROWTH_MILESTONES = [5, 20, 100, 500];
 
@@ -12,7 +14,11 @@ export function assignIncident(db, eventId, corpId, deviceId, at) {
   if (inc) {
     db.prepare('UPDATE incidents SET last_event_at = MAX(last_event_at, ?), event_count = event_count + 1 WHERE id = ?').run(at, inc.id);
   } else {
-    const r = db.prepare('INSERT INTO incidents (corp_id, datacenter_id, opened_at, last_event_at, event_count) VALUES (?, ?, ?, ?, 1)').run(corpId, dc, at, at);
+    // 당번 자동 지정 — 순번이 '자동 지정' 이고 지금 당번이 유효한 후보일 때만. 실패해도 사건은 연다.
+    let assignee = null;
+    try { assignee = autoAssignee(db, corpId, at); } catch { assignee = null; }
+    const r = db.prepare('INSERT INTO incidents (corp_id, datacenter_id, opened_at, last_event_at, event_count, assignee_id, assigned_at) VALUES (?, ?, ?, ?, 1, ?, ?)')
+      .run(corpId, dc, at, at, assignee, assignee ? at : null);
     inc = { id: Number(r.lastInsertRowid), event_count: 0 };
   }
   db.prepare('UPDATE events SET incident_id = ? WHERE id = ?').run(inc.id, eventId);

@@ -205,3 +205,8 @@ a.badge-link { text-decoration: none; }
 .tl-detail { font-size: 13px; color: #475467; overflow-wrap: anywhere; white-space: pre-wrap; }
 .tl-ev.tl-open::before { background: #f04438; } .tl-ev.tl-close::before { background: #12b76a; } .tl-ev.tl-ack::before { background: #f79009; }
 .tl-cfg::before { background: #7a5af8; } .tl-note::before { background: #2e90fa; } .tl-chg::before { background: #667085; }
+/* 당번 순번 편집 */
+.oc-members { margin: 0 0 8px; padding-left: 20px; }
+.oc-members li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 3px 0; max-width: 360px; }
+.oc-members .actions button { padding: 2px 8px; font-size: 12px; }
+.oc-add { max-width: 360px; margin-bottom: 10px; }

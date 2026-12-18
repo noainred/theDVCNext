@@ -65,6 +65,12 @@ export function channelOut(row, targets, plainUrl) {
 /** 이벤트 값의 단위 — 디스크 지연은 ms, 인증서는 남은 일, 나머지는 %. */
 export const valueUnit = (kind) => (kind === 'breach:latency' ? 'ms' : kind === 'cert' ? '일' : kind === 'port' || kind === 'check' ? '개' : kind === 'port_errors' ? '건' : '%');
 
+/** 사건 담당자 이름(없으면 null) — 알림 본문에 '담당 X' 로 붙인다(당번 자동 지정 포함). */
+function assigneeOf(db, incidentId) {
+  if (!incidentId) return null;
+  return db.prepare('SELECT u.username FROM incidents i JOIN users u ON u.id = i.assignee_id WHERE i.id = ?').get(incidentId)?.username ?? null;
+}
+
 /** 알림 본문 — 형식별. 사람이 읽는 한 줄(text)은 모든 형식에 들어간다. */
 export function buildPayload(format, phase, ev) {
   const what = KIND_LABEL[ev.kind] || ev.kind;
@@ -74,13 +80,13 @@ export function buildPayload(format, phase, ev) {
       : ` ${ev.value}${u}${ev.threshold != null ? `(임계 ${ev.threshold}${u})` : ''}`;
   const tag = phase === 'escalate' ? `미확인 ${ev.unackedMin}분` : phase === 'open' ? '발생' : '복구';
   const head = phase === 'test' ? '[시험] The DVC Next 알림 채널 시험 발송입니다.'
-    : `[${tag}] ${ev.corpCode} ${ev.deviceName} — ${what}${val}${ev.detail ? ` · ${ev.detail}` : ''}`;
+    : `[${tag}] ${ev.corpCode} ${ev.deviceName} — ${what}${val}${ev.detail ? ` · ${ev.detail}` : ''}${ev.assignee && phase !== 'close' ? ` · 담당 ${ev.assignee}` : ''}`;
   if (format === 'slack' || format === 'teams') return { text: head };
   return {
     text: head, phase,
     event: phase === 'test' ? null : {
       id: ev.id, kind: ev.kind, corp: ev.corpCode, device: ev.deviceName, deviceType: ev.deviceType,
-      startedAt: ev.startedAt, endedAt: ev.endedAt ?? null, value: ev.value ?? null, threshold: ev.threshold ?? null, detail: ev.detail || '',
+      startedAt: ev.startedAt, endedAt: ev.endedAt ?? null, value: ev.value ?? null, threshold: ev.threshold ?? null, detail: ev.detail || '', assignee: ev.assignee ?? null,
     },
   };
 }
@@ -184,6 +190,7 @@ export function enqueueEvents(db, changes, at = Date.now()) {
       startedAt: e.started_at, endedAt: e.ended_at, value: e.value, threshold: e.threshold, detail: e.detail,
     };
     const inc = e.incident_id ? incRow.get(e.incident_id) : null;
+    if (ch.phase === 'open' && inc) ev.assignee = assigneeOf(db, inc.id);
     let incFirst = false;
     if (inc && ch.phase === 'open') {
       incFirst = inc.notified_count === 0;
@@ -370,7 +377,7 @@ export function escalateUnacked(db, at = Date.now()) {
         }
         const ev = {
           id: e.id, kind: e.kind, corpCode: e.corp_code, deviceName: e.device_name, deviceType: e.device_type, startedAt: e.started_at, endedAt: null,
-          value: e.value, threshold: e.threshold, detail: e.detail, unackedMin: Math.floor((at - e.started_at) / 60000),
+          value: e.value, threshold: e.threshold, detail: e.detail, unackedMin: Math.floor((at - e.started_at) / 60000), assignee: assigneeOf(db, e.incident_id),
         };
         ins.run(c.id, e.id, JSON.stringify(buildPayload(c.format, 'escalate', ev)), at, at);
         n += 1;
