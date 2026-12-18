@@ -7,6 +7,7 @@
 import { METRICS, staleAfterMs } from './health.js';
 import { policiesForCorp, listPolicies } from '../policy/store.js';
 import { effectiveMonitoring } from '../policy/engine.js';
+import { enqueueEvents } from '../notify/notify.js';
 
 export const EVENT_RETENTION_MS = 90 * 24 * 3600 * 1000;
 
@@ -44,15 +45,21 @@ export function applyEvents(db, corpId, items, ids, monitoring, at) {
   const end = db.prepare('UPDATE events SET ended_at = ? WHERE id = ?');
   const upd = db.prepare('UPDATE events SET value = MAX(COALESCE(value, ?), ?) WHERE id = ?');
   let opened = 0; let closed = 0;
+  const changes = [];
   for (const [name, rep] of items) {
     const deviceId = ids.get(name);
     const cur = byDevice.get(deviceId) || new Map();
     const d = diffConditions(rep, monitoring.thresholds, new Set(cur.keys()));
-    for (const o of d.open) { ins.run(corpId, deviceId, o.kind, at, o.value, o.threshold, String(o.detail).slice(0, 200)); opened += 1; }
-    for (const k of d.close) { end.run(at, cur.get(k)); closed += 1; }
+    for (const o of d.open) {
+      const info = ins.run(corpId, deviceId, o.kind, at, o.value, o.threshold, String(o.detail).slice(0, 200));
+      changes.push({ eventId: Number(info.lastInsertRowid), phase: 'open' });
+      opened += 1;
+    }
+    for (const k of d.close) { end.run(at, cur.get(k)); changes.push({ eventId: cur.get(k), phase: 'close' }); closed += 1; }
     for (const u of d.update) upd.run(u.value, u.value, cur.get(u.kind));
   }
-  return { opened, closed };
+  const queued = enqueueEvents(db, changes, at);
+  return { opened, closed, queued };
 }
 
 /** 보고가 끊긴 장비에 stale 이벤트를 연다(엣지가 한 번이라도 보고한 장비만). 주기적으로 부른다. */
@@ -70,7 +77,12 @@ export function sweepStale(db, at = Date.now()) {
           WHERE s.corp_id = ? AND s.observed_at < ?
             AND NOT EXISTS (SELECT 1 FROM events e WHERE e.device_id = s.device_id AND e.kind = 'stale' AND e.ended_at IS NULL)`,
       ).all(corpId, limit);
-      for (const r of rows) { ins.run(corpId, r.device_id, r.observed_at, '엣지 보고가 끊김'); opened += 1; }
+      const changes = [];
+      for (const r of rows) {
+        changes.push({ eventId: Number(ins.run(corpId, r.device_id, r.observed_at, '엣지 보고가 끊김').lastInsertRowid), phase: 'open' });
+        opened += 1;
+      }
+      enqueueEvents(db, changes, at);
     }
     db.exec('COMMIT');
   } catch (e) { db.exec('ROLLBACK'); throw e; }

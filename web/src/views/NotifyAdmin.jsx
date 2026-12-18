@@ -1,0 +1,127 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { get, post, patch, del, fmtTime } from '../api.js';
+import Table from '../components/Table.jsx';
+import { ErrorBox, Card, Field } from '../components/ui.jsx';
+
+const KINDS = [['down', '장애'], ['stale', '보고 끊김'], ['breach:cpu', 'CPU 임계'], ['breach:memory', '메모리 임계'], ['breach:disk', '디스크 임계']];
+const FORMATS = [['generic', '일반 JSON'], ['slack', 'Slack'], ['teams', 'Teams']];
+const EMPTY = { name: '', format: 'slack', url: '', targetAll: true, targetCorpIds: [], kinds: [], onOpen: true, onClose: true, enabled: true };
+const toggleIn = (list, v) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
+const STATUS = { pending: ['대기', 'warn'], sent: ['보냄', 'good'], failed: ['실패', 'bad'] };
+
+/** 알림 채널 — 이벤트가 열리고 닫힐 때 웹훅으로 보낸다. 관리는 중앙 관리자, 조회는 중앙 역할. */
+export default function NotifyAdmin({ corps, canEdit }) {
+  const [rows, setRows] = useState([]);
+  const [outbox, setOutbox] = useState([]);
+  const [form, setForm] = useState(null);
+  const [error, setError] = useState(null);
+  const [msg, setMsg] = useState(null);
+  const load = useCallback(() => Promise.all([get('/api/notify/channels'), get('/api/notify/outbox')])
+    .then(([c, o]) => { setRows(c); setOutbox(o); }, setError), []);
+  useEffect(() => { load(); }, [load]);
+  const corpCode = (id) => corps.find((c) => c.id === id)?.code || `#${id}`;
+
+  const save = async () => {
+    setError(null); setMsg(null);
+    const body = { ...form };
+    delete body.id;
+    if (form.id && !form.url) delete body.url; // 비우면 기존 URL 유지
+    try {
+      if (form.id) await patch(`/api/notify/channels/${form.id}`, body); else await post('/api/notify/channels', body);
+      setForm(null); setMsg('저장했습니다.'); load();
+    } catch (e) { setError(e); }
+  };
+  const test = async (c) => {
+    setError(null); setMsg(null);
+    try {
+      const r = await post(`/api/notify/channels/${c.id}/test`);
+      if (r.ok) setMsg(`${c.name}: 시험 발송 성공`); else setError({ message: `${c.name}: 시험 발송 실패 — ${r.error}` });
+    } catch (e) { setError(e); }
+  };
+  const remove = async (c) => {
+    if (!window.confirm(`${c.name} 채널을 삭제할까요?`)) return;
+    try { await del(`/api/notify/channels/${c.id}`); load(); } catch (e) { setError(e); }
+  };
+
+  return (
+    <>
+      <ErrorBox error={error} />
+      {msg && <div className="ok">{msg}</div>}
+      {form && (
+        <Card title={form.id ? `채널 수정 — ${form.name}` : '새 알림 채널'}>
+          <div className="form">
+            <Field label="이름 *"><input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
+            <Field label="형식">
+              <select value={form.format} onChange={(e) => setForm({ ...form, format: e.target.value })}>{FORMATS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>
+            </Field>
+            <Field label={form.id ? '웹훅 URL(바꿀 때만 입력)' : '웹훅 URL * (https)'}>
+              <input value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} placeholder={form.id ? form.maskedUrl : 'https://'} />
+            </Field>
+          </div>
+          <Field label="보낼 이벤트(비우면 전부)">
+            <div className="checks">{KINDS.map(([k, t]) => <label key={k}><input type="checkbox" checked={form.kinds.includes(k)} onChange={() => setForm({ ...form, kinds: toggleIn(form.kinds, k) })} />{t}</label>)}</div>
+          </Field>
+          <Field label="보낼 때">
+            <div className="checks">
+              <label><input type="checkbox" checked={form.onOpen} onChange={() => setForm({ ...form, onOpen: !form.onOpen })} />발생</label>
+              <label><input type="checkbox" checked={form.onClose} onChange={() => setForm({ ...form, onClose: !form.onClose })} />복구</label>
+              <label><input type="checkbox" checked={form.enabled} onChange={() => setForm({ ...form, enabled: !form.enabled })} />사용</label>
+            </div>
+          </Field>
+          <Field label="대상 법인">
+            <div className="checks">
+              <label><input type="checkbox" checked={form.targetAll} onChange={() => setForm({ ...form, targetAll: !form.targetAll })} />전 법인</label>
+              {!form.targetAll && corps.map((c) => (
+                <label key={c.id}><input type="checkbox" checked={form.targetCorpIds.includes(c.id)} onChange={() => setForm({ ...form, targetCorpIds: toggleIn(form.targetCorpIds, c.id) })} />{c.code}</label>
+              ))}
+            </div>
+          </Field>
+          <div className="actions" style={{ marginTop: 12 }}>
+            <button className="primary" onClick={save} disabled={!form.name || (!form.id && !form.url)}>저장</button>
+            <button onClick={() => setForm(null)}>취소</button>
+          </div>
+        </Card>
+      )}
+      <Card title={`알림 채널 ${rows.length}개`} actions={canEdit && !form && <button className="primary" onClick={() => setForm(EMPTY)}>새 채널</button>}>
+        <p className="muted">장애·보고 끊김·임계 초과 이벤트가 열리고 닫힐 때 웹훅으로 보냅니다. 웹훅 URL 은 비밀이라 화면에는 주소 앞부분만 보입니다.</p>
+        <Table
+          rows={rows}
+          columns={[
+            { key: 'name', title: '채널' },
+            { key: 'format', title: '형식', render: (c) => FORMATS.find(([k]) => k === c.format)?.[1] },
+            { key: 'url', title: 'URL' },
+            { key: 'kinds', title: '이벤트', sort: (c) => c.kinds.length, render: (c) => (c.kinds.length ? c.kinds.map((k) => KINDS.find(([x]) => x === k)?.[1]).join(', ') : '전부') },
+            { key: 'phase', title: '단계', nosort: true, render: (c) => [c.onOpen && '발생', c.onClose && '복구'].filter(Boolean).join('·') },
+            { key: 'target', title: '대상', sort: (c) => (c.targetAll ? '' : c.targetCorpIds.map(corpCode).join(',')), render: (c) => (c.targetAll ? '전 법인' : c.targetCorpIds.map(corpCode).join(', ')) },
+            { key: 'enabled', title: '상태', render: (c) => (c.enabled ? <span className="badge good">사용</span> : <span className="badge">중지</span>) },
+            ...(canEdit ? [{
+              key: 'act', title: '', nosort: true,
+              render: (c) => (
+                <div className="actions">
+                  <button onClick={() => test(c)}>시험 발송</button>
+                  <button onClick={() => setForm({ ...c, maskedUrl: c.url, url: '' })}>수정</button>
+                  <button className="danger" onClick={() => remove(c)}>삭제</button>
+                </div>
+              ),
+            }] : []),
+          ]}
+        />
+      </Card>
+      <Card title="최근 발송" actions={<button onClick={load}>새로고침</button>}>
+        <Table
+          rows={outbox}
+          limit={50}
+          empty="아직 보낸 알림이 없습니다."
+          columns={[
+            { key: 'createdAt', title: '시각', render: (o) => fmtTime(o.createdAt) },
+            { key: 'channel', title: '채널' },
+            { key: 'status', title: '결과', render: (o) => <span className={`badge ${STATUS[o.status]?.[1] || ''}`}>{o.status === 'pending' && o.attempts ? '재시도 대기' : STATUS[o.status]?.[0] || o.status}</span> },
+            { key: 'attempts', title: '시도' },
+            { key: 'text', title: '내용' },
+            { key: 'lastError', title: '오류' },
+          ]}
+        />
+      </Card>
+    </>
+  );
+}

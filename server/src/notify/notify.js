@@ -1,0 +1,144 @@
+// 이벤트 알림 — 중앙이 채널(웹훅)과 대상 법인·이벤트 종류를 정하고, 이벤트가 열리고 닫힐 때 보낸다.
+//
+//   대기열(notify_outbox)에 넣는 일은 이벤트를 쓰는 트랜잭션 안에서 하고, 실제 발송은 별도 주기 작업이 한다
+//   — 엣지 보고 처리가 외부 웹훅 응답을 기다리지 않게. 발송은 건당 10초 시한, 실패하면 1·5·15·60분 뒤 다시(최대 5회).
+//   웹훅 URL 은 비밀(토큰 포함)로 보고 API 응답에서는 가린다. 리다이렉트는 따라가지 않는다.
+import { KIND_LABEL } from '../edge/events.js';
+
+export const FORMATS = Object.freeze(['generic', 'slack', 'teams']);
+export const EVENT_KINDS = Object.freeze(['down', 'stale', 'breach:cpu', 'breach:memory', 'breach:disk']);
+const BACKOFF_MIN = [1, 5, 15, 60];
+export const MAX_ATTEMPTS = 5;
+export const SEND_TIMEOUT_MS = 10000;
+
+/** 웹훅 URL 검증 — https 만(같은 장비의 시험용 http://127.0.0.1·localhost 만 예외), 계정 정보 금지, 2,000자 이하. */
+export function urlProblem(raw) {
+  if (typeof raw !== 'string' || !raw.trim() || raw.length > 2000) return '웹훅 URL 을 입력하세요(2,000자 이하).';
+  let u;
+  try { u = new URL(raw.trim()); } catch { return '웹훅 URL 형식이 올바르지 않습니다.'; }
+  const local = u.hostname === '127.0.0.1' || u.hostname === 'localhost';
+  if (!(u.protocol === 'https:' || (u.protocol === 'http:' && local))) return '웹훅 URL 은 https:// 여야 합니다.';
+  if (u.username || u.password) return 'URL 에 계정 정보를 넣지 마세요.';
+  return null;
+}
+
+/** 가린 URL — 호스트만 보이고 경로·쿼리(토큰이 들어 있는 곳)는 감춘다. */
+export function maskUrl(raw) {
+  try { const u = new URL(raw); return `${u.protocol}//${u.host}/…`; } catch { return '…'; }
+}
+
+export function channelOut(row, targets) {
+  let kinds = [];
+  try { kinds = JSON.parse(row.kinds); } catch { kinds = []; }
+  return {
+    id: row.id, name: row.name, format: row.format, url: maskUrl(row.url), targetAll: !!row.target_all, targetCorpIds: targets,
+    kinds, onOpen: !!row.on_open, onClose: !!row.on_close, enabled: !!row.enabled, createdAt: row.created_at, updatedAt: row.updated_at,
+  };
+}
+
+/** 알림 본문 — 형식별. 사람이 읽는 한 줄(text)은 모든 형식에 들어간다. */
+export function buildPayload(format, phase, ev) {
+  const what = KIND_LABEL[ev.kind] || ev.kind;
+  const val = ev.value != null ? ` ${ev.value}%${ev.threshold != null ? `(임계 ${ev.threshold}%)` : ''}` : '';
+  const head = phase === 'test' ? '[시험] The DVC Next 알림 채널 시험 발송입니다.'
+    : `[${phase === 'open' ? '발생' : '복구'}] ${ev.corpCode} ${ev.deviceName} — ${what}${val}${ev.detail ? ` · ${ev.detail}` : ''}`;
+  if (format === 'slack' || format === 'teams') return { text: head };
+  return {
+    text: head, phase,
+    event: phase === 'test' ? null : {
+      id: ev.id, kind: ev.kind, corp: ev.corpCode, device: ev.deviceName, deviceType: ev.deviceType,
+      startedAt: ev.startedAt, endedAt: ev.endedAt ?? null, value: ev.value ?? null, threshold: ev.threshold ?? null, detail: ev.detail || '',
+    },
+  };
+}
+
+function matchingChannels(db, corpId, kind, phase) {
+  const rows = db.prepare('SELECT * FROM notify_channels WHERE enabled = 1').all();
+  return rows.filter((c) => {
+    if (phase === 'open' && !c.on_open) return false;
+    if (phase === 'close' && !c.on_close) return false;
+    let kinds = [];
+    try { kinds = JSON.parse(c.kinds); } catch { kinds = []; }
+    if (kinds.length && !kinds.includes(kind)) return false;
+    return c.target_all || !!db.prepare('SELECT 1 FROM notify_targets WHERE channel_id = ? AND corp_id = ?').get(c.id, corpId);
+  });
+}
+
+/** 이벤트 발생·복구를 대기열에 넣는다 — 이벤트를 쓴 트랜잭션 안에서 부른다. changes: [{ eventId, phase }] */
+export function enqueueEvents(db, changes, at = Date.now()) {
+  if (!changes.length) return 0;
+  const get = db.prepare(
+    `SELECT e.*, d.name AS device_name, d.type AS device_type, c.code AS corp_code FROM events e
+       JOIN devices d ON d.id = e.device_id JOIN corporations c ON c.id = e.corp_id WHERE e.id = ?`,
+  );
+  const ins = db.prepare("INSERT INTO notify_outbox (channel_id, event_id, phase, payload, next_at, created_at) VALUES (?, ?, ?, ?, ?, ?)");
+  let n = 0;
+  for (const { eventId, phase } of changes) {
+    const e = get.get(eventId);
+    if (!e) continue;
+    const ev = {
+      id: e.id, kind: e.kind, corpCode: e.corp_code, deviceName: e.device_name, deviceType: e.device_type,
+      startedAt: e.started_at, endedAt: e.ended_at, value: e.value, threshold: e.threshold, detail: e.detail,
+    };
+    for (const ch of matchingChannels(db, e.corp_id, e.kind, phase)) {
+      ins.run(ch.id, e.id, phase, JSON.stringify(buildPayload(ch.format, phase, ev)), at, at);
+      n += 1;
+    }
+  }
+  return n;
+}
+
+export async function postWebhook(url, payload, fetchImpl = fetch) {
+  const res = await fetchImpl(url, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
+    redirect: 'manual', signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+  });
+  try { await res.arrayBuffer(); } catch { /* 본문은 쓰지 않는다 */ }
+  if (res.status < 200 || res.status >= 300) throw new Error(`HTTP ${res.status}`);
+}
+
+/** 발송 오류를 사람이 읽을 한 줄로 — fetch 의 'fetch failed' 대신 원인 코드(ECONNREFUSED 등)를 보인다. */
+export function errorText(e) {
+  if (e?.name === 'TimeoutError') return `${SEND_TIMEOUT_MS}ms 응답 없음`;
+  const c = e?.cause;
+  const code = c?.code || c?.errors?.[0]?.code || (c?.message ? c.message.slice(0, 60) : null);
+  return String(code ? `연결 실패(${code})` : e?.message || '오류').slice(0, 200);
+}
+
+/** 기한이 된 대기열을 보낸다. 재진입하지 않는다(진행 중이면 바로 돌아간다). */
+let running = false;
+export async function deliverDue(db, { at = Date.now(), batch = 20, fetchImpl = fetch } = {}) {
+  if (running) return { skipped: true };
+  running = true;
+  let sent = 0; let failed = 0;
+  try {
+    const rows = db.prepare(
+      `SELECT o.*, c.url FROM notify_outbox o JOIN notify_channels c ON c.id = o.channel_id
+        WHERE o.status = 'pending' AND o.next_at <= ? ORDER BY o.next_at LIMIT ?`,
+    ).all(at, batch);
+    const downChannels = new Set();
+    for (const o of rows) {
+      // 이번 회차에 이미 실패한 채널의 나머지 건은 건너뛴다(죽은 웹훅 하나가 회차를 시한 × N 만큼 붙잡지 않게).
+      if (downChannels.has(o.channel_id)) continue;
+      try {
+        await postWebhook(o.url, JSON.parse(o.payload), fetchImpl);
+        db.prepare("UPDATE notify_outbox SET status = 'sent', attempts = attempts + 1, sent_at = ?, last_error = '' WHERE id = ?").run(Date.now(), o.id);
+        sent += 1;
+      } catch (e) {
+        downChannels.add(o.channel_id);
+        const attempts = o.attempts + 1;
+        const msg = errorText(e);
+        if (attempts >= MAX_ATTEMPTS) db.prepare("UPDATE notify_outbox SET status = 'failed', attempts = ?, last_error = ? WHERE id = ?").run(attempts, msg, o.id);
+        else db.prepare('UPDATE notify_outbox SET attempts = ?, last_error = ?, next_at = ? WHERE id = ?').run(attempts, msg, Date.now() + BACKOFF_MIN[attempts - 1] * 60000, o.id);
+        failed += 1;
+      }
+    }
+  } finally { running = false; }
+  return { sent, failed };
+}
+
+/** 30일 지난 발송 기록 정리(보낸 것·최종 실패만). */
+export function pruneOutbox(db, at = Date.now()) {
+  return db.prepare("DELETE FROM notify_outbox WHERE id IN (SELECT id FROM notify_outbox WHERE status != 'pending' AND created_at < ? LIMIT 5000)")
+    .run(at - 30 * 24 * 3600 * 1000).changes;
+}

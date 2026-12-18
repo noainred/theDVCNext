@@ -8,6 +8,7 @@ import { createApp } from './app.js';
 import { ensureInitialAdmin } from './bootstrap.js';
 import { pruneSessions } from './auth/session.js';
 import { sweepStale, pruneEvents } from './edge/events.js';
+import { deliverDue, pruneOutbox } from './notify/notify.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dbFile = process.env.DB_FILE || path.resolve(here, '../data/dvc.db');
@@ -24,9 +25,11 @@ let tick = 0;
 setInterval(() => {
   try {
     sweepStale(db);
-    if ((++tick % 60) === 0) pruneEvents(db);
+    if ((++tick % 60) === 0) { pruneEvents(db); pruneOutbox(db); }
   } catch (e) { console.error('[events] 점검 실패:', e.message); }
 }, 60 * 1000).unref();
+// 알림 발송 5초마다(재진입 가드는 deliverDue 안에).
+setInterval(() => { deliverDue(db).catch((e) => console.error('[notify] 발송 실패:', e.message)); }, 5000).unref();
 
 const port = Number(process.env.PORT) || 8080;
 app.listen(port, () => console.log(`[server] http://localhost:${port}  (db: ${dbFile})`));

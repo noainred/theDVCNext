@@ -147,6 +147,40 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS idx_events_device ON events(device_id, ended_at);
 CREATE INDEX IF NOT EXISTS idx_events_corp ON events(corp_id, started_at);
 CREATE INDEX IF NOT EXISTS idx_events_ended ON events(ended_at);
+-- 알림 채널(중앙 관리) · 대상 법인 · 발송 대기열
+CREATE TABLE IF NOT EXISTS notify_channels (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE,
+  format TEXT NOT NULL DEFAULT 'generic',
+  url TEXT NOT NULL,
+  target_all INTEGER NOT NULL DEFAULT 1,
+  kinds TEXT NOT NULL DEFAULT '[]',
+  on_open INTEGER NOT NULL DEFAULT 1,
+  on_close INTEGER NOT NULL DEFAULT 1,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS notify_targets (
+  channel_id INTEGER NOT NULL REFERENCES notify_channels(id) ON DELETE CASCADE,
+  corp_id INTEGER NOT NULL REFERENCES corporations(id) ON DELETE CASCADE,
+  PRIMARY KEY (channel_id, corp_id)
+);
+CREATE TABLE IF NOT EXISTS notify_outbox (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  channel_id INTEGER NOT NULL REFERENCES notify_channels(id) ON DELETE CASCADE,
+  event_id INTEGER,
+  phase TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_at INTEGER NOT NULL,
+  last_error TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  sent_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_outbox_due ON notify_outbox(status, next_at);
+CREATE INDEX IF NOT EXISTS idx_outbox_created ON notify_outbox(created_at);
 CREATE TABLE IF NOT EXISTS audit_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts INTEGER NOT NULL,
