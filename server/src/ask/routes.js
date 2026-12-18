@@ -162,6 +162,34 @@ function askChecks(db, p, corps, at) {
   return rows;
 }
 
+/**
+ * 보증·EOL — 기본은 '지났거나 곧'(보증 90일 · EOL 180일 안). '보증' 만 말하면 보증, 'EOL·단종·지원 종료' 만 말하면 EOL.
+ * '전체'·'모든'·'정상' 이면 날짜가 있는 장비 전부. 날짜를 모르는 장비는 넣지 않는다.
+ */
+function askLifecycle(db, p, corps, at, q) {
+  const match = deviceFilter(p);
+  const wantW = /보증|워런티|warranty/i.test(q);
+  const wantE = /단종|지원\s*종료|(?<![a-z])eol(?![a-z])|end\s*of\s*life/i.test(q);
+  const both = wantW === wantE;
+  const all = /전체|모든|모두|정상|(?<![a-z])all(?![a-z])/i.test(q) || p.states.includes('up');
+  const today = Date.parse(new Date(at).toISOString().slice(0, 10));
+  const days = (ymd) => (ymd ? Math.round((Date.parse(ymd) - today) / 86400000) : null);
+  const rows = [];
+  for (const c of corps) {
+    for (const d of db.prepare(`SELECT d.id, d.name, d.type, d.tags, d.datacenter_id, d.warranty_until, d.eol_date, dc.code AS dc_code FROM devices d
+        JOIN datacenters dc ON dc.id = d.datacenter_id WHERE d.corp_id = ? AND d.status != 'retired' AND (d.warranty_until != '' OR d.eol_date != '')`).all(c.id)) {
+      if (!match({ datacenterId: d.datacenter_id, type: d.type, name: d.name, tags: colToTags(d.tags) })) continue;
+      const w = days(d.warranty_until); const e = days(d.eol_date);
+      const hitW = (both || wantW) && w !== null && (all || w <= 90);
+      const hitE = (both || wantE) && e !== null && (all || e <= 180);
+      if (!hitW && !hitE) continue;
+      rows.push({ corpId: c.id, corpCode: c.code, deviceId: d.id, name: d.name, type: d.type, dc: d.dc_code,
+        warrantyUntil: d.warranty_until || null, warrantyDays: w, eolDate: d.eol_date || null, eolDays: e, sortDays: Math.min(hitW ? w : 1e9, hitE ? e : 1e9) });
+    }
+  }
+  return rows.sort((a, b) => a.sortDays - b.sortDays || a.name.localeCompare(b.name));
+}
+
 /** 구성 변경 — 기간을 말하지 않으면 최근 7일. */
 function askChanges(db, p, corps, at) {
   const match = deviceFilter(p);
@@ -246,8 +274,8 @@ export function josa(word, a, b) {
   return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? a : b;
 }
 
-const NOUN = { devices: '장비', violations: '정책 위반 장비', events: '이벤트', incidents: '사건', anomalies: '평소와 다른 지표', forecasts: '용량 예측', certs: '인증서', changes: '구성 변경', slos: 'SLO 결과', storage: '스토리지', ports: '스위치', checks: '서비스 점검' };
-const UNIT = { devices: '대', violations: '대', events: '건', incidents: '건', anomalies: '건', forecasts: '건', certs: '건', changes: '건', slos: '건', storage: '대', ports: '대', checks: '개' };
+const NOUN = { devices: '장비', violations: '정책 위반 장비', events: '이벤트', incidents: '사건', anomalies: '평소와 다른 지표', forecasts: '용량 예측', certs: '인증서', lifecycle: '보증·EOL 장비', changes: '구성 변경', slos: 'SLO 결과', storage: '스토리지', ports: '스위치', checks: '서비스 점검' };
+const UNIT = { devices: '대', violations: '대', events: '건', incidents: '건', anomalies: '건', forecasts: '건', certs: '건', lifecycle: '대', changes: '건', slos: '건', storage: '대', ports: '대', checks: '개' };
 
 export function answer(db, user, q, at = Date.now()) {
   const scope = scopeOf(db, user);
@@ -263,6 +291,7 @@ export function answer(db, user, q, at = Date.now()) {
   else if (p.topic === 'events') rows = askEvents(db, p, corpIds);
   else if (p.topic === 'incidents') rows = askIncidents(db, p, corpIds);
   else if (p.topic === 'certs') rows = askCerts(db, p, corps, at);
+  else if (p.topic === 'lifecycle') rows = askLifecycle(db, p, corps, at, q);
   else if (p.topic === 'changes') rows = askChanges(db, p, corps, at);
   else if (p.topic === 'slos') rows = askSlos(db, corps, at);
   else if (p.topic === 'storage') rows = askStorage(db, p, corps, at);

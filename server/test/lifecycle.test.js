@@ -30,6 +30,15 @@ test('장비 수명 주기', async () => {
     assert.equal(new Date(lc[0].at).getUTCHours(), 12);
     assert.deepEqual(cal.lifecycle, { warrantyExpired: 1, warrantySoon: 1, warrantyUnknown: 1, eolPassed: 1, eolSoon: 1 });
 
+    // 질문: 보증 → 보증만(곧·지남), EOL → EOL 만, 둘 다 없으면 둘 다
+    const ask = async (q) => (await t.call(s.tok.krview, 'POST', '/api/ask', { q })).body;
+    let a1 = await ask('보증 만료 임박 장비');
+    assert.equal(a1.topic, 'lifecycle');
+    assert.deepEqual(a1.rows.map((x) => x.name), ['lc-b', 'lc-a']); // 지남(-1) → 5일
+    a1 = await ask('EOL 지난 장비');
+    assert.deepEqual(a1.rows.map((x) => x.name), ['lc-a', 'lc-b']); // -10일 → 100일
+    a1 = await ask('kr 수명 주기 몇 대?');
+    assert.equal(a1.total, 2);
     // CSV 왕복 — 한글 머리글도
     const imp = await t.call(s.tok.krop, 'POST', `${base}/import`, { csv: `데이터센터,종류,이름,보증 만료,EOL\nICN1,server,lc-d,2027-03-31,2029-12-31\n` });
     assert.equal(imp.status, 200, JSON.stringify(imp.body));
