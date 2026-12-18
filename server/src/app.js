@@ -37,6 +37,7 @@ import { sealLegacyUrls } from './notify/notify.js';
 import { HttpError } from './validate.js';
 import { timelineRouter } from './timeline/timeline.js';
 import { oncallRouter } from './oncall/oncall.js';
+import { calendarRouter } from './calendar/calendar.js';
 
 export function createApp(db, { webDist = null, secureCookie = false, secretKey = null } = {}) {
   // 키를 주지 않으면(테스트) 실행 동안만 쓰는 키 — 재시작하면 OTP 비밀을 풀 수 없으므로 운영(index.js)은 반드시 넘긴다.
@@ -104,6 +105,7 @@ export function createApp(db, { webDist = null, secureCookie = false, secretKey 
   app.use('/api', inventoryRouter(db));
   app.use('/api', timelineRouter(db));
   app.use('/api', oncallRouter(db));
+  app.use('/api', calendarRouter(db));
   app.use('/api', sloRouter(db));
   app.use('/api', overviewRouter(db));
   app.use('/api', (_req, res) => res.status(404).json({ error: 'not_found' }));
