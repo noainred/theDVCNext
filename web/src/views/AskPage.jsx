@@ -15,7 +15,7 @@ import { SloResults } from './SloPage.jsx';
 
 const EXAMPLES = [
   'CPU 80% 넘는 ESXi 몇 대?', '보고 끊긴 장비', '어제 장애 이벤트', '열린 사건', '메모리 상위 10',
-  '디스크 가득 찰 장비', '평소와 다른 장비', '정책 위반 서버', 'env:prod 장애 장비', '인증서 만료 임박', '보증·EOL 임박 장비', '최근 30일 구성 변경', '버전 기준 미달 ESXi', 'SLO 어때', '스토리지 용량', 'err-disabled 포트', '서비스 점검 실패',
+  '디스크 가득 찰 장비', '평소와 다른 장비', '정책 위반 서버', 'env:prod 장애 장비', '인증서 만료 임박', '보증·EOL 임박 장비', '최근 30일 구성 변경', '버전 기준 미달 ESXi', 'SLO 어때', '스토리지 용량', 'err-disabled 포트', '서비스 점검 실패', '스냅숏 오래된 VM', 'Tools 꺼진 VM',
 ];
 const pct = (v) => (v === null || v === undefined ? '—' : `${Math.round(v * 10) / 10}%`);
 const num = (v, u) => (v === null || v === undefined ? '—' : `${Math.round(v)}${u}`);
@@ -73,6 +73,21 @@ function BaselineRows({ rows }) {
   );
 }
 
+const VM_POWER = { on: ['켜짐', 'good'], off: ['꺼짐', ''], suspended: ['일시 중지', 'warn'] };
+function VmRows({ rows, flags }) {
+  return (
+    <Table rows={rows} limit={50} rowKey={(r) => `${r.vcenterId}-${r.key}`} empty="조건에 맞는 VM 이 없습니다." columns={[
+      { key: 'corpCode', title: '법인' },
+      { key: 'name', title: 'VM', render: (r) => <a href={`#/vms?corpId=${r.corpId}&q=${encodeURIComponent(r.name)}`}>{r.name}</a> },
+      { key: 'power', title: '전원', render: (r) => (r.power ? <span className={`badge ${VM_POWER[r.power][1]}`}>{VM_POWER[r.power][0]}</span> : '—') },
+      { key: 'host', title: '호스트', render: (r) => (r.hostId ? <a href={`#/corps/${r.corpId}/devices/${r.hostId}`}>{r.host}</a> : r.host || '—') },
+      { key: 'vcenterName', title: 'vCenter', render: (r) => <a href={`#/corps/${r.corpId}/devices/${r.vcenterId}`}>{r.vcenterName}</a> },
+      { key: 'ip', title: 'IP', render: (r) => r.ip || '—' },
+      { key: 'flags', title: '점검', sort: (r) => r.flags.length || null, render: (r) => (r.flags.length ? r.flags.map((f) => flags[f] || f).join(' · ') : '—') },
+    ]} />
+  );
+}
+
 /** 헤더의 질문 칸 — 어디서나 질문하면 질문 화면으로 간다. */
 /** 질문 칸 + 빠른 찾기 — 두 글자 이상 치면 이름이 맞는 법인·데이터센터·장비를 바로 보인다.
  *  항목을 고르지 않고 Enter 를 누르면 질문으로 해석한다. 늦게 온 이전 응답은 버린다. */
@@ -96,6 +111,7 @@ export function AskBox({ initial = '' }) {
     ...hits.corps.map((c) => ({ key: `c${c.id}`, href: `#/corps/${c.id}`, kind: '법인', main: c.code, sub: c.name })),
     ...hits.datacenters.map((d) => ({ key: `d${d.id}`, href: `#/corps/${d.corpId}/dc/${d.id}`, kind: '데이터센터', main: d.code, sub: `${d.corpCode} · ${d.name}` })),
     ...hits.devices.map((v) => ({ key: `v${v.id}`, href: `#/corps/${v.corpId}/devices/${v.id}`, kind: label(v.type), main: v.name, sub: `${v.corpCode} › ${v.dcCode}${v.matched === 'other' && v.mgmtAddress ? ` · ${v.mgmtAddress}` : ''}` })),
+    ...(hits.vms || []).map((v) => ({ key: `m${v.corpId}-${v.key}`, href: `#/vms?corpId=${v.corpId}&q=${encodeURIComponent(v.matched === 'ip' ? v.ip : v.name)}`, kind: 'VM', main: v.name, sub: `${v.corpCode} › ${v.vcenterName}${v.host ? ` · ${v.host}` : ''}${v.ip ? ` · ${v.ip}` : ''}` })),
   ] : [];
   const show = open && hits && q.trim().length >= 2;
   const pick = (it) => { setOpen(false); setQ(''); window.location.hash = it.href; };
@@ -171,7 +187,7 @@ export default function AskPage({ q }) {
   return (
     <>
       <div className="head"><div><h2>질문</h2>
-      <p className="sub muted">포탈 안에서 규칙으로 해석합니다(외부로 보내지 않음). 법인·데이터센터 코드, 장비 종류, 상태(장애·보고 끊김·임계 초과·하드웨어 이상), 지표 조건(CPU 80% 이상), 태그(env:prod), 기간(오늘·어제·지난 3시간), 개수·상위 N, 주제(인증서·보증·EOL·구성 변경·버전 기준 미달·SLO·스토리지 용량·스위치 포트·서비스 점검)를 알아듣습니다.</p></div></div>
+      <p className="sub muted">포탈 안에서 규칙으로 해석합니다(외부로 보내지 않음). 법인·데이터센터 코드, 장비 종류, 상태(장애·보고 끊김·임계 초과·하드웨어 이상), 지표 조건(CPU 80% 이상), 태그(env:prod), 기간(오늘·어제·지난 3시간), 개수·상위 N, 주제(인증서·보증·EOL·구성 변경·버전 기준 미달·SLO·스토리지 용량·스위치 포트·서비스 점검·가상 머신)를 알아듣습니다.</p></div></div>
       <div className="asklarge"><AskBox initial={q} /></div>
       <div className="chips ask-examples">{EXAMPLES.map((x) => <a key={x} className="chip" href={`#/ask?q=${encodeURIComponent(x)}`}>{x}</a>)}</div>
       <ErrorBox error={error} />
@@ -198,6 +214,7 @@ export default function AskPage({ q }) {
               {d.topic === 'storage' && <StorageRows rows={d.rows} />}
               {d.topic === 'ports' && <PortRows rows={d.rows} />}
               {d.topic === 'checks' && <CheckRows rows={d.rows} />}
+              {d.topic === 'vms' && <VmRows rows={d.rows} flags={d.flags || {}} />}
             </div>
           )}
           {d.count && d.total > 0 && <a href={`#/ask?q=${encodeURIComponent(q.replace(/몇\s*(대|개|건)|개수|how\s*many/gi, '').trim() || q)}`}>목록으로 보기 →</a>}

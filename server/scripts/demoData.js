@@ -34,7 +34,7 @@ export function demoDevices(names, seed, at, end = at, { outage = true } = {}) {
 const ROLES = [['web', 'Ubuntu Linux (64-bit)', 2, 4096], ['app', 'Red Hat Enterprise Linux 9 (64-bit)', 4, 8192], ['db', 'Microsoft Windows Server 2022 (64-bit)', 8, 32768], ['batch', 'Rocky Linux (64-bit)', 4, 16384]];
 export function demoVms(names, seed, at) {
   const out = {};
-  for (const vc of names.filter((n) => n.includes('-vc-'))) {
+  for (const [vi, vc] of names.filter((n) => n.includes('-vc-')).entries()) {
     const prefix = vc.split('-vc-')[0];
     const hosts = names.filter((n) => n.startsWith(`${prefix}-esx-`));
     const vms = [];
@@ -45,7 +45,7 @@ export function demoVms(names, seed, at) {
       vms.push({
         key: `${vc}-${String(i).padStart(3, '0')}`, name: `${prefix}-${role}-${String(Math.floor(i / ROLES.length) + 1).padStart(2, '0')}`,
         power: off ? 'off' : 'on', host: hosts.length ? hosts[i % hosts.length] : null, cpu, memMb: mem, guestOs: os,
-        ip: off ? null : `10.${seed + 1}.${100 + (i % 4)}.${20 + i}`,
+        ip: off ? null : `10.${seed + 1}.${100 + vi * 10 + (i % 4)}.${20 + i}`,
         tools: off ? 'guestToolsNotRunning' : i % 9 === 4 ? 'guestToolsNotRunning' : 'guestToolsRunning',
         toolsVersion: i % 7 === 3 ? 'guestToolsNeedUpgrade' : 'guestToolsCurrent',
         committedGb: Math.round((40 + r * 200) * 10) / 10, status: i % 13 === 5 ? 'yellow' : 'green',

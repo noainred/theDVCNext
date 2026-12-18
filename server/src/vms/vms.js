@@ -116,7 +116,7 @@ export const vmOut = (r, at) => ({
 });
 
 /**
- * 목록 조회. scope: { corpIds(null=전체), corpId, datacenterId, vcenterId, hostId } · filter: { q, power, flag } · limit.
+ * 목록 조회. scope: { corpIds(null=전체), corpId, datacenterId, datacenterIds, vcenterId, hostId } · filter: { q, power, flag } · limit.
  * 반환 { rows, total, summary(범위 전체 — q·power·flag 와 상관없이), sync }
  */
 export function listVms(db, scope, filter, limit, at) {
@@ -124,6 +124,7 @@ export function listVms(db, scope, filter, limit, at) {
   if (scope.corpIds !== null) { where.push('m.corp_id IN (SELECT value FROM json_each(?))'); args.push(JSON.stringify(scope.corpIds)); }
   if (scope.corpId) { where.push('m.corp_id = ?'); args.push(scope.corpId); }
   if (scope.datacenterId) { where.push('v.datacenter_id = ?'); args.push(scope.datacenterId); }
+  if (scope.datacenterIds?.length) { where.push('v.datacenter_id IN (SELECT value FROM json_each(?))'); args.push(JSON.stringify(scope.datacenterIds)); }
   if (scope.vcenterId) { where.push('m.vcenter_id = ?'); args.push(scope.vcenterId); }
   if (scope.hostId) { where.push('m.host_id = ?'); args.push(scope.hostId); }
   const scopeWhere = where.join(' AND ') || '1';
