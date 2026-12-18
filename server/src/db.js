@@ -320,6 +320,13 @@ CREATE TABLE IF NOT EXISTS device_storage (
   observed_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_device_storage_corp ON device_storage(corp_id);
+CREATE TABLE IF NOT EXISTS device_network (
+  device_id INTEGER PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+  corp_id INTEGER NOT NULL,
+  data TEXT NOT NULL,
+  observed_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_device_network_corp ON device_network(corp_id);
 CREATE TABLE IF NOT EXISTS device_config (
   device_id INTEGER PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
   corp_id INTEGER NOT NULL,

@@ -8,7 +8,7 @@ export { changesFor };
 import { wrap, intId } from '../validate.js';
 
 // 버전 분포를 볼 항목 — 같은 모델 안에서 값이 여러 개면 '표준에서 벗어남' 후보
-export const DRIFT_FIELDS = Object.freeze(['esxiVersion', 'esxiBuild', 'vcVersion', 'storageVersion', 'bios', 'bmcFirmware']);
+export const DRIFT_FIELDS = Object.freeze(['esxiVersion', 'esxiBuild', 'vcVersion', 'storageVersion', 'netVersion', 'bios', 'bmcFirmware']);
 
 /** 순수 함수 — [{ deviceId, name, type, data }] → 항목·모델별 값 분포(값이 2개 이상인 묶음이 앞). */
 export function versionSpread(rows) {
