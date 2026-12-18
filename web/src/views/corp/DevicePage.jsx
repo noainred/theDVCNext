@@ -189,7 +189,7 @@ export default function DevicePage({ corpId, deviceId }) {
             {d.warrantyLookup && <><dt>벤더 보증 조회</dt><dd><WarrantyLookup w={d.warrantyLookup} manual={d.warrantyUntil} /></dd></>}
             <dt>상위 장비</dt><dd><DepChain corpId={corp.id} dep={d.dependency} /></dd>
             <dt>하위 장비</dt><dd><DepChildren corpId={corp.id} dep={d.dependency} /></dd>
-            {d.services?.length > 0 && <><dt>걸린 서비스</dt><dd className="chips">{d.services.map((x) => <a key={x.id} className="badge" href={`#/compute/services?svc=${x.id}`} title={x.tier === 1 ? '핵심 서비스' : ''}>{x.name}</a>)}</dd></>}
+            {d.services?.length > 0 && <><dt>걸린 서비스</dt><dd className="chips">{d.services.map((x) => <a key={x.id} className={`badge${x.via ? ' badge-indirect' : ''}`} href={`#/compute/services?svc=${x.id}`} title={x.via ? `${x.via} 를 쓰는 서비스(간접 영향)` : x.tier === 1 ? '핵심 서비스' : ''}>{x.name}{x.via && ' (간접)'}</a>)}</dd></>}
             <dt>태그</dt><dd><TagChips tags={d.tags} corpId={corp.id} /></dd>
             <dt>메모</dt><dd>{d.notes || '—'}</dd>
             <dt>등록 · 수정</dt><dd>{fmtTime(d.createdAt)} · {fmtTime(d.updatedAt)}</dd>

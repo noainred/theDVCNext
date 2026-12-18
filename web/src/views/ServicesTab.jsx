@@ -66,6 +66,7 @@ function ServiceCard({ s, showCorp, onOpen }) {
 function ServiceGrid({ corpId, onOpen }) {
   const [d, err] = useLoad(`/api/services${q({ corpId })}`);
   const [draft, setDraft] = useState(null);
+  const [view, setView] = useState('cards');
   if (err) return <ErrorBox error={err} />;
   if (!d) return <div className="muted">불러오는 중…</div>;
   const writable = d.writableCorps;
@@ -80,9 +81,10 @@ function ServiceGrid({ corpId, onOpen }) {
             <h3>서비스 <span className="muted small">{n0(d.totals.services)}개{d.totals.bad > 0 && ` · 문제 ${d.totals.bad}`}{d.totals.warn > 0 && ` · 주의 ${d.totals.warn}`} — 문제 먼저</span></h3>
             <span className="svc-legend small muted"><i className="m-vm t-ok" aria-hidden="true" /> VM <i className="m-dev t-ok" aria-hidden="true" /> 물리 장비</span>
             <span className="grow" />
+            {d.services.length > 0 && <span className="seg" role="group" aria-label="보기"><button type="button" className={view === 'cards' ? 'on' : ''} onClick={() => setView('cards')}>카드</button><button type="button" className={view === 'map' ? 'on' : ''} onClick={() => setView('map')}>의존 지도</button></span>}
             {writable.length > 0 && !draft && <button type="button" className="primary" onClick={() => setDraft({ corpId: writable.find((c) => String(c.id) === corpId)?.id ?? writable[0].id })}>서비스 만들기</button>}
           </div>
-          {d.services.length ? (
+          {d.services.length && view === 'map' ? <ServiceMap services={d.services} showCorp={!corpId} onOpen={onOpen} /> : d.services.length ? (
             <div className="svc-grid">{d.services.map((s) => <ServiceCard key={s.id} s={s} showCorp={!corpId} onOpen={onOpen} />)}</div>
           ) : (
             <div className="card muted">
@@ -127,14 +129,110 @@ function ServiceGrid({ corpId, onOpen }) {
   );
 }
 
+/* ───────────── 의존 지도 ───────────── */
+
+const STATUS_COLOR = { ok: '#17b26a', warn: '#f79009', bad: '#d92d20' };
+const NODE_W = 172;
+const NODE_H = 46;
+const COL_GAP = 76;
+const ROW_GAP = 14;
+const cut = (t, n) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);
+
+/** 쓰는 쪽(왼쪽) → 쓰이는 쪽(오른쪽). 열 = 맨 위 소비자에서 몇 단계 아래인지(가장 긴 길), 열 안 순서는 소비자 평균 위치. */
+export function layoutMap(services) {
+  const byId = new Map(services.map((x) => [x.id, x]));
+  const nodes = services.filter((x) => (x.dependsOn || []).some((u) => byId.has(u.id)) || (x.usedBy || []).some((u) => byId.has(u.id)));
+  const depth = new Map();
+  const visiting = new Set();
+  const depthOf = (x) => {
+    if (depth.has(x.id)) return depth.get(x.id);
+    if (visiting.has(x.id)) return 0; // 고리(쓰기 때 막지만 방어)
+    visiting.add(x.id);
+    const users = (x.usedBy || []).map((u) => byId.get(u.id)).filter(Boolean);
+    const v = users.length ? 1 + Math.max(...users.map(depthOf)) : 0;
+    visiting.delete(x.id);
+    depth.set(x.id, v);
+    return v;
+  };
+  nodes.forEach(depthOf);
+  const cols = [];
+  for (const x of nodes) { const c = depth.get(x.id); (cols[c] ||= []).push(x); }
+  const row = new Map();
+  cols.forEach((col, ci) => {
+    if (ci === 0) col.sort((a, b) => a.corpCode.localeCompare(b.corpCode) || a.tier - b.tier || a.name.localeCompare(b.name));
+    else {
+      const bary = (x) => { const r = (x.usedBy || []).map((u) => row.get(u.id)).filter((v) => v !== undefined); return r.length ? r.reduce((a, v) => a + v, 0) / r.length : 0; };
+      col.sort((a, b) => bary(a) - bary(b) || a.name.localeCompare(b.name));
+    }
+    col.forEach((x, i) => row.set(x.id, i));
+  });
+  const pos = new Map(nodes.map((x) => [x.id, { x: depth.get(x.id) * (NODE_W + COL_GAP), y: row.get(x.id) * (NODE_H + ROW_GAP) }]));
+  const edges = [];
+  for (const x of nodes) for (const u of x.dependsOn || []) if (pos.has(u.id)) edges.push({ from: x.id, to: u.id, status: byId.get(u.id).status });
+  const width = Math.max(1, cols.length) * (NODE_W + COL_GAP) - COL_GAP;
+  const height = Math.max(1, ...cols.map((c) => c.length)) * (NODE_H + ROW_GAP) - ROW_GAP;
+  return { nodes, pos, edges, width, height, isolated: services.length - nodes.length };
+}
+
+function ServiceMap({ services, showCorp, onOpen }) {
+  const m = useMemo(() => layoutMap(services), [services]);
+  if (!m.nodes.length) {
+    return <div className="card muted">아직 의존 관계가 없습니다. 서비스를 열어 '고치기' 에서 <b>쓰는 서비스</b> 를 고르면(예: SHOP 이 ERP 를 씀) 여기에 지도가 그려지고, 상위 서비스 문제가 하위에 '주의' 로 번집니다.</div>;
+  }
+  const P = 8;
+  return (
+    <div className="card svc-map-card">
+      <div className="svc-map-scroll">
+        <svg className="svc-map" width={m.width + P * 2} height={m.height + P * 2} viewBox={`${-P} ${-P} ${m.width + P * 2} ${m.height + P * 2}`} role="img" aria-label={`서비스 의존 지도 — 서비스 ${m.nodes.length}개, 의존 ${m.edges.length}개`}>
+          <defs>
+            {['ok', 'warn', 'bad'].map((k) => (
+              <marker key={k} id={`svc-arrow-${k}`} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M0,0 L8,4 L0,8 z" fill={k === 'ok' ? '#98a2b3' : STATUS_COLOR[k]} />
+              </marker>
+            ))}
+          </defs>
+          {m.edges.map((e) => {
+            const a = m.pos.get(e.from); const b = m.pos.get(e.to);
+            const x1 = a.x + NODE_W; const y1 = a.y + NODE_H / 2; const x2 = b.x - 2; const y2 = b.y + NODE_H / 2;
+            const mx = (x1 + x2) / 2;
+            return <path key={`${e.from}-${e.to}`} d={`M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`} fill="none" stroke={e.status === 'ok' ? '#98a2b3' : STATUS_COLOR[e.status]} strokeWidth={e.status === 'ok' ? 1.5 : 2} strokeDasharray={e.status === 'ok' ? '' : '5 3'} markerEnd={`url(#svc-arrow-${e.status})`} />;
+          })}
+          {m.nodes.map((x) => {
+            const p = m.pos.get(x.id);
+            const sub = `${showCorp ? `${x.corpCode} · ` : ''}${x.tierText} · VM ${x.counts.vms}${x.counts.devices ? ` · 장비 ${x.counts.devices}` : ''}`;
+            return (
+              <g key={x.id} className="svc-node" transform={`translate(${p.x},${p.y})`} role="button" tabIndex={0}
+                onClick={() => onOpen(x.id)} onKeyDown={(ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); onOpen(x.id); } }}>
+                <title>{`${x.name} — ${STATUS_LABEL[x.status]}${x.topInsight && x.status !== 'ok' ? `\n${x.topInsight.text}` : ''}`}</title>
+                <rect width={NODE_W} height={NODE_H} rx="8" className="svc-node-box" />
+                <rect width="4" height={NODE_H - 12} x="0" y="6" rx="2" fill={STATUS_COLOR[x.status]} />
+                <circle cx="16" cy="16" r="5" fill={STATUS_COLOR[x.status]} />
+                <text x="27" y="20" className="svc-node-name">{cut(x.name, 16)}</text>
+                <text x="12" y="37" className="svc-node-sub">{cut(sub, 26)}</text>
+              </g>
+            );
+          })}
+        </svg>
+      </div>
+      <p className="muted small" style={{ margin: '8px 0 0' }}>
+        왼쪽 서비스가 화살표 쪽 서비스를 씁니다. 선 색 = 쓰이는 서비스의 상태(점선 = 주의·문제). 상위가 문제면 하위는 '주의' 로 번집니다.
+        {m.isolated > 0 && ` 의존 관계가 없는 서비스 ${m.isolated}개는 카드 보기에 있습니다.`}
+      </p>
+    </div>
+  );
+}
+
 /* ───────────── 만들기·고치기 ───────────── */
 
 function ServiceForm({ initial, writable, onCancel, onSaved }) {
   const editing = !!initial.id;
   const [f, setF] = useState({
     corpId: initial.corpId, name: initial.name || '', key: initial.key || '', tier: initial.tier || 2, owner: initial.owner || '', note: initial.note || '',
-    patterns: (initial.patterns || []).join('\n'), pins: (initial.pinNames || []).join('\n'),
+    patterns: (initial.patterns || []).join('\n'), pins: (initial.pinNames || []).join('\n'), deps: initial.dependsOn || [],
   });
+  const [names] = useLoad(`/api/services/names?corpId=${f.corpId}`);
+  const depChoices = (names?.services || []).filter((x) => x.id !== initial.id);
+  const toggleDep = (id) => setF({ ...f, deps: f.deps.includes(id) ? f.deps.filter((x) => x !== id) : [...f.deps, id] });
   const [pv, setPv] = useState(null);
   const [pvErr, setPvErr] = useState(null);
   const [err, setErr] = useState(null);
@@ -153,7 +251,7 @@ function ServiceForm({ initial, writable, onCancel, onSaved }) {
   const save = async (e) => {
     e.preventDefault();
     setBusy(true); setErr(null);
-    const body = { name: f.name, key: f.key.trim(), tier: Number(f.tier), owner: f.owner, note: f.note, vmPatterns: lines(f.patterns), pinNames: lines(f.pins) };
+    const body = { name: f.name, key: f.key.trim(), tier: Number(f.tier), owner: f.owner, note: f.note, vmPatterns: lines(f.patterns), pinNames: lines(f.pins), dependsOn: names ? f.deps.filter((id) => depChoices.some((x) => x.id === id)) : undefined }; // 목록을 못 읽었으면 보내지 않음(그대로 둠)
     try {
       if (editing) { await patch(`/api/services/${initial.id}`, body); onSaved(initial.id); } else { const r = await post('/api/services', { ...body, corpId: f.corpId }); onSaved(r.id); }
     } catch (x) { setErr(x); setBusy(false); }
@@ -164,7 +262,7 @@ function ServiceForm({ initial, writable, onCancel, onSaved }) {
       <ErrorBox error={err} />
       <div className="form">
         {!editing && writable.length > 1 && (
-          <Field label="법인"><select value={f.corpId} onChange={(e) => setF({ ...f, corpId: Number(e.target.value) })}>{writable.map((c) => <option key={c.id} value={c.id}>{c.code}</option>)}</select></Field>
+          <Field label="법인"><select value={f.corpId} onChange={(e) => setF({ ...f, corpId: Number(e.target.value), deps: [] })}>{writable.map((c) => <option key={c.id} value={c.id}>{c.code}</option>)}</select></Field>
         )}
         <Field label="이름"><input value={f.name} onChange={set('name')} maxLength={60} required placeholder="예: ERP" /></Field>
         <Field label="키 (장비 태그 service:키)"><input value={f.key} onChange={set('key')} maxLength={40} placeholder={editing ? '' : '비우면 이름(영문)에서 만듦'} /></Field>
@@ -176,6 +274,14 @@ function ServiceForm({ initial, writable, onCancel, onSaved }) {
         <Field label="직접 지정할 VM 이름 (줄마다 하나 — 패턴보다 먼저)"><textarea rows={3} value={f.pins} onChange={set('pins')} placeholder="kr-icn1-legacy-01" /></Field>
       </div>
       <Field label="메모"><input value={f.note} onChange={set('note')} maxLength={500} /></Field>
+      <div className="svc-deps-pick">
+        <span className="small"><b>쓰는 서비스</b> <span className="muted">— 이 서비스가 기대는 서비스(같은 법인). 그쪽이 문제면 이 서비스는 '주의' 가 됩니다.</span></span>
+        <div className="chips">
+          {depChoices.length ? depChoices.map((x) => (
+            <button key={x.id} type="button" className={`chip-toggle${f.deps.includes(x.id) ? ' on' : ''}`} aria-pressed={f.deps.includes(x.id)} onClick={() => toggleDep(x.id)}>{f.deps.includes(x.id) ? '✓ ' : ''}{x.name}</button>
+          )) : <span className="muted small">{names ? '고를 수 있는 다른 서비스가 없습니다.' : '불러오는 중…'}</span>}
+        </div>
+      </div>
       <div className="svc-preview small" aria-live="polite">
         {pvErr ? <span className="warn-text-inline">{pvErr.body?.message || pvErr.message}</span> : !pv ? <span className="muted">미리보는 중…</span> : (
           <>
@@ -197,6 +303,10 @@ function ServiceForm({ initial, writable, onCancel, onSaved }) {
 /* ───────────── 상세 ───────────── */
 
 const memberSub = (v) => `${v.host || '호스트 모름'}${v.power !== 'on' ? ' · 꺼짐' : ''}`;
+
+function RelChip({ x }) {
+  return <a className="svc-relchip" href={`#/compute/services?svc=${x.id}`} title={STATUS_LABEL[x.status]}><span className={`svc-dot s-${x.status}`} aria-hidden="true" />{x.name}</a>;
+}
 
 const HIST_DAYS = [[1, '1일'], [7, '7일'], [30, '30일']];
 const pctOf = (ms, total) => (total ? Math.round((ms / total) * 1000) / 10 : 0);
@@ -272,7 +382,7 @@ function ServiceDetail({ id, onBack }) {
     <>
       <button type="button" className="link-btn" onClick={onBack}>← 서비스 목록</button>
       {editing && (
-        <ServiceForm initial={{ id: s.id, corpId: s.corpId, name: s.name, key: s.key, tier: s.tier, owner: s.owner, note: s.note, patterns: s.patterns, pinNames: d.pins.filter((p) => p.present).map((p) => p.name) }}
+        <ServiceForm initial={{ id: s.id, corpId: s.corpId, name: s.name, key: s.key, tier: s.tier, owner: s.owner, note: s.note, patterns: s.patterns, pinNames: d.pins.filter((p) => p.present).map((p) => p.name), dependsOn: (s.dependsOn || []).map((x) => x.id) }}
           writable={[]} onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); reload(); }} />
       )}
       <section className="card svc-detail">
@@ -295,6 +405,12 @@ function ServiceDetail({ id, onBack }) {
           <span><b>{n0(s.counts.hosts)}</b> 호스트</span>
           <span>켜진 VM vCPU <b>{n0(s.resources.vcpuOn)}</b> · 메모리 <b>{n0(s.resources.memGbOn)}</b>GB</span>
         </div>
+        {(s.dependsOn?.length > 0 || s.usedBy?.length > 0) && (
+          <div className="svc-rel small">
+            {s.dependsOn.length > 0 && <span><span className="muted">쓰는 서비스</span> {s.dependsOn.map((x) => <RelChip key={x.id} x={x} />)}</span>}
+            {s.usedBy.length > 0 && <span><span className="muted">이 서비스를 쓰는 서비스</span> {s.usedBy.map((x) => <RelChip key={x.id} x={x} />)}</span>}
+          </div>
+        )}
         {s.insights.map((x, i) => <div key={i} className={`svc-insight l-${x.level}`}><span className="svc-ins-tag">{x.level === 'bad' ? '문제' : x.level === 'warn' ? '주의' : '참고'}</span><span>{x.text}</span></div>)}
         {!s.insights.length && <div className="svc-insight l-ok"><span className="svc-ins-tag">정상</span><span>쏠림·장애·저장소 모두 이상 없습니다.</span></div>}
         <StatusHistory id={s.id} />

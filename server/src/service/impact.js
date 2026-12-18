@@ -41,22 +41,45 @@ export function impactIndex(db, corpId, at = Date.now()) {
     }
     for (const d of m.devices) for (const sid of d.sids) put(d.id, sid);
   }
-  const out = { sig, at, byDevice, names };
+  // 의존 — 하위(그 서비스를 쓰는 서비스)는 간접 영향
+  const down = new Map();
+  if (services > 0) {
+    for (const e of db.prepare('SELECT service_id AS s, depends_on_id AS d FROM service_deps WHERE corp_id = ?').all(corpId)) {
+      if (!down.has(e.d)) down.set(e.d, []);
+      down.get(e.d).push(e.s);
+    }
+  }
+  const out = { sig, at, byDevice, names, down };
   cache.set(corpId, out);
   return out;
 }
 
-/** 장비들이 걸린 서비스 — 등급(핵심 먼저) · 이름 순. */
+/** 장비들이 걸린 서비스 — 직접(등급 · 이름 순) 다음 간접(의존으로 번짐, via 표시). */
 export function servicesForDevices(db, corpId, deviceIds, at = Date.now()) {
   const idx = impactIndex(db, corpId, at);
   const sids = new Set();
   for (const id of deviceIds) for (const sid of idx.byDevice.get(id) || []) sids.add(sid);
-  return [...sids].map((sid) => idx.names.get(sid)).filter(Boolean).sort((a, b) => a.tier - b.tier || a.name.localeCompare(b.name));
+  const byTier = (a, b) => a.tier - b.tier || a.name.localeCompare(b.name);
+  const direct = [...sids].map((sid) => idx.names.get(sid)).filter(Boolean).sort(byTier);
+  // 간접 — 직접 걸린 서비스를 (직간접으로) 쓰는 서비스. via = 처음 닿은 직접 서비스 이름.
+  const indirect = new Map();
+  const queue = direct.map((x) => [x.id, x.name]);
+  while (queue.length) {
+    const [id, via] = queue.shift();
+    for (const s of idx.down.get(id) || []) {
+      if (sids.has(s) || indirect.has(s)) continue;
+      const n = idx.names.get(s);
+      if (!n) continue;
+      indirect.set(s, { ...n, via });
+      queue.push([s, via]);
+    }
+  }
+  return [...direct, ...[...indirect.values()].sort(byTier)];
 }
 
 /** 알림 한 줄용 — 이름 최대 n개 + '외 N'. 없으면 ''. */
 export function impactText(list, n = 4) {
   if (!list.length) return '';
-  const head = list.slice(0, n).map((s) => s.name).join(', ');
+  const head = list.slice(0, n).map((s) => (s.via ? `${s.name}(간접)` : s.name)).join(', ');
   return list.length > n ? `${head} 외 ${list.length - n}` : head;
 }

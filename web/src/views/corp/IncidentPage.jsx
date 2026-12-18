@@ -60,7 +60,7 @@ export default function IncidentPage({ corpId, incidentId }) {
         )}
         <span><span className="muted">미확인 열린 이벤트</span> <b className={unacked ? 'bad-text' : ''}>{unacked}건</b></span>
         {d.services?.length > 0 && (
-          <span className="inc-svcs"><span className="muted">영향 서비스</span> {d.services.map((x) => <a key={x.id} className={`badge ${x.tier === 1 ? 'bad' : ''}`} href={`#/compute/services?svc=${x.id}`}>{x.name}</a>)}</span>
+          <span className="inc-svcs"><span className="muted">영향 서비스</span> {d.services.map((x) => <a key={x.id} className={`badge ${x.via ? 'badge-indirect' : x.tier === 1 ? 'bad' : ''}`} href={`#/compute/services?svc=${x.id}`} title={x.via ? `${x.via} 를 쓰는 서비스(간접 영향)` : ''}>{x.name}{x.via && ' (간접)'}</a>)}</span>
         )}
         {d.canManage && unacked > 0 && <button className="primary" onClick={ackAll}>사건 전체 확인</button>}
       </div>
