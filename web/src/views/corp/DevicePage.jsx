@@ -48,6 +48,17 @@ function LifeDate({ v }) {
   return <span>{v}</span>;
 }
 
+/** 벤더 API 로 조회한 보증 — 법인이 적은 날짜가 있으면 그것이 우선이고, 다르면 알려 준다. */
+function WarrantyLookup({ w, manual }) {
+  const when = new Date(w.checkedAt).toLocaleDateString('ko-KR');
+  if (w.status === 'error') return <span className="muted">{w.vendor} 조회 실패({w.error}) · {when}</span>;
+  if (w.status === 'notfound') return <span className="muted">{w.vendor} 에서 시리얼 ‘{w.serial}’ 을 찾지 못함 · {when}</span>;
+  return (
+    <span>{w.endDate}{w.serviceLevel ? ` · ${w.serviceLevel}` : ''} <span className="muted">({w.vendor} · {when} 조회)</span>
+      {manual && manual !== w.endDate && <span className="warn-fact"> — 직접 적은 날짜({manual})를 씁니다</span>}</span>
+  );
+}
+
 /** 장비 상세 — 등록 정보 · 최신 상태(엣지 보고) · 정책 위반 · 활동 타임라인. */
 // vCenter 성능 카운터(실시간 20초 최신 표본) — 값이 있는 것만 보인다.
 const PERF = [
@@ -161,7 +172,8 @@ export default function DevicePage({ corpId, deviceId }) {
             <dt>제조사 · 모델</dt><dd>{[d.vendor, d.model].filter(Boolean).join(' · ') || '—'}</dd>
             <dt>시리얼</dt><dd>{d.serial || '—'}</dd>
             <dt>담당자</dt><dd>{d.owner || '—'}</dd>
-            <dt>보증 만료 · EOL</dt><dd><LifeDate v={d.warrantyUntil} /> · <LifeDate v={d.eolDate} /></dd>
+            <dt>보증 만료 · EOL</dt><dd><LifeDate v={d.warrantyUntil || (d.warrantyLookup?.status === 'ok' ? d.warrantyLookup.endDate : '')} /> · <LifeDate v={d.eolDate} /></dd>
+            {d.warrantyLookup && <><dt>벤더 보증 조회</dt><dd><WarrantyLookup w={d.warrantyLookup} manual={d.warrantyUntil} /></dd></>}
             <dt>상위 장비</dt><dd><DepChain corpId={corp.id} dep={d.dependency} /></dd>
             <dt>하위 장비</dt><dd><DepChildren corpId={corp.id} dep={d.dependency} /></dd>
             <dt>태그</dt><dd><TagChips tags={d.tags} corpId={corp.id} /></dd>

@@ -9,6 +9,7 @@ import { now } from '../db.js';
 import { wrap } from '../validate.js';
 import { WEEKDAY_KO } from '../monitor/schedule.js';
 import { rowToRot, rotationSlot, candidates, dayOfDate, DAY } from '../oncall/rotation.js';
+import { effectiveWarrantySql } from '../warranty/warranty.js';
 
 const MAX_ITEMS = 400;
 const METRIC_KO = { cpu: 'CPU', memory: '메모리', disk: '디스크' };
@@ -91,7 +92,8 @@ export function corpCalendar(db, corpId, { from = now(), days = 14 } = {}) {
   }
   const fromDay = new Date(from).toISOString().slice(0, 10);
   const toDay = new Date(to).toISOString().slice(0, 10);
-  for (const d of db.prepare("SELECT id, name, warranty_until, eol_date FROM devices WHERE corp_id = ? AND (warranty_until BETWEEN ? AND ? OR eol_date BETWEEN ? AND ?)").all(corpId, fromDay, toDay, fromDay, toDay)) {
+  for (const d of db.prepare(`SELECT id, name, warranty_until, eol_date FROM (SELECT v.id, v.name, ${effectiveWarrantySql('v')} AS warranty_until, v.eol_date FROM devices v WHERE v.corp_id = ?)
+      WHERE warranty_until BETWEEN ? AND ? OR eol_date BETWEEN ? AND ?`).all(corpId, fromDay, toDay, fromDay, toDay)) {
     const noon = (s) => Date.parse(`${s}T12:00:00Z`);
     if (d.warranty_until && d.warranty_until >= fromDay && d.warranty_until <= toDay) items.push({ at: noon(d.warranty_until), type: 'lifecycle', title: `보증 만료 — ${d.name}`, detail: d.warranty_until, deviceId: d.id, dateOnly: true });
     if (d.eol_date && d.eol_date >= fromDay && d.eol_date <= toDay) items.push({ at: noon(d.eol_date), type: 'lifecycle', title: `EOL(지원 종료) — ${d.name}`, detail: d.eol_date, deviceId: d.id, dateOnly: true });
@@ -105,7 +107,8 @@ export function corpCalendar(db, corpId, { from = now(), days = 14 } = {}) {
 export function lifecycleSummary(db, corpId, at = now()) {
   const today = new Date(at).toISOString().slice(0, 10);
   const plus = (days) => new Date(at + days * DAY).toISOString().slice(0, 10);
-  const q = (sql, ...a) => db.prepare(`SELECT COUNT(*) AS n FROM devices WHERE corp_id = ? AND ${sql}`).get(corpId, ...a).n;
+  // 보증은 법인이 적은 날짜, 없으면 벤더 조회값(warranty/warranty.js).
+  const q = (sql, ...a) => db.prepare(`SELECT COUNT(*) AS n FROM (SELECT ${effectiveWarrantySql('v')} AS warranty_until, v.eol_date FROM devices v WHERE v.corp_id = ?) WHERE ${sql}`).get(corpId, ...a).n;
   return {
     warrantyExpired: q("warranty_until != '' AND warranty_until < ?", today),
     warrantySoon: q("warranty_until >= ? AND warranty_until <= ?", today, plus(90)),
