@@ -9,11 +9,12 @@ import { HealthBar, ago } from '../components/health.jsx';
 import EventsTable from '../components/EventsTable.jsx';
 import IncidentsTable from '../components/IncidentsTable.jsx';
 import Insights from '../components/Insights.jsx';
+import { SavedViewStrip } from '../components/SavedViews.jsx';
 
 const n = (v, tone) => (v ? <span className={`badge ${tone}`}>{v}</span> : <span className="muted">0</span>);
 
 /** 현황 — 중앙은 전 법인, 법인 사용자는 소속 법인. 숫자 하나하나가 법인 화면으로 이어진다. */
-export default function Home({ me }) {
+export default function Home({ me, views = [], onViewsChange = () => {} }) {
   const [data, setData] = useState(null);
   const [events, setEvents] = useState([]);
   const [incidents, setIncidents] = useState([]);
@@ -34,6 +35,7 @@ export default function Home({ me }) {
         </div>
         <div className="actions"><a className="btn" href="#/slos">SLO</a><a className="btn" href="#/reports">주간 리포트</a><button onClick={load}>새로고침</button></div>
       </div>
+      <SavedViewStrip views={views} onChange={onViewsChange} />
       <div className="stats">
         <Stat label="법인" value={t.corporations} />
         <Stat label="데이터센터" value={t.datacenters} />

@@ -253,3 +253,11 @@ a.badge-link { text-decoration: none; }
 .stat-link:hover .stat { border-color: #84adff; }
 .conn-steps li { margin: 2px 0; overflow-wrap: anywhere; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: #111827; }
+.star { background: transparent; border: 0; color: #9ca3af; font-size: 18px; line-height: 1; padding: 4px 6px; cursor: pointer; }
+.star.on { color: #fbbf24; }
+.star:hover { color: #fde68a; }
+.saved-views { margin: 0 0 12px; align-items: center; }
+.chip.saved { display: inline-flex; gap: 6px; align-items: center; font-family: inherit; }
+.chip.saved a { text-decoration: none; }
+.chip.saved .linkish { padding: 0 2px; color: #667085; }
+.saved-hint { margin: 0 0 10px; }
