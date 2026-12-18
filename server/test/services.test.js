@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer, seed } from './_helpers.js';
-import { cleanPattern, compileGlob, globMatch, roleStem, roleLabel, candidateOf, suggestGroups } from '../src/service/services.js';
+import { cleanPattern, compileGlob, globMatch, roleStem, roleLabel, candidateOf, suggestGroups, usageNow } from '../src/service/services.js';
 import { slugOf } from '../src/service/routes.js';
 import { servicesForDevices, impactText } from '../src/service/impact.js';
 import { buildPayload } from '../src/notify/notify.js';
@@ -247,4 +247,16 @@ test('의존 관계 — 고르기 검사(같은 법인·자기·고리) · 상�
     assert.ok(list.every((x) => x.dependsOn.length === 0 && x.usedBy.length === 0));
     assert.equal(t.db.prepare('SELECT COUNT(*) AS n FROM service_deps').get().n, 0);
   } finally { await t.close(); }
+});
+
+test('usageNow — 켜진 VM 마지막 표본을 vCPU·설정 메모리로 가중, 못 읽은 값은 분자·분모에서 뺌', () => {
+  const on = [
+    { cpu: 2, memMb: 4096, cpuPct: 90, memPct: 50 },
+    { cpu: 6, memMb: 12288, cpuPct: 10, memPct: 25 },
+    { cpu: 4, memMb: 8192, cpuPct: null, memPct: null }, // 표본 없음 — 0 으로 치지 않는다
+    { cpu: null, memMb: 0, cpuPct: 80, memPct: 80 }, // 크기를 못 읽음
+  ];
+  assert.deepEqual(usageNow(on), { cpuUsePct: 30, memUsePct: 31.3, usageSampled: 2 }); // (2×90+6×10)/8 = 30 · (4096×50+12288×25)/16384 = 31.25
+  assert.deepEqual(usageNow([{ cpu: 2, memMb: 1024, cpuPct: null, memPct: null }]), { cpuUsePct: null, memUsePct: null, usageSampled: 0 });
+  assert.deepEqual(usageNow([]), { cpuUsePct: null, memUsePct: null, usageSampled: 0 });
 });

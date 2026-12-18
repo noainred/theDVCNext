@@ -62,6 +62,24 @@ function SloLine({ slo }) {
   return <span className={`svc-slo t-${SLO_TONE[slo.status]}`} title={`최근 ${slo.days}일 가용성(정상·주의 = 가용) — 목표 ${slo.target}%`}><i aria-hidden="true" />{text}</span>;
 }
 
+/** 지금 사용률(켜진 VM 마지막 표본, 크기 가중) 막대 둘 — 표본이 없으면 그리지 않는다. 90% 이상 주황. */
+function UseBars({ r, on }) {
+  if (r.cpuUsePct == null && r.memUsePct == null) return null;
+  const bar = (label, v) => (
+    <span className="svc-use-row">
+      <span className="muted">{label}</span>
+      <span className="svc-use-track" aria-hidden="true"><i className={v >= 90 ? 'hot' : ''} style={{ width: `${Math.min(100, Math.max(0, v ?? 0))}%` }} /></span>
+      <b className={v >= 90 ? 'warn-text-inline' : ''}>{v == null ? '—' : `${v}%`}</b>
+    </span>
+  );
+  return (
+    <span className="svc-use small" title={`지금 사용률 — 켜진 VM ${on}대 중 표본 있는 ${r.usageSampled}대의 마지막 표본을 vCPU·설정 메모리로 가중한 평균`}>
+      {bar('CPU', r.cpuUsePct)}{bar('메모리', r.memUsePct)}
+      {r.usageSampled < on && <span className="muted svc-use-n">표본 {r.usageSampled}/{on}대</span>}
+    </span>
+  );
+}
+
 function ServiceCard({ s, showCorp, onOpen }) {
   const others = s.insightCount - (s.topInsight && s.topInsight.level !== 'info' ? 1 : 0);
   return (
@@ -78,6 +96,7 @@ function ServiceCard({ s, showCorp, onOpen }) {
       {s.slo && <SloLine slo={s.slo} />}
       <span className="small muted">VM {n0(s.counts.vms)}{s.counts.devices > 0 && ` · 장비 ${s.counts.devices}`} · 호스트 {n0(s.counts.hosts)}{s.where.length > 0 && ` · ${s.where.join(' · ')}`}</span>
       <span className="small muted">켜진 VM vCPU {n0(s.resources.vcpuOn)} · 메모리 {n0(s.resources.memGbOn)}GB</span>
+      <UseBars r={s.resources} on={s.counts.vmsOn} />
       {s.topInsight
         ? <span className={`svc-note l-${s.topInsight.level}`}>{s.topInsight.text}{others > 0 && <b> 외 {others}건</b>}</span>
         : <span className="svc-note l-ok">살펴볼 것 없음</span>}
@@ -684,6 +703,9 @@ function ServiceDetail({ id, view, onView, onBack }) {
           <span><b>{n0(s.counts.devices)}</b> 물리 장비</span>
           <span><b>{n0(s.counts.hosts)}</b> 호스트</span>
           <span>켜진 VM vCPU <b>{n0(s.resources.vcpuOn)}</b> · 메모리 <b>{n0(s.resources.memGbOn)}</b>GB</span>
+          {(s.resources.cpuUsePct != null || s.resources.memUsePct != null) && (
+            <span title={`켜진 VM 중 표본 있는 ${s.resources.usageSampled}대의 마지막 표본, vCPU·설정 메모리 가중`}>지금 사용 CPU <b>{s.resources.cpuUsePct ?? '—'}</b>{s.resources.cpuUsePct != null && '%'} · 메모리 <b>{s.resources.memUsePct ?? '—'}</b>{s.resources.memUsePct != null && '%'}</span>
+          )}
         </div>
         {(s.dependsOn?.length > 0 || s.usedBy?.length > 0) && (
           <div className="svc-rel small">

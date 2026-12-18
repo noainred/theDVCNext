@@ -369,10 +369,29 @@ function expand(s, vmRows, devRows, ctx) {
     sloTarget: s.slo_target ?? null, sloDays: s.slo_days || 30,
     patterns: s.patterns, status, insights, where,
     counts: { vms: vms.length, vmsOn: on.length, devices: devices.length, hosts: hosts.length, pinned: vms.filter((v) => v.pinned).length },
-    resources: { vcpuOn: on.reduce((a, v) => a + (v.cpu || 0), 0), memGbOn: Math.round(on.reduce((a, v) => a + (v.memMb || 0), 0) / 1024) },
+    resources: { vcpuOn: on.reduce((a, v) => a + (v.cpu || 0), 0), memGbOn: Math.round(on.reduce((a, v) => a + (v.memMb || 0), 0) / 1024), ...usageNow(on) },
     tones, squares: squares.slice(0, MAX_SQUARES), moreSquares: Math.max(0, squares.length - MAX_SQUARES),
     roles, hosts, datastores, dsKnown, updatedAt: s.updated_at,
   };
+}
+
+/**
+ * 지금 사용률 — 켜진 VM 의 마지막 표본(엣지 0.10.0+)을 CPU 는 vCPU, 메모리는 설정 메모리로 가중한 평균.
+ * 표본이나 크기를 못 읽은 VM 은 분자·분모 모두에서 뺀다(0 으로 치지 않음). 표본 있는 VM 이 없으면 null. sampled = 표본 있는 켜진 VM 수(CPU 기준).
+ */
+export function usageNow(on) {
+  const w = (pick, size) => {
+    let sum = 0; let den = 0; let n = 0;
+    for (const v of on) {
+      const p = pick(v); const x = size(v);
+      if (typeof p !== 'number' || !Number.isFinite(p) || typeof x !== 'number' || !(x > 0)) continue;
+      sum += p * x; den += x; n += 1;
+    }
+    return { pct: den ? Math.round((10 * sum) / den) / 10 : null, n };
+  };
+  const cpu = w((v) => v.cpuPct, (v) => v.cpu);
+  const mem = w((v) => v.memPct, (v) => v.memMb);
+  return { cpuUsePct: cpu.pct, memUsePct: mem.pct, usageSampled: cpu.n };
 }
 
 /** 목록용 — 무거운 칸(roles·hosts·datastores)을 뺀 요약. 나쁜 순 → 등급 → 이름. */

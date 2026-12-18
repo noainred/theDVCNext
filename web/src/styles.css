@@ -571,6 +571,13 @@ a.badge { text-decoration: none; } a.badge:hover { filter: brightness(.95); }
 .vm-ds-bar { height: 6px; background: #f2f4f7; border-radius: 3px; overflow: hidden; }
 .vm-ds-bar i { display: block; height: 100%; background: #257de0; border-radius: 3px; } .vm-ds-bar i.warn { background: #f79009; }
 /* 서비스 SLO — 카드 한 줄 · 상세 상자 */
+.svc-use { display: flex; flex-direction: column; gap: 3px; width: 100%; }
+.svc-use-row { display: grid; grid-template-columns: 42px minmax(0, 1fr) 46px; align-items: center; gap: 8px; }
+.svc-use-row b { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.svc-use-track { height: 6px; border-radius: 3px; background: #eef1f5; overflow: hidden; }
+.svc-use-track i { display: block; height: 100%; border-radius: 3px; background: #4e79d6; }
+.svc-use-track i.hot { background: #e07b13; }
+.svc-use-n { font-size: 11px; }
 .svc-slo { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #344054; }
 .svc-slo i { width: 8px; height: 8px; border-radius: 50%; background: #d0d5dd; flex: none; }
 .svc-slo.t-ok i { background: #17b26a; } .svc-slo.t-warn i { background: #f79009; } .svc-slo.t-bad i { background: #d92d20; }
