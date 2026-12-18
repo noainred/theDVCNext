@@ -5,6 +5,7 @@ import { ErrorBox, Card, Field } from '../../components/ui.jsx';
 import { HealthBadge } from '../../components/health.jsx';
 import DeviceImport from './DeviceImport.jsx';
 import { TagChips, TagFilter } from '../../components/Tags.jsx';
+import FixSuggestions from './FixSuggestions.jsx';
 
 const DEVICE_TYPES = ['vcenter', 'esxi_host', 'server', 'storage', 'network', 'san_switch', 'other'];
 const HEALTH_ORDER = { down: 0, stale: 1, unknown: 2, unreported: 3, up: 4 };
@@ -239,6 +240,7 @@ export function CorpPolicies({ corp }) {
           ]}
         />
       </Card>
+      <FixSuggestions corp={corp} onApplied={load} />
     </>
   );
 }
