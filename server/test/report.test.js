@@ -106,3 +106,36 @@ test('컴퓨팅 — VM 목록 없는 법인은 null, 그 주의 VM 변경 수·�
   assert.equal(r.corporations[1].compute, null);
   assert.deepEqual([r.totals.vmAdded, r.totals.vmRemoved, r.totals.rightsizeOver, r.totals.clustersImbalanced], [8, 2, 0, 0]);
 });
+
+test('하드웨어·환경 — 데이터센터 흡기 최고·새 하드웨어 이벤트·BMC 위험 기록·교체 대상, 물리 서버 없는 법인은 null', () => {
+  const start = weekStart(Date.now()) - 21 * 86400000; // 3주 전(앞 테스트와 겹치지 않게)
+  const corps = [{ id: s.kr.id, code: 'KR', name: '한국' }];
+  const add = rollupWriter(t.db);
+  // 흡기: srv-1 이 주 안에 25 → 34°C, 주 밖(전주)에 40°C — 주 안 최고 34 만
+  add(devId, s.kr.id, { state: 'up', hardware: { inletC: 25 } }, start + 3600000, { datacenterId: s.krDc1.id, type: 'server' });
+  add(devId, s.kr.id, { state: 'up', hardware: { inletC: 34 } }, start + 2 * 3600000, { datacenterId: s.krDc1.id, type: 'server' });
+  add(devId, s.kr.id, { state: 'up', hardware: { inletC: 40 } }, start - 3600000, { datacenterId: s.krDc1.id, type: 'server' });
+  add.flush();
+  t.db.prepare("INSERT INTO events (corp_id, device_id, kind, started_at, ended_at, detail) VALUES (?, ?, 'hardware', ?, ?, '')").run(s.kr.id, devId, start + 3600000, start + 7200000);
+  t.db.prepare("INSERT INTO events (corp_id, device_id, kind, started_at, ended_at, detail) VALUES (?, ?, 'hardware', ?, NULL, '')").run(s.kr.id, devId, start - 86400000); // 전주에 열림
+  t.db.prepare('INSERT OR REPLACE INTO device_hardware (device_id, corp_id, health, data, observed_at) VALUES (?, ?, ?, ?, ?)').run(devId, s.kr.id, 'critical', JSON.stringify({ logs: [
+    { at: start + 3600000, severity: 'critical', message: 'a' }, { at: start + 7200000, severity: 'warning', message: 'b' }, { at: start - 1, severity: 'critical', message: 'old' },
+  ] }), Date.now());
+  // 교체 대상: srv-1 보증이 이미 지남
+  t.db.prepare("UPDATE devices SET warranty_until = '2020-01-01' WHERE id = ?").run(devId);
+  const r = buildWeekly(t.db, corps, start, Date.now());
+  const h = r.corporations[0].hardware;
+  assert.deepEqual(h.inlet.datacenters.map((x) => [x.code, x.maxC]), [[s.krDc1.code, 34]]);
+  assert.deepEqual([h.inlet.overRecommended, h.inlet.overAllowed], [1, 1]);
+  assert.deepEqual(h.events, { opened: 1, devices: 1 });
+  assert.deepEqual(h.bmc, { known: 1, critical: 1, devices: 1 });
+  assert.deepEqual([h.refresh.past, h.refresh.soon, h.refresh.soonDays], [1, 0, 90]);
+  const texts = r.corporations[0].highlights.map((x) => `${x.tone}:${x.text}`);
+  assert.ok(texts.some((x) => x.startsWith(`bad:데이터센터 흡기 온도가 허용 상한(32°C, ASHRAE A1)을 넘은 때가 있습니다: ${s.krDc1.code} 34°C`)), texts.join('\n'));
+  assert.ok(texts.some((x) => x === 'warn:새 하드웨어 이상 이벤트 1건(장비 1대) — BMC 위험 기록 1건(장비 1대).'));
+  assert.ok(texts.some((x) => x.startsWith('warn:보증·EOL 이 이미 끝난 서버 1대 · 90일 안에 끝나는 서버 0대')));
+  assert.deepEqual([r.totals.hwEventsOpened, r.totals.inletOverAllowed, r.totals.refreshPast], [1, 1, 1]);
+  // 물리 서버가 없는 법인 — null
+  const empty = t.db.prepare("INSERT INTO corporations (code, name, country, region, status, created_at, updated_at) VALUES ('ZZ', '빈 법인', 'KR', 'APAC', 'active', ?, ?)").run(Date.now(), Date.now()).lastInsertRowid;
+  assert.equal(buildWeekly(t.db, [{ id: Number(empty), code: 'ZZ', name: '빈' }], start, Date.now()).corporations[0].hardware, null);
+});

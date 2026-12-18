@@ -285,6 +285,10 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
   확인율 50% 미만(5건 이상)·MTTR 중앙값이 지난주 대비 1.5배·10분 이상 변하면 문장으로 알립니다.
 - 위험 장비는 '지금' 기준입니다(지난 주를 볼 때도). 인쇄하면 머리글·버튼을 빼고 PDF 로 저장할 수 있습니다. 빈 표는 숨깁니다.
 - 컴퓨팅(#137, `computeStats`): 법인마다 그 주의 VM 변경 수(`vm_changes` — 새로 보임·빠짐·호스트 이동·전원·크기·한꺼번에 많이, 보관 90일 > 12주)와 지금 기준 크기 맞추기(`rightsizeView` 합계 — 줄일·늘릴 VM, 되찾을 vCPU·메모리, 추정)·클러스터(`capacitySummary` — N+1 초과·빠듯·과할당·쏠림). VM 목록도 클러스터 보고도 없는 법인은 `compute: null`(칸 숨김). 문장: N+1 초과(bad)·쏠림·모자란 VM(warn)·줄일 수 있는 VM·VM 새로 보임+빠짐 10대 이상. 합계 `vmAdded`·`vmRemoved`·`rightsizeOver/Under`·`reclaimVcpu/MemGb`·`clustersOver`·`clustersImbalanced`.
+- 하드웨어·환경(#155, `hardwareStats` — 물리 서버(ESXi·서버)가 없는 법인은 null): 그 주의 데이터센터 흡기 최고(1시간 `metrics_group_dc.inlet_max`, 높은 순)·
+  권장(18~27°C) 위·허용(32°C, ASHRAE A1) 위 데이터센터 수, 그 주에 새로 열린 `hardware` 이벤트 수·장비 수, BMC 위험 기록(엣지 0.12.0+ 마지막 수집에 남은 것 중 그 주 시각 — 기록을 읽는 서버 수와 함께),
+  지금 시점의 교체 대상(보증·EOL 중 이른 날이 이미 지남 · 90일 안 · 날짜 모름 — `refresh.js dueOf` 와 같은 기한). 하이라이트: 허용 상한 넘음(빨강)·권장 위(주황)·새 하드웨어 이벤트·교체 대상.
+  합계 `hwEventsOpened`·`inletOverAllowed`·`refreshPast`·`refreshSoon`. BMC 기록은 장비당 최근 10개만 남으므로 오래된 주는 적게 셀 수 있습니다.
 
 ## vCenter 성능 카운터
 
