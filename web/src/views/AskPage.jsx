@@ -2,19 +2,47 @@ import React, { useEffect, useState } from 'react';
 import { post, label } from '../api.js';
 import Table from '../components/Table.jsx';
 import { ErrorBox, Card } from '../components/ui.jsx';
-import { HealthBadge } from '../components/health.jsx';
+import { HealthBadge, ago } from '../components/health.jsx';
 import EventsTable from '../components/EventsTable.jsx';
 import IncidentsTable from '../components/IncidentsTable.jsx';
 import { AnomalyTable, ForecastTable } from '../components/Insights.jsx';
 import { TagChips } from '../components/Tags.jsx';
+import { daysText } from '../components/Certs.jsx';
+import { SloResults } from './SloPage.jsx';
 
 const EXAMPLES = [
   'CPU 80% 넘는 ESXi 몇 대?', '보고 끊긴 장비', '어제 장애 이벤트', '열린 사건', '메모리 상위 10',
-  '디스크 가득 찰 장비', '평소와 다른 장비', '정책 위반 서버', 'env:prod 장애 장비',
+  '디스크 가득 찰 장비', '평소와 다른 장비', '정책 위반 서버', 'env:prod 장애 장비', '인증서 만료 임박', '최근 30일 구성 변경', 'SLO 어때',
 ];
 const pct = (v) => (v === null || v === undefined ? '—' : `${Math.round(v * 10) / 10}%`);
 const num = (v, u) => (v === null || v === undefined ? '—' : `${Math.round(v)}${u}`);
 const go = (q) => { window.location.hash = `#/ask?q=${encodeURIComponent(q)}`; };
+
+const CERT_STATE = { expired: ['만료됨', 'bad'], expiring: ['만료 임박', 'warn'], error: ['못 읽음', ''], ok: ['정상', 'good'] };
+function CertRows({ rows }) {
+  return (
+    <Table rows={rows} rowKey={(r) => r.deviceId} limit={50} empty="조건에 맞는 인증서가 없습니다." columns={[
+      { key: 'state', title: '상태', render: (r) => <span className={`badge ${CERT_STATE[r.state][1]}`}>{CERT_STATE[r.state][0]}</span> },
+      { key: 'corpCode', title: '법인' },
+      { key: 'name', title: '장비', render: (r) => <a href={`#/corps/${r.corpId}/devices/${r.deviceId}`}>{r.name}</a> },
+      { key: 'type', title: '종류', render: (r) => label(r.type) },
+      { key: 'daysLeft', title: '남은 기간', render: (r) => (r.error ? '—' : daysText(r.daysLeft)) },
+      { key: 'issuer', title: '발급자', render: (r) => r.error || r.issuer || '—' },
+    ]} />
+  );
+}
+function ChangeRows({ rows }) {
+  return (
+    <Table rows={rows} limit={50} empty="조건에 맞는 변경이 없습니다." columns={[
+      { key: 'ts', title: '시각', render: (r) => ago(r.ts) },
+      { key: 'corpCode', title: '법인' },
+      { key: 'deviceName', title: '장비', render: (r) => <a href={`#/corps/${r.corpId}/devices/${r.deviceId}`}>{r.deviceName}</a> },
+      { key: 'fieldLabel', title: '항목' },
+      { key: 'old', title: '이전', render: (r) => <span className="muted">{r.old ?? '—'}</span> },
+      { key: 'new', title: '이후', render: (r) => <b>{r.new ?? '—'}</b> },
+    ]} />
+  );
+}
 
 /** 헤더의 질문 칸 — 어디서나 질문하면 질문 화면으로 간다. */
 export function AskBox({ initial = '' }) {
@@ -67,7 +95,7 @@ export default function AskPage({ q }) {
   return (
     <>
       <div className="head"><div><h2>질문</h2>
-      <p className="sub muted">포탈 안에서 규칙으로 해석합니다(외부로 보내지 않음). 법인·데이터센터 코드, 장비 종류, 상태(장애·보고 끊김·임계 초과·하드웨어 이상), 지표 조건(CPU 80% 이상), 태그(env:prod), 기간(오늘·어제·지난 3시간), 개수·상위 N 을 알아듣습니다.</p></div></div>
+      <p className="sub muted">포탈 안에서 규칙으로 해석합니다(외부로 보내지 않음). 법인·데이터센터 코드, 장비 종류, 상태(장애·보고 끊김·임계 초과·하드웨어 이상), 지표 조건(CPU 80% 이상), 태그(env:prod), 기간(오늘·어제·지난 3시간), 개수·상위 N, 주제(인증서·구성 변경·SLO)를 알아듣습니다.</p></div></div>
       <div className="asklarge"><AskBox initial={q} /></div>
       <div className="chips ask-examples">{EXAMPLES.map((x) => <a key={x} className="chip" href={`#/ask?q=${encodeURIComponent(x)}`}>{x}</a>)}</div>
       <ErrorBox error={error} />
@@ -86,6 +114,9 @@ export default function AskPage({ q }) {
               {d.topic === 'incidents' && <IncidentsTable rows={d.rows} showCorp />}
               {d.topic === 'anomalies' && <AnomalyTable rows={d.rows} showCorp limit={50} />}
               {d.topic === 'forecasts' && <ForecastTable rows={d.rows} showCorp limit={50} />}
+              {d.topic === 'certs' && <CertRows rows={d.rows} />}
+              {d.topic === 'changes' && <ChangeRows rows={d.rows} />}
+              {d.topic === 'slos' && <SloResults rows={d.rows} showSlo />}
             </div>
           )}
           {d.count && d.total > 0 && <a href={`#/ask?q=${encodeURIComponent(q.replace(/몇\s*(대|개|건)|개수|how\s*many/gi, '').trim() || q)}`}>목록으로 보기 →</a>}

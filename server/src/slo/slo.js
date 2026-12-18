@@ -8,6 +8,7 @@
 //   상태: breached(가용성 < 목표) · at_risk(남은 예산 < 25% 또는 6시간 소진 속도 ≥ 6) · ok · no_data(표본 없음)
 //   한계: 점검 시간(무음) 동안의 장애 보고도 그대로 센다 — 계획된 작업을 빼려면 그 장비를 운영 상태 '점검' 으로 두는 대신 태그 범위로 제외한다.
 import { parseTagFilter, matchTags, colToTags } from '../tags.js';
+import { enqueueSlo } from '../notify/notify.js';
 
 export const WINDOWS = Object.freeze([7, 14, 30]);
 const DAY = 86400000;
@@ -85,4 +86,44 @@ export function evaluateSlo(db, corpId, slo, { at = Date.now(), detail = false }
     }
   }
   return out;
+}
+
+const SEVERITY = { no_data: -1, ok: 0, at_risk: 1, breached: 2 };
+
+/** 순수 함수 — 이전 상태(없으면 null) → 새 상태에서 보낼 알림(open·close·null) */
+export function sloTransition(prev, next) {
+  if (next === 'no_data') return null;
+  if (prev === null || prev === 'no_data') return next === 'ok' ? null : 'open';
+  if (SEVERITY[next] > SEVERITY[prev]) return 'open';
+  if (next === 'ok' && SEVERITY[prev] > 0) return 'close';
+  return null; // 미달 → 위험처럼 덜 나빠진 것은 알리지 않는다(아직 나쁨)
+}
+
+/** 모든 SLO 를 다시 계산해 상태가 바뀐 것을 기록하고 알린다(주기 작업). → { evaluated, notified } */
+export function refreshSloStates(db, at = Date.now()) {
+  const slos = db.prepare('SELECT s.*, c.code AS corp_code FROM slos s LEFT JOIN corporations c ON c.id = s.corp_id').all();
+  if (!slos.length) return { evaluated: 0, notified: 0 };
+  const corps = db.prepare("SELECT id, code FROM corporations WHERE status = 'active'").all();
+  const prevRows = new Map(db.prepare('SELECT * FROM slo_states').all().map((r) => [`${r.slo_id}|${r.corp_id}`, r]));
+  const up = db.prepare(`INSERT INTO slo_states (slo_id, corp_id, status, since) VALUES (?, ?, ?, ?)
+    ON CONFLICT (slo_id, corp_id) DO UPDATE SET status = excluded.status, since = excluded.since`);
+  let evaluated = 0; let notified = 0;
+  db.exec('BEGIN');
+  try {
+    for (const row of slos) {
+      const slo = { id: row.id, name: row.name, target: row.target, windowDays: row.window_days, deviceTypes: JSON.parse(row.device_types || '[]'), tagFilter: row.tag_filter };
+      for (const c of row.corp_id === null ? corps : corps.filter((x) => x.id === row.corp_id)) {
+        const r = evaluateSlo(db, c.id, slo, { at });
+        if (row.corp_id === null && r.devices === 0) continue;
+        evaluated += 1;
+        const prev = prevRows.get(`${row.id}|${c.id}`);
+        if (prev && prev.status === r.status) continue;
+        up.run(row.id, c.id, r.status, at);
+        const phase = sloTransition(prev ? prev.status : null, r.status);
+        if (phase) notified += enqueueSlo(db, c.id, phase, { ...r, sloId: row.id, name: row.name, target: row.target, windowDays: row.window_days, corpCode: c.code }, at);
+      }
+    }
+    db.exec('COMMIT');
+  } catch (e) { db.exec('ROLLBACK'); throw e; }
+  return { evaluated, notified };
 }

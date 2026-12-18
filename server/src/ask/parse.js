@@ -29,6 +29,9 @@ const STATES = [
   [/정상(?!\s*범위)|(?<![a-z])(?:up|healthy)(?![a-z])/, 'up', '정상'],
 ];
 const TOPICS = [
+  [/(?<![a-z])slos?(?![a-z])|가용성\s*목표|오류\s*예산|에러\s*버짓/, 'slos', 'SLO'],
+  [/인증서|(?<![a-z])(?:certs?|certificates?|tls|ssl)(?![a-z])/, 'certs', 'TLS 인증서'],
+  [/구성\s*변경|변경\s*(?:이력|내역)|(?:펌웨어|bios|바이오스|버전|esxi)\s*(?:가\s*)?(?:변경|바뀐|업데이트|업그레이드)|업그레이드\s*(?:된|한)|(?<![a-z])changes?(?![a-z])/, 'changes', '구성 변경'],
   [/사건|인시던트|(?<![a-z])incidents?(?![a-z])/, 'incidents', '사건'],
   [/이상\s*(?:징후|탐지|감지)|평소(?:와|랑|보다)?\s*(?:다른|다르|달라)|비정상|(?<![a-z])anomal(?:y|ies)(?![a-z])/, 'anomalies', '평소와 다른 장비'],
   [/가득\s*(?:찰|차는|참)|용량\s*(?:예측|부족|모자)|언제\s*(?:차|가득)|(?<![a-z])(?:forecast|capacity|full)(?![a-z])/, 'forecasts', '용량 예측'],
@@ -45,6 +48,7 @@ const LE = /^(?:이하|미만|아래|under|below|보다\s*(?:낮|작|적))/;
 // 뜻 없는 낱말(조사 떼고 비교) — 남겨도 해석에 영향이 없다.
 const STOP = new Set(('보여줘 보여 알려줘 알려 줘 주세요 좀 목록 리스트 장비 장비들 기기 있는 있나 있어 있니 있습니까 어디 어느 어떤 뭐 무엇 무슨 중 모든 전체 지금 현재 '
   + '대 개 건 몇 찾아줘 찾아 찾기 는 은 이 가 를 을 의 에 에서 것 거 들 그리고 및 또는 했던 된 난 생긴 발생 발생한 나는 걸린 사용률 사용량 높은 높 낮은 많은 순 상태 현황 어때 어떻게 돼 되나 '
+  + '만료 임박 만료된 곧 남은 바뀐 변경된 '
   + 'show list me all any which what where how many is are the a an of in on for with that devices device please').split(' '));
 const PARTICLE = /(?:에서는|에서|으로|에는|이랑|하고|까지|부터|보다|은|는|이|가|을|를|의|에|도|만|와|과|로|랑)$/;
 

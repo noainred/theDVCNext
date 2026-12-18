@@ -67,6 +67,8 @@ test('엣지 보고 → 구성 기준·변경 이력·늦은 보고 무시·장�
     assert.equal(ch.body.items[0].fieldLabel.length > 0, true);
     assert.equal((await t.call(s.tok.usadmin, 'GET', `/api/corps/${s.kr.id}/changes`)).status, 404);
     assert.equal((await t.call(s.tok.usadmin, 'GET', `/api/corps/${s.kr.id}/versions`)).status, 404);
+    const ask = (await t.call(s.tok.krview, 'POST', '/api/ask', { q: '구성 변경 이력' })).body;
+    assert.equal(ask.topic, 'changes'); assert.equal(ask.total, 3);
     const d = (await t.call(s.tok.krview, 'GET', `/api/corps/${s.kr.id}/devices/${dev.id}`)).body;
     assert.equal(d.config.values.esxiVersion, '8.0.2');
     assert.equal(d.configChanges.length, 3);
