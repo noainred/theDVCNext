@@ -27,6 +27,9 @@ import { listClusters } from '../cluster/clusters.js';
 import { effectiveWarrantySql } from '../warranty/warranty.js';
 import { belowRows } from '../baseline/baselines.js';
 import { listVms, FLAGS as VM_FLAGS } from '../vms/vms.js';
+import { listMaintHosts } from '../hostmaint/hostmaint.js';
+import { listVcAlarms } from '../vcalarm/alarms.js';
+import { getAlerting } from '../settings.js';
 
 const SHOW = 200;
 const HW_BAD = new Set(['warning', 'critical']);
@@ -279,8 +282,8 @@ export function josa(word, a, b) {
   return c >= 0xac00 && c <= 0xd7a3 && (c - 0xac00) % 28 ? a : b;
 }
 
-const NOUN = { devices: '장비', violations: '정책 위반 장비', events: '이벤트', incidents: '사건', anomalies: '평소와 다른 지표', forecasts: '용량 예측', certs: '인증서', lifecycle: '보증·EOL 장비', changes: '구성 변경', baselines: '버전 기준 미달', slos: 'SLO 결과', storage: '스토리지', ports: '스위치', checks: '서비스 점검', vms: '가상 머신', datastores: '데이터스토어', clusters: '클러스터' };
-const UNIT = { devices: '대', violations: '대', events: '건', incidents: '건', anomalies: '건', forecasts: '건', certs: '건', lifecycle: '대', changes: '건', baselines: '건', slos: '건', storage: '대', ports: '대', checks: '개', vms: '대', datastores: '곳', clusters: '곳' };
+const NOUN = { devices: '장비', violations: '정책 위반 장비', events: '이벤트', incidents: '사건', anomalies: '평소와 다른 지표', forecasts: '용량 예측', certs: '인증서', lifecycle: '보증·EOL 장비', changes: '구성 변경', baselines: '버전 기준 미달', slos: 'SLO 결과', storage: '스토리지', ports: '스위치', checks: '서비스 점검', vms: '가상 머신', datastores: '데이터스토어', clusters: '클러스터', maint: '유지보수 모드 호스트', vcalarms: 'vCenter 경보' };
+const UNIT = { devices: '대', violations: '대', events: '건', incidents: '건', anomalies: '건', forecasts: '건', certs: '건', lifecycle: '대', changes: '건', baselines: '건', slos: '건', storage: '대', ports: '대', checks: '개', vms: '대', datastores: '곳', clusters: '곳', maint: '대', vcalarms: '건' };
 
 export function answer(db, user, q, at = Date.now()) {
   const scope = scopeOf(db, user);
@@ -292,6 +295,7 @@ export function answer(db, user, q, at = Date.now()) {
   const dcCode = new Map(scope.dcs.map((d) => [d.id, d.code]));
   let rows;
   let total = null;
+  let extra = {};
   if (!corps.length) rows = [];
   else if (p.topic === 'vms') {
     const r = listVms(db, { corpIds: corps.map((c) => c.id), datacenterIds: p.dcIds }, { q: p.names?.[0], power: p.vmPower, flag: p.vmFlag }, SHOW, at);
@@ -304,6 +308,15 @@ export function answer(db, user, q, at = Date.now()) {
     const status = p.infraMode === 'all' || p.haOff ? null : ['over', 'tight', 'single'];
     const r = listClusters(db, corps.map((c) => c.id), { status, haOff: p.haOff, datacenterIds: p.dcIds, name: p.names?.[0], limit: SHOW });
     rows = r.rows; total = r.matched;
+  }
+  else if (p.topic === 'maint') {
+    const alerting = getAlerting(db);
+    extra = { longDays: alerting.maintLongDays };
+    rows = listMaintHosts(db, corps.map((c) => c.id), at, { longOnly: p.maintLong, datacenterIds: p.dcIds, limit: 500 }, alerting)
+      .filter((r) => !p.names?.length || p.names.some((n) => r.name.toLowerCase().includes(n)));
+  } else if (p.topic === 'vcalarms') {
+    const r = listVcAlarms(db, corps.map((c) => c.id), { status: p.alarmStatus, unacked: p.alarmUnacked, datacenterIds: p.dcIds, name: p.names?.[0], limit: SHOW });
+    rows = r.rows; total = r.total;
   }
   else if (p.topic === 'devices' || p.topic === 'violations') rows = askDevices(db, p, corps, dcCode);
   else if (p.topic === 'events') rows = askEvents(db, p, corpIds);
@@ -327,6 +340,7 @@ export function answer(db, user, q, at = Date.now()) {
     topic: p.topic, count: p.count, total, text, interpretation: p.interpretation, unknown: p.unknown,
     rows: rows.slice(0, SHOW), metric: p.top?.metric || p.conds[0]?.metric || null,
     ...(p.topic === 'vms' ? { flags: VM_FLAGS } : {}),
+    ...extra,
   };
 }
 

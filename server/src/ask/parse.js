@@ -55,6 +55,14 @@ const CL_TOPIC = /클러스터|n\s*\+\s*1|(?<![a-z])clusters?(?![a-z])/;
 const CL_HA_OFF = /(?<![a-z])ha\s*(?:가\s*)?(?:꺼진|꺼져\s*있는|끈|꺼짐|안\s*켜진|미사용|off|disabled)/;
 const CL_WORDS = /여유\s*(?:없는|부족한?)|부족한?|모자란|빠듯한?|위험한?|버티지\s*못하는|장애\s*(?:시|나면)|호스트\s*1\s*대/g;
 const INFRA_ALL = /전체|모든|모두|(?<![a-z])all(?![a-z])/;
+// 유지보수 모드 호스트 — '오래된' 은 기준 일수를 넘긴 것만.
+const MM_TOPIC = /유지\s*보수\s*(?:모드|중)(?:인|에\s*있는|에\s*들어간)?|메인터넌스\s*모드(?:인)?|(?<![a-z])maintenance\s*mode(?![a-z])/;
+const MM_LONG = /오래(?:된|\s*있는|\s*걸린)?|잊힌|잊혀진|방치(?:된|한)?|(?<![a-z])long(?![a-z])/;
+// vCenter 경보 — 'vCenter' 가 붙어야 이 주제(그냥 '경보' 는 이벤트). 빨강·노랑·확인 안 된 것으로 거른다.
+const AL_TOPIC = /(?:vcenter|브이센터|v센터)\s*(?:의\s*)?(?:경보|알람|(?<![a-z])alarms?(?![a-z]))/;
+const AL_RED = /빨간|빨강|위험|심각|(?<![a-z])(?:red|critical)(?![a-z])/;
+const AL_YELLOW = /노란|노랑|(?<![a-z])(?:yellow|warning)(?![a-z])/;
+const AL_UNACK = /확인\s*안\s*(?:된|한)|미확인|(?<![a-z])unack(?:nowledged)?(?![a-z])/;
 const VM_FLAGS = [
   [/스냅(?:숏|샷)(?:\s*(?:오래된|남은|있는))?|(?<![a-z])snapshots?(?![a-z])/, 'snapshot', '스냅숏 오래 남음'],
   [/tools\s*(?:가\s*)?(?:업그레이드|업데이트|구버전|오래된|낮은)(?:\s*(?:필요|안\s*된))?/, 'toolsOld', 'Tools 업그레이드 필요'],
@@ -89,7 +97,7 @@ function kstMidnight(t) { return Math.floor((t + KST) / DAY) * DAY - KST; }
  */
 export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now()) {
   let q = ` ${String(qRaw || '').slice(0, MAX_LEN).toLowerCase().replace(/[?？!.,，、]/g, ' ').replace(/\s+/g, ' ').trim()} `;
-  const out = { topic: null, vmFlag: null, vmPower: null, infraMode: null, haOff: false, count: false, corpIds: [], dcIds: [], types: [], states: [], conds: [], top: null, tags: [], since: null, until: null, open: false, interpretation: [], unknown: [] };
+  const out = { topic: null, vmFlag: null, vmPower: null, infraMode: null, haOff: false, maintLong: false, alarmStatus: null, alarmUnacked: false, count: false, corpIds: [], dcIds: [], types: [], states: [], conds: [], top: null, tags: [], since: null, until: null, open: false, interpretation: [], unknown: [] };
   const say = (k, v) => out.interpretation.push({ k, v });
   const cut = (re) => { q = q.replace(re, ' '); };
 
@@ -137,6 +145,18 @@ export function parseQuestion(qRaw, ctx = { corps: [], dcs: [] }, at = Date.now(
     if (!out.infraMode && (INFRA_ALL.test(q) || /정상/.test(q))) { out.infraMode = 'all'; say('보기', '전체'); cut(/정상/g); }
     if (!out.infraMode && !out.haOff) say('보기', ds ? '사용률 85% 이상·접근 불가' : 'N+1 부족·빠듯함·1대만 일함');
     cut(ds ? DS_WORDS : CL_WORDS); cut(new RegExp((ds ? DS_TOPIC : CL_TOPIC).source, 'g'));
+  }
+  if (!out.topic && MM_TOPIC.test(q)) {
+    out.topic = 'maint'; say('대상', '유지보수 모드 호스트');
+    cut(new RegExp(MM_TOPIC.source, 'g'));
+    if (MM_LONG.test(q)) { out.maintLong = true; say('조건', '기준 일수 넘음'); cut(new RegExp(MM_LONG.source, 'g')); }
+  }
+  if (!out.topic && AL_TOPIC.test(q)) {
+    out.topic = 'vcalarms'; say('대상', 'vCenter 경보');
+    cut(new RegExp(AL_TOPIC.source, 'g'));
+    if (AL_RED.test(q)) { out.alarmStatus = 'red'; say('상태', '빨강(위험)'); cut(new RegExp(AL_RED.source, 'g')); }
+    else if (AL_YELLOW.test(q)) { out.alarmStatus = 'yellow'; say('상태', '노랑(경고)'); cut(new RegExp(AL_YELLOW.source, 'g')); }
+    if (AL_UNACK.test(q)) { out.alarmUnacked = true; say('조건', 'vCenter 에서 확인 안 됨'); cut(new RegExp(AL_UNACK.source, 'g')); }
   }
   for (const [re, topic, label] of TOPICS) {
     if (re.test(q)) { if (!out.topic) out.topic = topic; cut(new RegExp(re.source, 'g')); if (out.topic === topic) say('대상', label); }
