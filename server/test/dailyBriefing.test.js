@@ -78,6 +78,8 @@ test('본문 — Slack 은 text 만, generic 은 daily 자료도', () => {
   const withHw = buildDailyPayload('slack', { ...b, compute: { hwIssues: 0, secureWarn: 2, rightsizeOver: 0, rightsizeUnder: 0, servicesBad: 0, servicesWarn: 0 },
     hardware: { inletOverAllowed: 1, inletMaxC: 43, bmcCriticalDevices: 1, refreshPast: 3, refreshSoon: 0, refreshSoonDays: 30 } }, '2026-12-19');
   assert.match(withHw.text, /- 컴퓨팅: 보안 구성 주의 호스트 2\(SSH·Shell·NTP\)\n/);
+  assert.match(buildDailyPayload('slack', { ...b, compute: { hwIssues: 0, secureWarn: 0, rebootNeeded: 1, vmOsEol: 13, rightsizeOver: 0, rightsizeUnder: 0, servicesBad: 0, servicesWarn: 0 } }, '2026-12-19').text,
+    /- 컴퓨팅: 재부팅 필요 호스트 1 · 지원 끝난 OS VM 13\n/);
   assert.match(withHw.text, /- 하드웨어·환경\(지난 24시간\): 흡기 32°C 넘은 데이터센터 1\(최고 43°C\) · BMC 위험 기록 서버 1 · 교체 기한 지난 서버 3\n/);
   assert.ok(!/하드웨어·환경/.test(sl.text)); // hardware 자료가 없으면(서버 없는 법인·이전 형식) 줄 없음
   assert.match(buildDailyPayload('slack', { ...b, compute: { hwIssues: 0, rightsizeOver: 0, rightsizeUnder: 0, servicesBad: 0, servicesWarn: 0 } }, '2026-12-19').text, /- 컴퓨팅: 살펴볼 것 없음/);

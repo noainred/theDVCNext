@@ -112,6 +112,18 @@ export function osNamesFor(names, at) {
   return out;
 }
 
+/** 법인들의 지원 끝난·곧 끝나는 게스트 OS VM 수(퇴역 vCenter 제외) — 컴퓨팅 요약·아침 요약·주간 리포트. 이름마다 한 번 판정. → { ended, soon } */
+export function osEolCounts(db, corpIds, at = Date.now()) {
+  const out = { ended: 0, soon: 0 };
+  if (!corpIds.length) return out;
+  for (const r of db.prepare(`SELECT m.guest_os AS g, COUNT(*) AS n FROM vms m JOIN devices v ON v.id = m.vcenter_id
+    WHERE v.status != 'retired' AND m.corp_id IN (SELECT value FROM json_each(?)) AND m.guest_os IS NOT NULL GROUP BY m.guest_os`).all(JSON.stringify(corpIds))) {
+    const st = guestOsLife(r.g, at)?.state;
+    if (st === 'ended') out.ended += r.n; else if (st === 'soon') out.soon += r.n;
+  }
+  return out;
+}
+
 /** 점검 항목 SQL 조건(별칭 m) — 행 판정 flagsOf 와 같은 기준. osNames = osNamesFor(범위 안 이름) — 수명 항목에만 필요. */
 export function flagSql(flag, at, osNames = null) {
   const snapBefore = at - SNAPSHOT_DAYS * DAY;

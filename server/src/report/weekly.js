@@ -17,6 +17,10 @@ import { serviceAvailabilityIn } from '../service/slo.js';
 import { capacitySummary } from '../capacity/capacity.js';
 import { rightsizeView } from '../capacity/rightsize.js';
 import { hardwareFacts, INLET_RECOMMENDED_MAX, INLET_ALLOWED_MAX } from '../compute/hwFacts.js';
+import { securityCounts } from '../compute/hostSecurity.js';
+import { bootCounts } from '../compute/hostBoot.js';
+import { osEolCounts } from '../vms/vms.js';
+import { OS_SOON_DAYS } from '../vms/guestOs.js';
 
 const METRIC_KO = { cpu: 'CPU', memory: '메모리', disk: '디스크' };
 const DAY = 86400000;
@@ -168,7 +172,15 @@ function computeStats(db, corp, from, to, at, cap) {
   const rightsize = t ? { judged: t.judged, noData: t.noData, over: t.over, under: t.under, reclaimVcpu: t.reclaimVcpu, reclaimMemGb: t.reclaimMemGb } : null;
   const cl = cap?.clusters;
   const clusters = cl?.total ? { total: cl.total, over: cl.over, tight: cl.tight, overcommit: cl.overcommit, imbalanced: cl.imbalanced } : null;
-  return { vmChanges, rightsize, clusters };
+  // 호스트·VM 수명(지금) — ESXi 보안 구성(hostSecurity.js)·재부팅 필요(hostBoot.js)·게스트 OS 지원 종료(vms/guestOs.js). 판정은 각 모듈 그대로.
+  const os = vmKnown ? osEolCounts(db, [corp.id], at) : null;
+  const sec = securityCounts(db, [corp.id], at);
+  const boot = bootCounts(db, [corp.id], at);
+  const lifecycle = sec.known || boot.known || os ? {
+    secureKnown: sec.known, secureWarn: sec.warn, bootKnown: boot.known, rebootNeeded: boot.rebootRequired,
+    osEol: os ? os.ended : null, osEolSoon: os ? os.soon : null, osSoonDays: OS_SOON_DAYS,
+  } : null;
+  return { vmChanges, rightsize, clusters, lifecycle };
 }
 
 export { INLET_RECOMMENDED_MAX, INLET_ALLOWED_MAX };
@@ -223,6 +235,11 @@ function highlights(c) {
   if (cm?.clusters?.imbalanced) out.push({ tone: 'warn', text: `호스트 사이 부하가 쏠린 클러스터 ${cm.clusters.imbalanced}곳 — 컴퓨팅 › 가상화에서 옮길 안을 볼 수 있습니다.` });
   if (cm?.rightsize?.under) out.push({ tone: 'warn', text: `자원이 모자란 VM ${cm.rightsize.under}대(추정) — 늘리기를 먼저 보세요.` });
   if (cm?.rightsize?.over) out.push({ tone: '', text: `줄일 수 있는 VM ${cm.rightsize.over}대 — vCPU ${cm.rightsize.reclaimVcpu}·메모리 ${cm.rightsize.reclaimMemGb}GB 를 되찾을 수 있습니다(추정).` });
+  const lc = cm?.lifecycle;
+  if (lc?.osEol) out.push({ tone: 'warn', text: `벤더 지원이 끝난 게스트 OS 를 쓰는 VM ${lc.osEol}대 — 무상 보안 업데이트가 나오지 않습니다(유상 연장 지원 계약이 있으면 무시).${lc.osEolSoon ? ` ${lc.osSoonDays}일 안에 끝나는 VM 도 ${lc.osEolSoon}대 있습니다.` : ''}` });
+  else if (lc?.osEolSoon) out.push({ tone: '', text: `게스트 OS 지원이 ${lc.osSoonDays}일 안에 끝나는 VM ${lc.osEolSoon}대 — 옮길 계획을 세우세요.` });
+  if (lc?.secureWarn) out.push({ tone: 'warn', text: `보안 구성 주의 ESXi 호스트 ${lc.secureWarn}대(SSH·ESXi Shell 오래 켜짐·NTP 없음/멈춤).` });
+  if (lc?.rebootNeeded) out.push({ tone: '', text: `재부팅이 필요한 ESXi 호스트 ${lc.rebootNeeded}대 — 설치한 패치·구성이 재부팅 뒤에 적용됩니다.` });
   const vc = cm?.vmChanges;
   if (vc && vc.added + vc.removed >= 10) out.push({ tone: '', text: `VM 이 많이 바뀐 주입니다 — 새로 보임 ${vc.added}대 · 목록에서 빠짐 ${vc.removed}대.` });
   if (c.policy.violatingDevices) out.push({ tone: '', text: `정책 위반 장비 ${c.policy.violatingDevices}대 — 법인 › 정책의 수정 제안을 확인하세요.` });
@@ -282,6 +299,7 @@ export function buildWeekly(db, corps, start, at = Date.now()) {
       rightsizeOver: sum((c) => c.compute?.rightsize?.over || 0), rightsizeUnder: sum((c) => c.compute?.rightsize?.under || 0),
       reclaimVcpu: sum((c) => c.compute?.rightsize?.reclaimVcpu || 0), reclaimMemGb: sum((c) => c.compute?.rightsize?.reclaimMemGb || 0),
       clustersOver: sum((c) => c.compute?.clusters?.over || 0), clustersImbalanced: sum((c) => c.compute?.clusters?.imbalanced || 0),
+      vmOsEol: sum((c) => c.compute?.lifecycle?.osEol || 0), hostsSecureWarn: sum((c) => c.compute?.lifecycle?.secureWarn || 0), hostsRebootNeeded: sum((c) => c.compute?.lifecycle?.rebootNeeded || 0),
       hwEventsOpened: sum((c) => c.hardware?.events.opened || 0), inletOverAllowed: sum((c) => c.hardware?.inlet.overAllowed || 0),
       refreshPast: sum((c) => c.hardware?.refresh.past || 0), refreshSoon: sum((c) => c.hardware?.refresh.soon || 0),
       riskForecasts: sum((c) => c.risks.forecasts.length), hardware: sum((c) => c.risks.hardware.length), violatingDevices: sum((c) => c.policy.violatingDevices),

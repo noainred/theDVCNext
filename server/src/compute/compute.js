@@ -4,7 +4,7 @@
 import { vcenterClusters, imbalancedClusters } from '../cluster/clusters.js';
 import { balanceOf, balanceText } from '../cluster/balance.js';
 import { vcenterDatastores, DEFAULT_DATASTORE_PCT } from '../datastore/datastores.js';
-import { flagsOf, LIFE_FLAGS } from '../vms/vms.js';
+import { flagsOf, LIFE_FLAGS, osEolCounts } from '../vms/vms.js';
 import { getAlerting } from '../settings.js';
 import { MAINT_FRESH_MS, maintCountsByCorp } from '../hostmaint/hostmaint.js';
 import { loadStatusMap } from '../edge/status.js';
@@ -14,7 +14,7 @@ import { policiesForCorp, listPolicies } from '../policy/store.js';
 import { effectiveWarrantySql } from '../warranty/warranty.js';
 import { buildMixOf, buildLabel } from '../cluster/builds.js';
 import { hostSecurityOf, ntpDriftOf, securityChecks, securityCounts, SECURE_SINCE_FIELDS } from './hostSecurity.js';
-import { bootOf, bootChecks } from './hostBoot.js';
+import { bootOf, bootChecks, bootCounts } from './hostBoot.js';
 import { colToTags } from '../tags.js';
 import { inletOf } from '../util/inlet.js';
 
@@ -368,7 +368,7 @@ export function logs7dOf(logs, at) {
 
 /** 머리 요약 — 탭 수와 숫자 칸. */
 export function computeSummary(db, corps, at = Date.now()) {
-  if (!corps.length) return { vcenters: 0, clusters: 0, clusterIssues: 0, clusterImbalanced: 0, hosts: 0, maintHosts: 0, vms: 0, vmsOn: 0, servers: 0, esxi: 0, hwIssues: 0, services: 0, secureWarn: 0 };
+  if (!corps.length) return { vcenters: 0, clusters: 0, clusterIssues: 0, clusterImbalanced: 0, hosts: 0, maintHosts: 0, vms: 0, vmsOn: 0, servers: 0, esxi: 0, hwIssues: 0, services: 0, secureWarn: 0, rebootNeeded: 0, vmOsEol: 0, vmOsEolSoon: 0 };
   const q = (sql) => db.prepare(sql).get(ids(corps));
   const dev = q(`SELECT SUM(type = 'vcenter') AS vc, SUM(type = 'esxi_host') AS esxi, SUM(type IN ('esxi_host', 'server')) AS servers FROM devices
     WHERE status != 'retired' AND corp_id IN (SELECT value FROM json_each(?))`);
@@ -381,10 +381,14 @@ export function computeSummary(db, corps, at = Date.now()) {
   const svc = q('SELECT COUNT(*) AS n FROM services WHERE corp_id IN (SELECT value FROM json_each(?))');
   let maint = 0;
   for (const m of maintCountsByCorp(db, corps.map((c) => c.id), at, getAlerting(db)).values()) maint += m.hosts;
+  const os = osEolCounts(db, corps.map((c) => c.id), at);
   return {
     vcenters: dev.vc || 0, clusters: cl.n || 0, clusterIssues: cl.issues || 0, clusterImbalanced: imbalancedClusters(db, corps.map((c) => c.id)).length, hosts: cl.hosts || 0, maintHosts: maint,
     vms: vm.n || 0, vmsOn: vm.on_n || 0, servers: dev.servers || 0, esxi: dev.esxi || 0, hwIssues: hw.n || 0, services: svc.n || 0,
     // ESXi 보안 구성 주의 호스트(SSH·Shell 오래 켜짐·NTP) — hostSecurity.js 판정 그대로
     secureWarn: securityCounts(db, corps.map((c) => c.id), at).warn,
+    // 재부팅 필요 호스트(hostBoot.js) · 지원 끝난/180일 안 끝나는 게스트 OS VM(vms/guestOs.js)
+    rebootNeeded: bootCounts(db, corps.map((c) => c.id), at).rebootRequired,
+    vmOsEol: os.ended, vmOsEolSoon: os.soon,
   };
 }

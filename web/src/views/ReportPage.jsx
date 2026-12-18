@@ -25,7 +25,7 @@ function Delta({ cur, prev, unit = '', lowerIsBetter = false, digits = 0 }) {
 
 /** 컴퓨팅 — VM 변경은 그 주, 크기 맞추기·클러스터는 지금(추정). 0 인 항목은 줄이지 않고 '없음' 으로 둔다(살펴봤다는 뜻). */
 function ComputeFacts({ c }) {
-  const { vmChanges: v, rightsize: rs, clusters: cl } = c.compute;
+  const { vmChanges: v, rightsize: rs, clusters: cl, lifecycle: lc } = c.compute;
   const corp = `corpId=${c.corpId}`;
   // 값이 있는 조각만 ' · ' 로 잇는다(0 은 뺌)
   const dots = (xs) => xs.filter(Boolean).flatMap((x, i) => (i ? [' · ', x] : [x]));
@@ -33,6 +33,11 @@ function ComputeFacts({ c }) {
     v.power > 0 && `전원 ${v.power}`, v.resized > 0 && `크기 ${v.resized}`, v.many > 0 && `한꺼번에 많이 ${v.many}`]) : [];
   const clParts = cl ? dots([cl.over > 0 && <span key="o" className="bad-text">N+1 초과 {cl.over}</span>, cl.tight > 0 && `빠듯 ${cl.tight}`,
     cl.overcommit > 0 && `과할당 ${cl.overcommit}`, cl.imbalanced > 0 && <span key="i" className="warn-fact">쏠림 {cl.imbalanced}</span>]) : [];
+  // 수명·보안(지금) — 게스트 OS 지원 종료(vms/guestOs.js)·ESXi 보안 구성·재부팅 필요
+  const lcParts = lc ? dots([lc.osEol > 0 && <a key="e" className="warn-fact" href={`#/compute/vms?${corp}&flag=osEol`}>지원 끝난 OS VM {lc.osEol}</a>,
+    lc.osEolSoon > 0 && <a key="s" href={`#/compute/vms?${corp}&flag=osEolSoon`}>{lc.osSoonDays}일 안 끝나는 OS VM {lc.osEolSoon}</a>,
+    lc.secureWarn > 0 && <span key="w" className="warn-fact">보안 구성 주의 호스트 {lc.secureWarn}</span>,
+    lc.rebootNeeded > 0 && `재부팅 필요 호스트 ${lc.rebootNeeded}`]) : [];
   return (
     <div>
       <h4 className="subh">컴퓨팅</h4>
@@ -45,6 +50,7 @@ function ComputeFacts({ c }) {
             <span key="j" className="muted small">판정 {rs.judged}대{rs.noData ? `, 표본 부족 ${rs.noData}대` : ''}</span>])
             : <span className="muted">사용률 표본이 아직 부족합니다{rs.noData ? `(${rs.noData}대)` : ''}</span>}
         </li>}
+        {lc && <li>수명·보안 <span className="muted small">(지금)</span> {lcParts.length ? lcParts : <span className="muted">살펴볼 것 없음</span>}</li>}
         {cl && <li>
           <a href={`#/compute/virtual?${corp}`}>클러스터</a> <span className="muted small">(지금)</span>{' '}
           {clParts.length ? clParts : <span className="muted">살펴볼 것 없음</span>}<span className="muted small"> · 전체 {cl.total}곳</span>

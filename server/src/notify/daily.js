@@ -74,7 +74,7 @@ export function dailyBriefing(db, corps, at = Date.now()) {
     last24h: { opened, closed },
     capacity: { clusterOver: cap.clusters.over, clusterTight: cap.clusters.tight, datastoreHot: cap.datastores.hot, datastoreInaccessible: cap.datastores.inaccessible, soon: cap.datastores.soon + cap.forecasts.soon,
       maintLong: cap.maint.long, maintLongDays: capAll.maintLongDays, clusterOvercommit: cap.clusters.overcommit, clusterImbalanced: cap.clusters.imbalanced, clusterSoon: cap.clusters.soon },
-    compute: { hwIssues: cs ? cs.hwIssues : 0, secureWarn: cs ? cs.secureWarn : 0, rightsizeOver: rs.over, reclaimVcpu: rs.reclaimVcpu, reclaimMemGb: rs.reclaimMemGb, rightsizeUnder: rs.under,
+    compute: { hwIssues: cs ? cs.hwIssues : 0, secureWarn: cs ? cs.secureWarn : 0, rebootNeeded: cs ? cs.rebootNeeded : 0, vmOsEol: cs ? cs.vmOsEol : 0, rightsizeOver: rs.over, reclaimVcpu: rs.reclaimVcpu, reclaimMemGb: rs.reclaimMemGb, rightsizeUnder: rs.under,
       servicesBad: svc.filter((x) => x.status === 'bad').length, servicesWarn: svc.filter((x) => x.status === 'warn').length },
     hardware,
     schedule, oncall,
@@ -90,7 +90,8 @@ export function buildDailyPayload(format, b, date) {
     b.capacity.clusterImbalanced && `쏠린 클러스터 ${b.capacity.clusterImbalanced}`].filter(Boolean);
   const c = b.compute || {};
   const cmpParts = [c.servicesBad && `문제 서비스 ${c.servicesBad}`, c.servicesWarn && `주의 서비스 ${c.servicesWarn}`, c.hwIssues && `하드웨어 경고 서버 ${c.hwIssues}`,
-    c.secureWarn && `보안 구성 주의 호스트 ${c.secureWarn}(SSH·Shell·NTP)`,
+    c.secureWarn && `보안 구성 주의 호스트 ${c.secureWarn}(SSH·Shell·NTP)`, c.rebootNeeded && `재부팅 필요 호스트 ${c.rebootNeeded}`,
+    c.vmOsEol && `지원 끝난 OS VM ${c.vmOsEol}`,
     c.rightsizeUnder && `늘릴 VM ${c.rightsizeUnder}`, c.rightsizeOver && `줄일 VM ${c.rightsizeOver}(vCPU ${c.reclaimVcpu}·메모리 ${c.reclaimMemGb}GB 되찾음, 추정)`].filter(Boolean);
   const h = b.hardware;
   const hwParts = h ? [h.inletOverAllowed && `흡기 ${INLET_ALLOWED_MAX}°C 넘은 데이터센터 ${h.inletOverAllowed}(최고 ${h.inletMaxC}°C)`, h.bmcCriticalDevices && `BMC 위험 기록 서버 ${h.bmcCriticalDevices}`,

@@ -19,6 +19,23 @@ export function bootOf(cfg, at = Date.now()) {
   };
 }
 
+/** 법인들의 ESXi 재부팅 수(퇴역 제외) — 컴퓨팅 요약·아침 요약·주간 리포트. 구성을 못 읽은 호스트는 세지 않는다. → { known, rebootRequired, recent } */
+export function bootCounts(db, corpIds, at = Date.now()) {
+  const out = { known: 0, rebootRequired: 0, recent: 0 };
+  if (!corpIds.length) return out;
+  for (const r of db.prepare(`SELECT c.data FROM device_config c JOIN devices d ON d.id = c.device_id
+    WHERE d.type = 'esxi_host' AND d.status != 'retired' AND d.corp_id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(corpIds))) {
+    let cfg = null;
+    try { cfg = JSON.parse(r.data); } catch { cfg = null; }
+    const b = bootOf(cfg, at);
+    if (!b.known) continue;
+    out.known += 1;
+    if (b.rebootRequired === true) out.rebootRequired += 1;
+    if (b.recent) out.recent += 1;
+  }
+  return out;
+}
+
 const names = (xs) => `${xs.slice(0, 3).join(', ')}${xs.length > 3 ? ' 외' : ''}`;
 const agoH = (ms) => (ms < HOUR ? `${Math.max(1, Math.floor(ms / 60000))}분 전` : `${Math.floor(ms / HOUR)}시간 전`);
 
