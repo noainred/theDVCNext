@@ -477,6 +477,17 @@ CREATE TABLE IF NOT EXISTS check_hourly (
   PRIMARY KEY (check_id, hour)
 );
 CREATE INDEX IF NOT EXISTS idx_check_hourly_hour ON check_hourly(hour);
+-- 벤더 보증 자동 조회 결과(중앙 설정으로 켰을 때만). status: ok · notfound · error. 법인이 적은 warranty_until 이 우선.
+CREATE TABLE IF NOT EXISTS device_warranty (
+  device_id INTEGER PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+  vendor TEXT NOT NULL,
+  serial TEXT NOT NULL,
+  end_date TEXT NOT NULL DEFAULT '',
+  service_level TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL,
+  error TEXT NOT NULL DEFAULT '',
+  checked_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL,

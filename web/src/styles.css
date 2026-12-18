@@ -246,3 +246,5 @@ a.badge-link { text-decoration: none; }
 .preview { margin-top: 14px; padding-top: 12px; border-top: 1px dashed #c4ccd6; min-width: 0; }
 .preview h4 { margin: 8px 0 4px; font-size: 13px; }
 .note.bad-note { background: #fef3f2; border-color: #fecdca; color: #b42318; }
+.inline-check { display: inline-flex; gap: 6px; align-items: center; }
+.form input:not([type=checkbox]) { min-width: 0; }

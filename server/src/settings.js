@@ -4,6 +4,7 @@ import { requireCentral, requireCentralAdmin, OTP_ROLES } from './auth/access.js
 import { audit } from './audit.js';
 import { now } from './db.js';
 import { wrap, bad } from './validate.js';
+import { warrantySettingsOut, saveWarrantySettings, runWarrantyLookups } from './warranty/warranty.js';
 
 const DEFAULT_SECURITY = Object.freeze({ otpRequiredRoles: [] });
 
@@ -75,6 +76,21 @@ export function settingsRouter(db) {
     ).run(JSON.stringify(value), now(), req.user.id);
     audit(db, req.user, 'settings.alerting', { detail: value });
     res.json(value);
+  }));
+  // 벤더 보증 자동 조회 — 켜면 장비 시리얼이 벤더 API 로 나간다. 켜고 끄기·자격증명은 중앙 관리자만, 비밀은 응답에 싣지 않는다.
+  r.get('/settings/warranty', requireCentral, (_req, res) => res.json(warrantySettingsOut(db)));
+  r.put('/settings/warranty', requireCentralAdmin, wrap((req, res) => {
+    let summary;
+    try { summary = saveWarrantySettings(db, req.body || {}); } catch (e) { throw bad(e.message); }
+    audit(db, req.user, 'settings.warranty', { detail: summary });
+    res.json(warrantySettingsOut(db));
+  }));
+  r.post('/settings/warranty/run', requireCentralAdmin, wrap(async (req, res) => {
+    const result = await runWarrantyLookups(db, { force: req.body?.force === true });
+    if (result.skipped === 'disabled') throw bad('보증 자동 조회가 꺼져 있습니다.');
+    if (result.skipped === 'running') return res.status(409).json({ error: 'conflict', message: '이미 조회 중입니다.' });
+    audit(db, req.user, 'settings.warranty_run', { detail: { checked: result.checked, found: result.found, errors: result.errors } });
+    res.json(result);
   }));
   return r;
 }

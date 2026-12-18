@@ -22,6 +22,7 @@ import { evaluateSlo } from '../slo/slo.js';
 import { corpStorage } from '../storage/storage.js';
 import { corpNetwork } from '../network/network.js';
 import { parseQuestion, MAX_LEN } from './parse.js';
+import { effectiveWarrantySql } from '../warranty/warranty.js';
 
 const SHOW = 200;
 const HW_BAD = new Set(['warning', 'critical']);
@@ -176,8 +177,8 @@ function askLifecycle(db, p, corps, at, q) {
   const days = (ymd) => (ymd ? Math.round((Date.parse(ymd) - today) / 86400000) : null);
   const rows = [];
   for (const c of corps) {
-    for (const d of db.prepare(`SELECT d.id, d.name, d.type, d.tags, d.datacenter_id, d.warranty_until, d.eol_date, dc.code AS dc_code FROM devices d
-        JOIN datacenters dc ON dc.id = d.datacenter_id WHERE d.corp_id = ? AND d.status != 'retired' AND (d.warranty_until != '' OR d.eol_date != '')`).all(c.id)) {
+    for (const d of db.prepare(`SELECT * FROM (SELECT d.id, d.name, d.type, d.tags, d.datacenter_id, ${effectiveWarrantySql('d')} AS warranty_until, d.eol_date, dc.code AS dc_code FROM devices d
+        JOIN datacenters dc ON dc.id = d.datacenter_id WHERE d.corp_id = ? AND d.status != 'retired') WHERE warranty_until != '' OR eol_date != ''`).all(c.id)) {
       if (!match({ datacenterId: d.datacenter_id, type: d.type, name: d.name, tags: colToTags(d.tags) })) continue;
       const w = days(d.warranty_until); const e = days(d.eol_date);
       const hitW = (both || wantW) && w !== null && (all || w <= 90);

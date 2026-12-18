@@ -17,6 +17,7 @@ import { refreshInsights } from './insight/insights.js';
 import { pruneConfigChanges } from './inventory/inventory.js';
 import { refreshSloStates } from './slo/slo.js';
 import { refreshViolationAlerts } from './policy/violationAlerts.js';
+import { runWarrantyLookups } from './warranty/warranty.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dbFile = process.env.DB_FILE || path.resolve(here, '../data/dvc.db');
@@ -42,6 +43,8 @@ setInterval(() => {
     if (tick % 5 === 4) { try { refreshSloStates(db); } catch (e) { console.error('[slo] 계산 실패:', e.message); } }
     // 정책 위반 알림 10분마다 — 새로 위반·해소된 장비를 법인별 한 건으로.
     if (tick % 10 === 5) { try { refreshViolationAlerts(db); } catch (e) { console.error('[policy] 위반 알림 실패:', e.message); } }
+    // 벤더 보증 조회 1시간마다 — 설정에서 켜지 않았으면 아무것도 보내지 않는다. 주기가 지난 장비만.
+    if (tick % 60 === 30) runWarrantyLookups(db).catch((e) => console.error('[warranty] 조회 실패:', e.message));
     if ((++tick % 60) === 0) { pruneEvents(db); pruneOutbox(db); pruneMetrics(db); pruneDowntimes(db); pruneConfigChanges(db); pruneCheckHourly(db); }
   } catch (e) { console.error('[events] 점검 실패:', e.message); }
 }, 60 * 1000).unref();
