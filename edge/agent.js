@@ -8,6 +8,7 @@
 //   2-2) TLS 인증서 점검: 관리 주소(포트가 없으면 PROBE_PORT)로 TLS 핸드셰이크만 해서 서버 인증서의 만료일·발급자·신뢰 여부를 읽는다.
 //        데이터는 보내지 않는다. 장비마다 TLS_CHECK_HOURS(기본 6)시간에 한 번만 하고, 그 회차 보고에만 tls 를 싣는다. TLS_CHECK=0 이면 끔.
 //   2-3) STORAGE_FILE 이 있으면 스토리지(Dell Unity · PowerStore)에 REST 로 용량·상태·버전·미해결 경보를 읽는다(용량은 disk 사용률로도 싣는다).
+//   2-5) SNMP_FILE 이 있으면 SNMP v2c 로 표준 MIB(시스템·HOST-RESOURCES·IF-MIB)에서 CPU·메모리·디스크·포트·재부팅을 읽는다.
 //   2-4) NETWORK_FILE 이 있으면 스위치(Arista eAPI · Cisco NX-API)에서 포트 상태·오류 증가분·환경(팬·전원·온도)·버전을 읽는다.
 //   2-5) 서비스 점검(HTTP): 중앙 설정의 checks(장비에 붙은 URL 점검)를 GET 으로 돌려 응답 코드·시간·키워드 포함 여부를 보고한다(판정은 중앙).
 //   3) METRICS_FILE(JSON — { "장비이름": { "cpu": 41, "memory": 63, "disk": 70 } })이 있으면 지표를 붙인다.
@@ -18,7 +19,7 @@
 //
 // 장비 데이터는 법인 밖으로 나가지 않고, 중앙에는 상태 요약만 간다. 의존성 없음(Node 22 내장 모듈만).
 //
-// 환경 변수: HTTP_CHECK(0=끔) · HTTP_CHECK_CONCURRENCY(기본 16) · TLS_CHECK(0=끔) · TLS_CHECK_HOURS(기본 6) · TLS_TIMEOUT_MS(기본 5000) · VCENTERS_FILE · REDFISH_FILE · RF_DEADLINE_MS · STORAGE_FILE · ST_DEADLINE_MS · NETWORK_FILE · NET_DEADLINE_MS · CENTRAL_URL(필수, https 권장) · AGENT_TOKEN(필수, 중앙에서 발급한 dvce_…) · METRICS_FILE · PROBE_PORT(기본 443)
+// 환경 변수: HTTP_CHECK(0=끔) · HTTP_CHECK_CONCURRENCY(기본 16) · TLS_CHECK(0=끔) · TLS_CHECK_HOURS(기본 6) · TLS_TIMEOUT_MS(기본 5000) · VCENTERS_FILE · REDFISH_FILE · RF_DEADLINE_MS · STORAGE_FILE · ST_DEADLINE_MS · NETWORK_FILE · NET_DEADLINE_MS · SNMP_FILE · SNMP_DEADLINE_MS · CENTRAL_URL(필수, https 권장) · AGENT_TOKEN(필수, 중앙에서 발급한 dvce_…) · METRICS_FILE · PROBE_PORT(기본 443)
 //           PROBE_TIMEOUT_MS(기본 3000) · PROBE_CONCURRENCY(기본 32) · ONCE=1(한 번만 돌고 끝)
 import net from 'node:net';
 import tls from 'node:tls';
@@ -30,8 +31,9 @@ import { collectSwitch, errorDeltas } from './network.js';
 import { runChecks } from './httpcheck.js';
 import { runConnTest } from './conntest.js';
 import { ensureSyslogListener } from './syslog.js';
+import { collectSnmp } from './snmp.js';
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 
 /** '10.0.0.1' · 'host:8443' · '[fe80::1]:443' · 'https://vc.local/ui' → { host, port } */
 export function parseAddress(addr, defaultPort = 443) {
@@ -276,6 +278,37 @@ export async function collectNetworkAll(config, file, { concurrency = 8, deadlin
   return out;
 }
 
+// SNMP 업타임 직전 값 — 줄었으면 재부팅. 키: 장비 이름.
+const lastUptime = new Map();
+export const _resetSnmpUptime = () => lastUptime.clear();
+
+/** SNMP v2c 수집 → { 장비이름: 보고 항목 }. v2c 는 커뮤니티가 틀려도 '응답 없음' 이라 인증 실패를 따로 막지 않는다(재시도 1회·시한). */
+export async function collectSnmpAll(config, file, { concurrency = 16, deadlineMs = 20000, collector = collectSnmp } = {}) {
+  const { list } = readCredFile(file, 'SNMP_FILE');
+  const known = new Map(config.devices.map((d) => [d.name, d]));
+  const targets = list.filter((v) => known.has(v.device));
+  for (const k of lastUptime.keys()) if (!targets.some((v) => v.device === k)) lastUptime.delete(k);
+  const out = {};
+  await pool(targets, concurrency, async (v) => {
+    try {
+      const community = typeof v.communityEnv === 'string' ? process.env[v.communityEnv] : v.community;
+      const s = await collector({ ...v, community }, { deadlineMs });
+      const prev = lastUptime.get(v.device);
+      if (s.uptimeSec !== null) lastUptime.set(v.device, s.uptimeSec);
+      const notes = [];
+      if (s.uptimeSec !== null) notes.push(`가동 ${s.uptimeSec >= 86400 ? `${Math.floor(s.uptimeSec / 86400)}일` : `${Math.floor(s.uptimeSec / 3600)}시간`}`);
+      if (prev !== undefined && s.uptimeSec !== null && s.uptimeSec < prev) notes.push('재부팅 감지');
+      if (s.ports) notes.push(`포트 up ${s.ports.up} · down ${s.ports.down}`);
+      if (s.sysDescr) notes.push(s.sysDescr.slice(0, 60));
+      if (s.partial.length) notes.push(`일부 못 읽음(${s.partial.join(', ')})`);
+      out[v.device] = { name: v.device, state: 'up', detail: notes.join(' · ').slice(0, 200), cpu: s.cpu, memory: s.memory, disk: s.disk };
+    } catch (e) {
+      out[v.device] = { name: v.device, state: 'down', detail: `SNMP: ${String(e.message).slice(0, 180)}`, cpu: null, memory: null, disk: null };
+    }
+  });
+  return out;
+}
+
 /** vCenter 수집 → { 장비이름: 보고 항목 } (vCenter 장비 + 이름이 맞는 ESXi 호스트 장비). */
 export async function collectVcenters(config, vcFile, { concurrency = 4, deadlineMs = 120000 } = {}) {
   const { list, mtime } = readVcenters(vcFile);
@@ -319,10 +352,11 @@ export async function collect(config, opts = {}) {
   const fromRf = opts.rfResults || {};
   const fromSt = opts.stResults || {};
   const fromNet = opts.netResults || {};
+  const fromSnmp = opts.snmpResults || {};
   return pool(config.devices, Number(opts.concurrency) || 32, async (d) => {
-    if (fromSt[d.name] || fromNet[d.name]) {
-      // 스토리지·스위치 결과가 보고 자체. 그쪽이 못 준 칸(null)만 지표 파일로 채운다.
-      const r = { ...(fromSt[d.name] || fromNet[d.name]) };
+    if (fromSt[d.name] || fromNet[d.name] || (fromSnmp[d.name] && !fromVc[d.name] && !fromRf[d.name])) {
+      // 스토리지·스위치·SNMP 결과가 보고 자체. 그쪽이 못 준 칸(null)만 지표 파일로 채운다.
+      const r = { ...(fromSt[d.name] || fromNet[d.name] || fromSnmp[d.name]) };
       const m = metrics[d.name] || {};
       for (const k of ['cpu', 'memory', 'disk']) if (r[k] === null) r[k] = metric(m[k]);
       return r;
@@ -373,8 +407,9 @@ export async function runOnce(env = process.env) {
   const rfResults = await collectRedfishAll(config, env.REDFISH_FILE, { deadlineMs: Number(env.RF_DEADLINE_MS) || 60000 });
   const stResults = await collectStorageAll(config, env.STORAGE_FILE, { deadlineMs: Number(env.ST_DEADLINE_MS) || 60000 });
   const netResults = await collectNetworkAll(config, env.NETWORK_FILE, { deadlineMs: Number(env.NET_DEADLINE_MS) || 60000 });
+  const snmpResults = await collectSnmpAll(config, env.SNMP_FILE, { deadlineMs: Number(env.SNMP_DEADLINE_MS) || 20000 });
   const devices = await collect(config, {
-    probePort: env.PROBE_PORT, timeoutMs: env.PROBE_TIMEOUT_MS, concurrency: env.PROBE_CONCURRENCY, metrics: readMetrics(env.METRICS_FILE), vcResults, rfResults, stResults, netResults,
+    probePort: env.PROBE_PORT, timeoutMs: env.PROBE_TIMEOUT_MS, concurrency: env.PROBE_CONCURRENCY, metrics: readMetrics(env.METRICS_FILE), vcResults, rfResults, stResults, netResults, snmpResults,
   });
   if (env.TLS_CHECK !== '0') {
     const tlsResults = await collectTls(config, {
