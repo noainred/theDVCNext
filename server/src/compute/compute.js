@@ -400,7 +400,8 @@ export function hostCells(h, cluster) {
     : h.state === 'stale' ? { tone: 'bad', text: '보고 끊김', title: '엣지 보고가 끊김' }
       : conn ? { tone: 'bad', text: conn === 'notResponding' ? '응답 없음' : conn === 'disconnected' ? '연결 끊김' : conn, title: `vCenter 연결 상태 ${conn}` }
         : h.maintenance ? { tone: 'info', text: '유지보수', title: 'vCenter 유지보수 모드' }
-          : h.state ? { tone: 'ok', text: '정상', title: null } : null;
+          : h.state === 'up' ? { tone: 'ok', text: '정상', title: null }
+            : h.state && h.state !== 'unreported' ? { tone: 'info', text: '상태 모름', title: `장비 상태 ${h.state}` } : null;
   const hw = !h.hw ? null : h.hw.tone === 'ok' ? { tone: 'ok', text: '정상', title: null }
     : { tone: h.hw.tone, text: `${h.hw.tone === 'bad' ? '위험' : '경고'}${h.hw.issues.length ? ` · ${h.hw.issues.map((x) => x.label).join('·')}` : ''}`, title: 'Redfish 하드웨어' };
   const secI = worstFirst(h.sec?.issues || []);

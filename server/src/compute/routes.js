@@ -4,6 +4,7 @@ import { requireAuth, readableCorpIds, canReadCorp } from '../auth/access.js';
 import { readCorpOr404 } from '../routes/corps.js';
 import { wrap, intId, notFound, bad } from '../validate.js';
 import { vcenterList, vcenterView, serversView, computeSummary, fleetChecks, hostMatrix } from './compute.js';
+import { hardwareMatrix } from './hwMatrix.js';
 import { annotateVcenterServices } from '../service/services.js';
 import { whatIf, MAX_WHATIF_HOSTS } from './whatif.js';
 import { vmDetail } from './vm.js';
@@ -35,6 +36,10 @@ export function computeRouter(db) {
   // ESXi 호스트 점검표 — 호스트마다 신호 칸(compute.js hostMatrix). 화면이 열 때 한 번.
   r.get('/compute/hosts', wrap((req, res) => {
     res.json(hostMatrix(db, scopeCorps(db, req.user, req.query.corpId)));
+  }));
+  // 하드웨어 점검표 — 물리 서버마다 Redfish 부분·흡기·BMC 기록·보증·EOL 칸(hwMatrix.js). 화면이 열 때 한 번.
+  r.get('/compute/hardware', wrap((req, res) => {
+    res.json(hardwareMatrix(db, scopeCorps(db, req.user, req.query.corpId)));
   }));
   // vCenter 전체에서 볼 것(문제·주의) — 조회 때 계산. 가상화 화면이 열 때 한 번.
   r.get('/compute/checks', wrap((req, res) => {
