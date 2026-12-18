@@ -79,8 +79,10 @@ export default function ComputePage({ tab, corps, query }) {
           <div className="stat"><div className="l">vCenter</div><div className="v">{n0(sum.vcenters)}</div></div>
           <div className={`stat ${sum.clusterIssues || sum.clusterImbalanced ? 'warn' : ''}`}><div className="l">클러스터</div><div className="v">{n0(sum.clusters)}{sum.clusterIssues > 0 && <small> N+1 문제 {sum.clusterIssues}</small>}{sum.clusterImbalanced > 0 && <small> 쏠림 {sum.clusterImbalanced}</small>}</div></div>
           <div className="stat"><div className="l">ESXi 호스트</div><div className="v">{n0(sum.hosts)}{sum.maintHosts > 0 && <small className="warn-text-inline"> 유지보수 {sum.maintHosts}</small>}
-            {sum.secureWarn > 0 && <small className="warn-text-inline" title="SSH·ESXi Shell 이 오래 켜져 있거나 NTP 가 없는·멈춘 호스트 — 가상화 탭 '볼 것'"> 보안 구성 {sum.secureWarn}</small>}</div></div>
-          <div className="stat"><div className="l">VM</div><div className="v">{n0(sum.vms)}<small> 켜짐 {n0(sum.vmsOn)}</small></div></div>
+            {sum.secureWarn > 0 && <small className="warn-text-inline" title="SSH·ESXi Shell 이 오래 켜져 있거나 NTP 가 없는·멈춘 호스트 — 가상화 탭 '볼 것'"> 보안 구성 {sum.secureWarn}</small>}
+            {sum.rebootNeeded > 0 && <small title="설치한 패치·구성이 재부팅 뒤에 적용되는 호스트 — 가상화 탭 '볼 것'"> 재부팅 필요 {sum.rebootNeeded}</small>}</div></div>
+          <div className="stat"><div className="l">VM</div><div className="v">{n0(sum.vms)}<small> 켜짐 {n0(sum.vmsOn)}</small>
+            {sum.vmOsEol > 0 && <small> <a className="warn-text-inline" href={`#/compute/vms${q({ corpId, flag: 'osEol' })}`} title="벤더 무상 보안 업데이트가 끝난 게스트 OS(VM 설정 이름 기준)">지원 끝난 OS {sum.vmOsEol}</a></small>}</div></div>
           <div className={`stat ${sum.hwIssues ? 'warn' : ''}`}><div className="l">물리 서버</div><div className="v">{n0(sum.servers)}{sum.hwIssues > 0 && <small> 하드웨어 {sum.hwIssues}</small>}</div></div>
         </div>
       )}
@@ -94,7 +96,7 @@ export default function ComputePage({ tab, corps, query }) {
               <button type="button" className={query.get('view') === 'changes' ? 'on' : ''} aria-pressed={query.get('view') === 'changes'} onClick={() => go('vms', { view: 'changes' })}>최근 변경</button>
             </div>
             {query.get('view') === 'changes' ? <VmChangesView key={corpId} corpId={corpId} corps={corps} />
-              : <VmList key={`${corpId}-${query.get('q') || ''}`} corpId={corpId} showCorp={!corpId} initialQ={query.get('q') || ''} initialFlag={query.get('flag') || ''} />}
+              : <VmList key={`${corpId}-${query.get('q') || ''}-${query.get('flag') || ''}`} corpId={corpId} showCorp={!corpId} initialQ={query.get('q') || ''} initialFlag={query.get('flag') || ''} />}
           </>
         )
           : tab === 'virtual' ? <VirtualTab key={corpId} corpId={corpId} vcId={query.get('vc') || ''} initialOut={query.get('out') || ''} initialBal={query.get('bal') || ''} initialTrend={query.get('trend') || ''} initialDs={query.get('ds') || ''} onPick={(id) => go('virtual', { vc: id })} onGo={(p) => go('virtual', p)} />

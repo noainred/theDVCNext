@@ -835,6 +835,9 @@ Excel 날짜 일련번호도 받음)로 넣고, 장비 상세에 지남(빨강)�
 - 아침 요약·컴퓨팅 요약의 보안 구성·하드웨어 환경(#158): `hostSecurity.js` `securityCounts` — 호스트마다 같은 판정으로 주의 호스트 수(컴퓨팅 요약 `secureWarn`, 컴퓨팅 화면 ESXi 호스트 카드 '보안 구성 N',
   아침 요약 컴퓨팅 줄). 주간 리포트의 하드웨어·환경 계산은 `compute/hwFacts.js` `hardwareFacts` 로 옮겨 아침 요약과 같이 씁니다 — 아침 요약 새 줄
   '하드웨어·환경(지난 24시간)': 흡기 32°C(ASHRAE A1 허용 상한) 넘은 데이터센터 수와 최고값 · BMC 위험 기록 서버 수 · 교체 기한(보증·EOL 중 이른 날) 지난 서버 · 30일 안 교체 기한.
+- 수명·보안 수(#162): 컴퓨팅 요약에 `rebootNeeded`(`hostBoot.js` `bootCounts`)·`vmOsEol`·`vmOsEolSoon`(`vms.js` `osEolCounts` — 게스트 OS 이름마다 한 번 판정) — 화면 ESXi 카드 '재부팅 필요 N',
+  VM 카드 '지원 끝난 OS N'(VM 목록 osEol 로). 아침 요약 컴퓨팅 줄 '재부팅 필요 호스트 N · 지원 끝난 OS VM N'. 주간 리포트 컴퓨팅 `lifecycle`(지금 — secureWarn·rebootNeeded·osEol·osEolSoon)과
+  하이라이트(지원 끝난 OS = 주의, 180일 안만 있으면 참고, 보안 구성 주의, 재부팅 필요), 합계 vmOsEol·hostsSecureWarn·hostsRebootNeeded.
   서버가 없는 법인만 대상이면 줄을 넣지 않습니다. 장비 이름은 넣지 않습니다(수만).
 - 질문 주제 `hostsec`(#159, `ask/parse.js` SEC_TOPIC — 'SSH'·'ESXi Shell'·'셸'·'NTP'·'시간 동기'·'보안 구성'·'잠금 모드'): '켜진' 을 VM 전원으로, '꺼진' 을 장애로, '호스트' 를 장비 종류로
   읽지 않게 다른 주제보다 먼저 뗍니다. 항목 낱말로 ssh·shell·ntp(서버 없음·서비스 멈춤 둘 다)를 좁히고, 하이픈·숫자가 든 낱말은 호스트 이름 조각.

@@ -105,6 +105,23 @@ test('컴퓨팅 — VM 목록 없는 법인은 null, 그 주의 VM 변경 수·�
   assert.ok(r.corporations[0].highlights.some((h) => /VM 이 많이 바뀐 주입니다 — 새로 보임 8대 · 목록에서 빠짐 2대/.test(h.text)));
   assert.equal(r.corporations[1].compute, null);
   assert.deepEqual([r.totals.vmAdded, r.totals.vmRemoved, r.totals.rightsizeOver, r.totals.clustersImbalanced], [8, 2, 0, 0]);
+  assert.deepEqual([c.lifecycle.osEol, c.lifecycle.osEolSoon, c.lifecycle.rebootNeeded, c.lifecycle.secureWarn], [0, 0, 0, 0]);
+  assert.ok(!r.corporations[0].highlights.some((h) => /게스트 OS|재부팅이 필요한/.test(h.text)));
+
+  // 수명·보안(지금) — 지원 끝난 게스트 OS VM(CentOS 7)·판을 적지 않은 이름(세지 않음), 재부팅 필요 ESXi 호스트
+  const vm = t.db.prepare('INSERT INTO vms (vcenter_id, vm_key, corp_id, name, power, guest_os, snapshots, first_seen_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)');
+  vm.run(vc, 'o1', s.kr.id, 'old-01', 'on', 'CentOS 7 (64-bit)', Date.now(), Date.now());
+  vm.run(vc, 'o2', s.kr.id, 'old-02', 'off', 'CentOS 7 (64-bit)', Date.now(), Date.now());
+  vm.run(vc, 'u1', s.kr.id, 'ubu-01', 'on', 'Ubuntu Linux (64-bit)', Date.now(), Date.now());
+  const esx = (await t.call(s.tok.kradmin, 'POST', `/api/corps/${s.kr.id}/devices`, { datacenterId: s.krDc1.id, type: 'esxi_host', name: 'kr-esx-w' })).body.id;
+  t.db.prepare('INSERT INTO device_config (device_id, corp_id, data, updated_at) VALUES (?, ?, ?, ?)').run(esx, s.kr.id, JSON.stringify({ rebootRequired: '필요', bootTime: '2026-01-01T00:00Z' }), Date.now());
+  r = buildWeekly(t.db, corps, start, Date.now());
+  const lc = r.corporations[0].compute.lifecycle;
+  assert.deepEqual([lc.osEol, lc.rebootNeeded, lc.bootKnown], [2, 1, 1]);
+  assert.ok(r.corporations[0].highlights.some((h) => h.tone === 'warn' && /벤더 지원이 끝난 게스트 OS 를 쓰는 VM 2대/.test(h.text)));
+  assert.ok(r.corporations[0].highlights.some((h) => /재부팅이 필요한 ESXi 호스트 1대/.test(h.text)));
+  assert.deepEqual([r.totals.vmOsEol, r.totals.hostsRebootNeeded], [2, 1]);
+  t.db.prepare("DELETE FROM vms WHERE vcenter_id = ? AND vm_key IN ('o1', 'o2', 'u1')").run(vc);
 });
 
 test('하드웨어·환경 — 데이터센터 흡기 최고·새 하드웨어 이벤트·BMC 위험 기록·교체 대상, 물리 서버 없는 법인은 null', () => {

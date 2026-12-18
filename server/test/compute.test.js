@@ -75,7 +75,7 @@ test('API — 요약 · vCenter 목록·상세 · 물리 서버 · 범위', asyn
 
     // 요약
     assert.deepEqual((await t.call(tok.krview, 'GET', '/api/compute/summary')).body,
-      { vcenters: 1, clusters: 1, clusterIssues: 1, clusterImbalanced: 0, hosts: 2, maintHosts: 1, vms: 4, vmsOn: 3, servers: 3, esxi: 2, hwIssues: 1, services: 0, secureWarn: 0 });
+      { vcenters: 1, clusters: 1, clusterIssues: 1, clusterImbalanced: 0, hosts: 2, maintHosts: 1, vms: 4, vmsOn: 3, servers: 3, esxi: 2, hwIssues: 1, services: 0, secureWarn: 0, rebootNeeded: 0, vmOsEol: 0, vmOsEolSoon: 0 });
 
     // 범위 — 다른 법인 사용자는 목록이 비고 상세·법인 지정은 404
     assert.deepEqual((await t.call(tok.usadmin, 'GET', '/api/compute/vcenters')).body.vcenters, []);

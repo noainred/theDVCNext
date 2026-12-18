@@ -341,8 +341,9 @@ button.chip.on { background: #eff6ff; border-color: #93c5fd; color: #1d4ed8; }
 .explore-bar .inline-form input { min-width: 0; }
 .dot-sq { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
 /* 컴퓨팅 — 가상화(클러스터 → 호스트 → VM 칸) · 물리 서버(하드웨어 다섯 부분) */
-.cmp-stats .v small { font-size: 12px; font-weight: 500; color: #6b7280; margin-left: 4px; }
+.cmp-stats .v small { font-size: 12px; font-weight: 500; color: #6b7280; margin-left: 4px; display: inline-block; }
 .cmp-stats .stat.warn .v small { color: #b54708; }
+.cmp-stats .v small.warn-text-inline, .cmp-stats .v small a.warn-text-inline { color: #b54708; }
 .cmp-split { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
 .cmp-main { flex: 999 1 640px; min-width: 0; }
 .cmp-side { flex: 1 1 300px; min-width: 0; }
